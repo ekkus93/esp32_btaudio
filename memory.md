@@ -57,3 +57,8 @@
 - Documented the flake8 gate, verify_host.sh's vitest step, s3_device_gate.sh --no-flash, and the sdkconfig HFP/SCO lines checked by ci-device-build.yml.
 - Archived the 53 pre-2026-09-11 entries (2026-07-21..2026-08-01) from memory.md to the top of memory_archive.md, in original order; updated both header comments.
 - Pending: esp_bt_audio_source/CLAUDE.md should say to run run_all_tests.py from the repo root.
+
+## 2026-12-11T12:14:40Z - Claude Opus 5.5 - Fix test-runner paths in esp_bt_audio_source/CLAUDE.md
+
+- The Python section said `python tools/run_all_tests.py` with no working directory; that script exists only in the root `tools/`. The note now says to run it from the repo root.
+- `run_unity.py` is no longer shown as a bare command: it flashes a device test project, requires `--port`, and uses cwd as `--project-root`. The note says so and asks for confirmation before running it directly.

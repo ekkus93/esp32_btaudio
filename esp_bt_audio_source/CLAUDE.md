@@ -14,13 +14,14 @@ idf.py -p /dev/ttyUSB0 flash monitor
 
 ## Python Environment
 
-The repo root has a uv-managed `.venv` for Python tooling:
+The repo root has a uv-managed `.venv` for Python tooling. From the repo root (not this directory):
 
 ```bash
 . .venv/bin/activate
-python tools/run_unity.py ...
-python tools/run_all_tests.py ...
+python tools/run_all_tests.py ...   # root tools/; there is no esp_bt_audio_source/tools/run_all_tests.py
 ```
+
+`esp_bt_audio_source/tools/run_unity.py` **flashes** a device test project and captures Unity output (`--port` required; `--project-root` defaults to cwd, so pass it or run from the test project dir). `run_all_tests.py` invokes it for device suites. Confirm before running it directly.
 
 ## Architecture: main.c must stay a clean bootstrap
 
