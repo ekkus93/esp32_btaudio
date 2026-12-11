@@ -62,3 +62,7 @@
 
 - The Python section said `python tools/run_all_tests.py` with no working directory; that script exists only in the root `tools/`. The note now says to run it from the repo root.
 - `run_unity.py` is no longer shown as a bare command: it flashes a device test project, requires `--port`, and uses cwd as `--project-root`. The note says so and asks for confirmation before running it directly.
+
+## 2026-12-11T12:15:48Z - Claude Opus 5.5 - Fix broken references in untracked .agents/skills
+
+- `.agents/skills/` (untracked Codex copies of the four .claude skills) pointed lint-n-test and lint-n-test-bt at `esp_bt_audio_source/AGENTS.md`, which doesn't exist. Repointed both to `esp_bt_audio_source/CLAUDE.md`. Kept the copies at the user's request, still untracked.
