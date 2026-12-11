@@ -41,7 +41,7 @@ cmake .. && cmake --build . -- -j"$(nproc)"
 ctest --output-on-failure
 ```
 
-CI also runs the sanitizer scripts `esp_bt_audio_source/tools/run_bt_*_test.sh` and `run_hfp_*_test.sh`, plus `esp_bt_audio_source/tools/ci_check_main_layering.sh main/main.c`.
+CI (`.github/workflows/ci-host-tests.yml`) also runs a flake8 gate (`.flake8`, max line 120) and the sanitizer scripts `esp_bt_audio_source/tools/run_bt_*_test.sh` / `run_hfp_*_test.sh`. `esp_bt_audio_source/tools/ci_check_main_layering.sh main/main.c` is not in CI; run it yourself after editing `main/main.c`.
 Full sweep: `python tools/run_all_tests.py` from the repo root (the root `tools/`, not `esp_bt_audio_source/tools/`). Flags: `--no-device --no-standalone` (host only), `--asan`.
 
 ### Full device build + flash
@@ -54,11 +54,13 @@ idf.py -p /dev/ttyUSB0 flash
 
 Port split: the S3 (`esp_i2s_source`) is on `/dev/ttyACM*`, the WROOM32 (`esp_bt_audio_source`) is on `/dev/ttyUSB0`. Never flash the WROOM32 from `esp_i2s_source`.
 
-### esp_i2s_source (host tests need no ESP-IDF or hardware; CI does not cover this project)
+**`ci-device-build.yml` checks that `esp_bt_audio_source/sdkconfig` contains specific HFP/SCO lines** (`CONFIG_BT_HFP_AG_ENABLE=y`, HCI audio data path, `CONFIG_BTDM_CTRL_BR_EDR_MAX_SYNC_CONN=1`, …) and that `idf.py reconfigure` leaves sdkconfig unchanged. Don't change these settings without updating the workflow.
+
+### esp_i2s_source (host tests need no ESP-IDF or hardware; CI: `ci-i2s-source.yml`, host tests + IDF build, no flashing)
 From `esp_i2s_source/`:
 - `./tools/run_host_tests.sh [--strict|--no-strict|--asan|--ubsan|--coverage]` (strict is the default)
-- `./tools/verify_host.sh` runs strict + ASan + UBSan, then `pytest tools/test_s3_gate_assert.py`, then `web/` `npm ci && npm run build`
-- `./tools/s3_device_gate.sh` builds, **flashes** the S3 and asserts boot markers. It takes no `--port` flag. Confirm before running it.
+- `./tools/verify_host.sh` runs strict + ASan + UBSan, then `pytest tools/test_s3_gate_assert.py`, then in `web/` `npm ci`, `npm test` (vitest) and `npm run build` (the web step is skipped with a warning if npm is missing)
+- `./tools/s3_device_gate.sh` builds, **flashes** the S3 and asserts boot markers. It takes no `--port` flag. Confirm before running it; `--no-flash` skips flashing.
 
 ## Project skills
 
