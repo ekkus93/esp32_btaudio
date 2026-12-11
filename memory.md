@@ -66,3 +66,9 @@
 ## 2026-12-11T12:15:48Z - Claude Opus 5.5 - Fix broken references in untracked .agents/skills
 
 - `.agents/skills/` (untracked Codex copies of the four .claude skills) pointed lint-n-test and lint-n-test-bt at `esp_bt_audio_source/AGENTS.md`, which doesn't exist. Repointed both to `esp_bt_audio_source/CLAUDE.md`. Kept the copies at the user's request, still untracked.
+
+## 2026-12-11T12:22:29Z - Claude Opus 5.5 - /lint-n-test host-only pass at 20860124
+
+- Host sweep (`tools/run_all_tests.py --no-device --no-standalone`): 1206/1206 cases passed. Device suites not run: no WROOM32 on /dev/ttyUSB0; the user will supply one later.
+- clang-tidy and the main.c layering check had nothing to check (no C changes). flake8 (advisory): 248 findings, mostly E231/E501/W293, concentrated in tools/rat/host.py and tools/jitter_report.py.
+- Skill path mismatch: run_all_tests.py writes its summary to repo-root `tmp/run_all_tests_summary.json`, not the `esp_bt_audio_source/tmp/` path the lint-n-test skill names.
