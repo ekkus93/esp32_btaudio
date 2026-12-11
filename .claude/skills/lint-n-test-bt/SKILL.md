@@ -56,7 +56,7 @@ CI treats flake8 as advisory (`|| true`); report findings but count them separat
   python tools/run_all_tests.py --no-device --no-standalone
   ```
 
-Authoritative result: `esp_bt_audio_source/tmp/run_all_tests_summary.json`.
+Authoritative result: `tmp/run_all_tests_summary.json` (repo root, not `esp_bt_audio_source/tmp/`).
 
 ## Report
 

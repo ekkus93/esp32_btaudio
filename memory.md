@@ -72,3 +72,7 @@
 - Host sweep (`tools/run_all_tests.py --no-device --no-standalone`): 1206/1206 cases passed. Device suites not run: no WROOM32 on /dev/ttyUSB0; the user will supply one later.
 - clang-tidy and the main.c layering check had nothing to check (no C changes). flake8 (advisory): 248 findings, mostly E231/E501/W293, concentrated in tools/rat/host.py and tools/jitter_report.py.
 - Skill path mismatch: run_all_tests.py writes its summary to repo-root `tmp/run_all_tests_summary.json`, not the `esp_bt_audio_source/tmp/` path the lint-n-test skill names.
+
+## 2026-12-11T12:23:01Z - Claude Opus 5.5 - Fix summary path in lint-n-test skills
+
+- lint-n-test and lint-n-test-bt (in .claude/skills and the untracked .agents/skills copies) named `esp_bt_audio_source/tmp/run_all_tests_summary.json`; run_all_tests.py writes `tmp/run_all_tests_summary.json` at the repo root. Corrected all four.
