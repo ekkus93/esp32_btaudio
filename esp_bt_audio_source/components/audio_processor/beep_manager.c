@@ -65,25 +65,31 @@ static size_t bytes_per_sample(audio_bit_depth_t bit_depth)
 	}
 }
 
-static double fade_env(size_t frame_idx, size_t total_frames, size_t fade_frames)
+/* Everything per sample is single precision: the ESP32 FPU has no double
+ * support, and software doubles made the beep cost 5 us per frame (measured),
+ * a quarter of one core at 44.1 kHz. */
+static float fade_env(size_t frame_idx, size_t total_frames, size_t fade_frames)
 {
 	if (fade_frames == 0 || total_frames <= (fade_frames * 2U)) {
-		return 1.0;
+		return 1.0f;
 	}
 
 	if (frame_idx < fade_frames) {
-		double t = (double)frame_idx / (double)fade_frames;
-		return 0.5 * (1.0 - cos(M_PI * t));
+		float t = (float)frame_idx / (float)fade_frames;
+		return 0.5f * (1.0f - cosf((float)M_PI * t));
 	}
 
 	if ((total_frames - frame_idx) <= fade_frames) {
 		size_t tail = total_frames - frame_idx;
-		double t = (double)tail / (double)fade_frames;
-		return 0.5 * (1.0 - cos(M_PI * t));
+		float t = (float)tail / (float)fade_frames;
+		return 0.5f * (1.0f - cosf((float)M_PI * t));
 	}
 
-	return 1.0;
+	return 1.0f;
 }
+
+/* Largest float below 2^31: keeps the 32-bit cast in range. */
+#define BEEP_INT32_FLOAT_LIMIT 2147483520.0f
 
 esp_err_t beep_manager_init(void)
 {
@@ -290,45 +296,61 @@ void beep_overlay_fill(uint8_t *buffer, size_t bytes, const audio_config_t *cfg)
 		frames_to_mix = num_frames;
 	}
 	
-	/* Mix beep samples into buffer (CODE_REVIEW6 Phase 3.3 mixing formula) */
-	const double two_pi = 2.0 * M_PI;
-	
+	/* Mix beep samples into buffer (CODE_REVIEW6 Phase 3.3 mixing formula).
+	 *
+	 * The tone is a unit vector turned by one phase step per frame: four
+	 * multiplies instead of a sinf() call. It is started from the stored
+	 * phase on every call, so rounding cannot build up beyond one buffer. */
+	const float step_cos = cosf((float)phase_inc);
+	const float step_sin = sinf((float)phase_inc);
+	float osc_sin = sinf((float)phase);
+	float osc_cos = cosf((float)phase);
+	const bool is_16 = cfg->bit_depth == AUDIO_BIT_DEPTH_16;
+	const float amplitude = is_16 ? (float)amplitude_16 : (float)amplitude_32;
+	/* Outside the two fades the envelope is 1: skip the call. */
+	const size_t first_frame = (size_t)frames_generated;
+	const bool fades = fade_frames != 0 && total_frames > (fade_frames * 2U);
+
 	for (size_t f = 0; f < frames_to_mix; ++f) {
-		/* Calculate fade envelope */
-		double env = fade_env((size_t)frames_generated + f, (size_t)total_frames, fade_frames);
-		/* Single precision: the ESP32 FPU has no double support, and a
-		 * software double sin() per frame at 44.1 kHz starves lower-priority
-		 * audio tasks for the length of the beep. */
-		double beep_sample = (double)sinf((float)phase) * env;
-		
+		const size_t idx = first_frame + f;
+		float beep_sample = osc_sin * amplitude;
+		if (fades && (idx < fade_frames ||
+		              ((size_t)total_frames - idx) <= fade_frames)) {
+			beep_sample *= fade_env(idx, (size_t)total_frames, fade_frames);
+		}
+
 		/* Mix into existing buffer with scaling (base*0.7 + beep*0.5) */
-		if (cfg->bit_depth == AUDIO_BIT_DEPTH_16) {
-			int16_t beep_val = (int16_t)(beep_sample * (double)amplitude_16);
+		if (is_16) {
+			int16_t beep_val = (int16_t)beep_sample;
 			int16_t *frame = (int16_t *)(buffer + (f * frame_bytes));
-			
+
 			for (uint32_t ch = 0; ch < channels; ++ch) {
 				int32_t base = frame[ch];
 				int32_t mixed = (base * 7 / 10) + (beep_val * 5 / 10);
 				frame[ch] = clamp_int16(mixed);
 			}
-		} else if (cfg->bit_depth == AUDIO_BIT_DEPTH_32) {
-			int32_t beep_val = (int32_t)(beep_sample * (double)amplitude_32);
+		} else {
+			if (beep_sample > BEEP_INT32_FLOAT_LIMIT) beep_sample = BEEP_INT32_FLOAT_LIMIT;
+			if (beep_sample < -BEEP_INT32_FLOAT_LIMIT) beep_sample = -BEEP_INT32_FLOAT_LIMIT;
+			int32_t beep_val = (int32_t)beep_sample;
 			int32_t *frame = (int32_t *)(buffer + (f * frame_bytes));
-			
+
 			for (uint32_t ch = 0; ch < channels; ++ch) {
 				int64_t base = frame[ch];
 				int64_t mixed = (base * 7 / 10) + (beep_val * 5 / 10);
 				frame[ch] = clamp_int32(mixed);
 			}
 		}
-		
-		/* Advance phase */
-		phase += phase_inc;
-		if (phase >= two_pi) {
-			phase -= two_pi;
-		}
+
+		/* Turn the vector by one step */
+		const float next_sin = osc_sin * step_cos + osc_cos * step_sin;
+		osc_cos = osc_cos * step_cos - osc_sin * step_sin;
+		osc_sin = next_sin;
 	}
-	
+
+	/* The stored phase stays in double, advanced once per call. */
+	phase = fmod(phase + phase_inc * (double)frames_to_mix, 2.0 * M_PI);
+
 	/* Update state */
 	BEEP_ENTER_CRITICAL();
 	if (s_overlay.active) {

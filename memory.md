@@ -330,3 +330,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Music (A2DP, `SYNTH ON`, 20 s) unchanged: 0 ring underruns and ~3.88 MB produced on both the old and new build; a 10 s `BEEP` adds 5-16 underruns on the old build and 7-9 on the new one. The large `UNDERRUNS` count in `AUDIO_STATUS` after boot comes from the default I2S source having no input, on both builds.
 - Not done: the beep loop still uses double maths per sample (`beep_manager.c`); it no longer hurts the call but is still slow. kawa's `bluez_input.A0_B7_65_2B_E6_5E.2` capture gave silence, so the music check is counters only.
 - Host tests 1321 total cases, 1321 passed. Device build clean, sdkconfig unchanged. Board runs this build; kawa restored.
+
+## 2026-12-25T21:26:25Z - Claude Fable 5.2 - Beep generator maths moved to single precision, 5x faster (uncommitted)
+
+- `beep_manager.c` `beep_overlay_fill`: the per-frame `sinf` plus software-double envelope/amplitude maths is replaced by a float unit vector rotated one phase step per frame (4 multiplies), restarted from the stored double phase on every call so rounding cannot build up; the fade envelope is float and only evaluated inside the two fades; the stored phase is advanced once per call with `fmod`. The 32-bit path clamps before the int cast (amplitude << 16 can exceed INT32_MAX; it wrapped before).
+- Measured on the WROOM32 with temporary timing (removed): 5.16 us -> 1.02 us per stereo frame at 44.1 kHz (mean per 256-frame call 1321 -> 261 us, worst call 6.4 -> 0.8-1.1 ms).
+- Sound: A2DP capture on kawa (`pw-record --target bluez_input.A0_B7_65_2B_E6_5E.2`) reads 261.5 Hz at 100.0% tone share. In an mSBC call (`...5E.0`) 260.2 Hz at 99.9%, `OVER_BUDGET=0`, max 1657 us. The in-call reading is ~1.4 Hz under the A2DP one; not compared against the old generator in a call.
+- Ring underruns per 10 s beep over A2DP: 6-9 (old generator 2-9), so the generator speed is not what causes those.
+- 4 new host tests in `test_beep_manager_edge_cases.c`: waveform against a double reference across uneven calls (16-bit within 1 LSB, 32-bit within 3228 of 2^29), high frequency at full scale, 32-bit clamp. Host tests 1325/1325; 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Board runs this build; kawa restored.
