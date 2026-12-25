@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "bt_hfp_codec_pref.h"
 #include "bt_hfp_manager_command_stub.h"
 #include "command_interface.h"
 #include "mock_uart.h"
@@ -184,6 +185,50 @@ void test_hfp_codec_reports_authoritative_generation(void)
     TEST_ASSERT_NOT_NULL(strstr(tx, "OK|HFP|CODEC|GEN=77,CODEC=CVSD"));
 }
 
+void test_hfp_codec_reports_preference_peer_and_reason(void)
+{
+    bt_hfp_codec_pref_test_reset();
+    bt_hfp_manager_status_t status = connected_status();
+    mock_bt_hfp_manager_set_status(&status, ESP_OK);
+    const char *tx = execute_command("HFP CODEC");
+    TEST_ASSERT_NOT_NULL(strstr(tx,
+        "OK|HFP|CODEC|GEN=77,CODEC=CVSD,PREF=AUTO,PEER_MSBC=UNKNOWN,"
+        "CVSD_REASON=NONE"));
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_CVSD));
+    bt_hfp_codec_pref_on_stack_codec(true);
+    (void)bt_hfp_codec_pref_on_audio(true, true);
+    tx = execute_command("HFP CODEC");
+    TEST_ASSERT_NOT_NULL(strstr(tx,
+        "OK|HFP|CODEC|GEN=77,CODEC=CVSD,PREF=CVSD,PEER_MSBC=YES,"
+        "CVSD_REASON=FORCED"));
+    bt_hfp_codec_pref_test_reset();
+}
+
+void test_hfp_codec_preference_is_set_and_parsed_exactly(void)
+{
+    bt_hfp_codec_pref_test_reset();
+    const char *tx = execute_command("HFP CODEC CVSD");
+    TEST_ASSERT_NOT_NULL(strstr(tx, "OK|HFP|CODEC_SET|PREF=CVSD"));
+    TEST_ASSERT_EQUAL(BT_HFP_CODEC_PREF_CVSD, bt_hfp_codec_pref_get());
+
+    tx = execute_command("HFP CODEC auto");
+    TEST_ASSERT_NOT_NULL(strstr(tx, "OK|HFP|CODEC_SET|PREF=AUTO"));
+    TEST_ASSERT_EQUAL(BT_HFP_CODEC_PREF_AUTO, bt_hfp_codec_pref_get());
+
+    /* mSBC cannot be forced: a peer without it only has CVSD. */
+    const char *bad[] = { "HFP CODEC MSBC", "HFP CODEC CVS", "HFP CODEC 1" };
+    for (size_t index = 0U; index < sizeof(bad) / sizeof(bad[0]); ++index) {
+        tx = execute_command(bad[index]);
+        TEST_ASSERT_NOT_NULL(strstr(tx, "ERR|HFP|UNKNOWN_CODEC_PREF|"));
+        TEST_ASSERT_NULL(strstr(tx, "CODEC_SET"));
+        TEST_ASSERT_EQUAL(BT_HFP_CODEC_PREF_AUTO, bt_hfp_codec_pref_get());
+    }
+    tx = execute_command("HFP CODEC CVSD EXTRA");
+    TEST_ASSERT_NOT_NULL(strstr(tx, "ERR|HFP|"));
+    TEST_ASSERT_EQUAL(BT_HFP_CODEC_PREF_AUTO, bt_hfp_codec_pref_get());
+}
+
 void test_hfp_stats_max_values_are_split_without_truncation(void)
 {
     bt_hfp_manager_stats_t stats;
@@ -288,7 +333,8 @@ void test_hfp_invalid_forms_are_explicit(void)
     const char *commands[] = {
         "HFP", "HFP STATUS EXTRA", "HFP CONNECT",
         "HFP DISCONNECT EXTRA", "HFP AUDIO", "HFP AUDIO PAUSE",
-        "HFP MODE", "HFP CODEC EXTRA", "HFP STATS EXTRA",
+        "HFP MODE", "HFP CODEC EXTRA", "HFP CODEC CVSD EXTRA",
+        "HFP STATS EXTRA",
         "HFP RESETSTATS EXTRA", "HFP UNKNOWN",
     };
     for (size_t index = 0U; index < sizeof(commands) / sizeof(commands[0]);

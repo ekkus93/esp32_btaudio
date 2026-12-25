@@ -282,6 +282,30 @@ esp_err_t bt_hfp_event_emit_audio(bt_hfp_audio_state_t state,
                            state_text, codec_text, session_generation);
 }
 
+esp_err_t bt_hfp_event_emit_cvsd_reason(bt_hfp_cvsd_reason_t reason,
+                                        uint32_t session_generation)
+{
+    char data[BT_HFP_EVENT_DATA_LEN];
+    if (reason <= BT_HFP_CVSD_REASON_NONE ||
+        reason >= BT_HFP_CVSD_REASON_COUNT || session_generation == 0U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    const char *reason_text;
+    switch (reason) {
+    case BT_HFP_CVSD_REASON_FORCED: reason_text = "FORCED"; break;
+    case BT_HFP_CVSD_REASON_PEER_NO_CODEC_NEGOTIATION:
+        reason_text = "PEER_NO_CODEC_NEGOTIATION";
+        break;
+    case BT_HFP_CVSD_REASON_PEER_NO_MSBC:
+        reason_text = "PEER_NO_MSBC";
+        break;
+    default: reason_text = "MSBC_SETUP_FAILED"; break;
+    }
+    return format_and_emit("CODEC", data, sizeof(data),
+                           "CVSD|%s|%" PRIu32,
+                           reason_text, session_generation);
+}
+
 esp_err_t bt_hfp_event_emit_mode(bt_duplex_mode_t old_mode,
                                  bt_duplex_mode_t new_mode,
                                  bt_hfp_mode_event_reason_t reason,

@@ -39,6 +39,7 @@ common_flags=(
         "${unity_dir}/unity.c" \
         "${project_dir}/components/command_interface/commands.c" \
         "${project_dir}/components/command_interface/cmd_handlers_hfp_fd11_v2.c" \
+        "${project_dir}/components/bt_manager/bt_hfp_codec_pref.c" \
         "${project_dir}/components/command_interface/cmd_handlers_hfp_wire.c" \
         "${project_dir}/components/command_interface/cmd_handlers_hfp_stats.c" \
         "${test_dir}/mocks/fake_esp_err.c" \

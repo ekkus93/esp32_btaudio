@@ -262,3 +262,13 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Re-measured on build `0b6e1255` (mSBC call, kawa as HF): 1 kHz tone reads HZ=1000, TONE_PCT=100, PEAK=16800, CLIPPED=0 in two windows; a quiet 800 Hz tone reads HZ=800, TONE_PCT=100, PEAK=315; silence reads 0.
 - That is end-to-end with concealment active: 64 of 64 lost frames concealed across the measurement span (about 0.9% loss), with no visible effect on tone share.
 - Kawa restored (Echo reconnected). No code changes.
+
+## 2026-12-25T19:26:17Z - Claude Fable 5.2 - HFP codec preference (forced CVSD) and CVSD reason event (uncommitted)
+
+- New `bt_hfp_codec_pref.c`: `HFP CODEC AUTO|CVSD` sets the codec for the next audio connection; default AUTO, not stored across reboots. `HFP CODEC` now also reports `PREF`, `PEER_MSBC` and `CVSD_REASON`.
+- New event `EVENT|HFP|CODEC|CVSD|<reason>|<gen>` on every call that comes up on CVSD: `FORCED`, `PEER_NO_CODEC_NEGOTIATION`, `PEER_NO_MSBC`, `MSBC_SETUP_FAILED`.
+- Mechanism: Bluedroid-internal `BTA_AgSetCodec(1, codec)` (no public API; AG handle is always 1 because `BTA_AG_NUM_SCB` is 1). The peer's mSBC support is read from the first `ESP_HF_WBS_RESPONSE_EVT` after its codec list; the stack echoes each of our own selections with the same event, so those are counted and skipped.
+- Hardware (second WROOM32, kawa as HF): forced CVSD before connect gives `CONNECTED_CVSD` + `FORCED`; switching AUTO/CVSD on a live link takes effect at the next `HFP AUDIO START`; S3 reads 1 kHz at 100% tone share on mSBC and 93-94% on CVSD after each switch. Only `FORCED` seen on hardware.
+- Host tests 1288/1288 (13 new module cases, 2 command, 2 event-contract); 17 sanitizer scripts pass incl. new `run_bt_hfp_codec_pref_test.sh` (added to ci-host-tests.yml). Device build clean, sdkconfig unchanged.
+- Not done: strict mSBC-only mode; persistence of the preference.
+- Kawa restored (Echo reconnected). Board runs this build.

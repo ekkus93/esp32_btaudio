@@ -1297,6 +1297,13 @@ target_link_libraries(test_bt_hfp_audio unity util_safe_host platform_shim_host)
 target_compile_definitions(test_bt_hfp_audio PRIVATE UNIT_TEST)
 add_test(NAME test_bt_hfp_audio COMMAND $<TARGET_FILE:test_bt_hfp_audio>)
 
+# HFP codec preference (AUTO / forced CVSD) and CVSD reason
+add_executable(test_bt_hfp_codec_pref test_bt_hfp_codec_pref.c
+    ../../components/bt_manager/bt_hfp_codec_pref.c)
+target_link_libraries(test_bt_hfp_codec_pref unity)
+target_compile_definitions(test_bt_hfp_codec_pref PRIVATE UNIT_TEST)
+add_test(NAME test_bt_hfp_codec_pref COMMAND $<TARGET_FILE:test_bt_hfp_codec_pref>)
+
 # UNIT_TEST_COVERAGE_TODO_2026-07-31.md A5: HFP audio control layer
 add_executable(test_bt_hfp_audio_control test_bt_hfp_audio_control.c
     test_bt_hfp_audio_control_cases.c
@@ -1326,6 +1333,7 @@ add_executable(test_bt_hfp_commands test_bt_hfp_commands.c
     test_bt_hfp_commands_integrity_cases.c
     ../../components/command_interface/commands.c
     ../../components/command_interface/cmd_handlers_hfp_fd11_v2.c
+    ../../components/bt_manager/bt_hfp_codec_pref.c
     ../../components/command_interface/cmd_handlers_hfp_wire.c
     ../../components/command_interface/cmd_handlers_hfp_stats.c
     mocks/mock_uart.c
@@ -1379,6 +1387,7 @@ add_executable(test_bt_hfp_event_uart test_bt_hfp_event_uart.c
     ../../components/bt_manager/bt_hfp_event_contract.c
     ../../components/command_interface/commands.c
     ../../components/command_interface/cmd_handlers_hfp_fd11_v2.c
+    ../../components/bt_manager/bt_hfp_codec_pref.c
     ../../components/command_interface/cmd_handlers_hfp_wire.c
     ../../components/command_interface/cmd_handlers_hfp_stats.c
     mocks/mock_uart.c

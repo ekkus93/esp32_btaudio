@@ -6,6 +6,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "bt_hfp_codec_pref.h"
 #include "bt_hfp_manager.h"
 #include "cmd_handlers_hfp_internal.h"
 
@@ -307,16 +308,51 @@ static cmd_status_t handle_codec(void)
     esp_err_t err = bt_manager_hfp_get_status(&status);
     if (err != ESP_OK) return send_esp_error(NULL, err);
 
-    char data[96];
+    char data[128];
     if (!format_checked(data, sizeof(data),
-                        "GEN=%" PRIu32 ",CODEC=%s",
+                        "GEN=%" PRIu32 ",CODEC=%s,PREF=%s,PEER_MSBC=%s,"
+                        "CVSD_REASON=%s",
                         status.duplex.session_generation,
-                        wire_codec(status.duplex.codec))) {
+                        wire_codec(status.duplex.codec),
+                        bt_hfp_codec_pref_wire(bt_hfp_codec_pref_get()),
+                        bt_hfp_peer_msbc_wire(bt_hfp_codec_pref_peer_msbc()),
+                        bt_hfp_cvsd_reason_wire(
+                            bt_hfp_codec_pref_last_cvsd_reason()))) {
         (void)cmd_send_response(CMD_STATUS_ERR, "HFP",
                                 "CODEC_LINE_TOO_LONG", NULL);
         return CMD_SUCCESS;
     }
     (void)cmd_send_response(CMD_STATUS_OK, "HFP", "CODEC", data);
+    return CMD_SUCCESS;
+}
+
+/* HFP CODEC AUTO|CVSD: choose the codec for the next audio connection. */
+static cmd_status_t handle_codec_pref(const char *pref_text)
+{
+    bt_hfp_codec_pref_t pref;
+    if (pref_text != NULL && strcasecmp(pref_text, "AUTO") == 0) {
+        pref = BT_HFP_CODEC_PREF_AUTO;
+    } else if (pref_text != NULL && strcasecmp(pref_text, "CVSD") == 0) {
+        pref = BT_HFP_CODEC_PREF_CVSD;
+    } else {
+        char safe_pref[CMD_MAX_PARAM_LEN];
+        sanitize_field(pref_text, safe_pref, sizeof(safe_pref));
+        (void)cmd_send_response(CMD_STATUS_ERR, "HFP",
+                                "UNKNOWN_CODEC_PREF", safe_pref);
+        return CMD_SUCCESS;
+    }
+
+    esp_err_t err = bt_hfp_codec_pref_set(pref);
+    if (err != ESP_OK) return send_esp_error(pref_text, err);
+
+    char data[48];
+    if (!format_checked(data, sizeof(data), "PREF=%s",
+                        bt_hfp_codec_pref_wire(pref))) {
+        (void)cmd_send_response(CMD_STATUS_ERR, "HFP",
+                                "CODEC_LINE_TOO_LONG", NULL);
+        return CMD_SUCCESS;
+    }
+    (void)cmd_send_response(CMD_STATUS_OK, "HFP", "CODEC_SET", data);
     return CMD_SUCCESS;
 }
 
@@ -384,7 +420,9 @@ cmd_status_t cmd_handle_hfp(const cmd_context_t *ctx)
             ? handle_mode(ctx->params[1]) : invalid_count();
     }
     if (strcasecmp(subcommand, "CODEC") == 0) {
-        return ctx->param_count == 1 ? handle_codec() : invalid_count();
+        if (ctx->param_count == 1) return handle_codec();
+        return ctx->param_count == 2
+            ? handle_codec_pref(ctx->params[1]) : invalid_count();
     }
     if (strcasecmp(subcommand, "STATS") == 0) {
         return ctx->param_count == 1 ? handle_stats() : invalid_count();

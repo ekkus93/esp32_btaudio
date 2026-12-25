@@ -4,6 +4,7 @@
 
 #include "bt_duplex_policy.h"
 #include "bt_duplex_state.h"
+#include "bt_hfp_codec_pref.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,6 +40,10 @@ esp_err_t bt_hfp_event_emit_policy(bt_duplex_policy_state_t state,
                                    bt_duplex_mode_t effective,
                                    bt_duplex_downlink_owner_t downlink_owner,
                                    uint32_t session_generation);
+/* EVENT|HFP|CODEC|CVSD|<reason>|<generation>: a call's audio came up on CVSD,
+ * and why. Not emitted for mSBC. */
+esp_err_t bt_hfp_event_emit_cvsd_reason(bt_hfp_cvsd_reason_t reason,
+                                        uint32_t session_generation);
 esp_err_t bt_hfp_event_emit_i2s(bt_hfp_i2s_state_t state,
                                 esp_err_t error,
                                 uint32_t session_generation);

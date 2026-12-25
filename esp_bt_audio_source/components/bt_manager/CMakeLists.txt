@@ -44,6 +44,7 @@ idf_component_register(
         "bt_hfp_downlink.c"
         "bt_hfp_msbc.c"
         "bt_hfp_plc.c"
+        "bt_hfp_codec_pref.c"
         "bt_hfp_audio_control.c"
         "bt_hfp_audio_control_i2s.c"
         "bt_hfp_audio_control_work.c"

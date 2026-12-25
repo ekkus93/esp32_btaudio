@@ -1,5 +1,7 @@
 #include "bt_hfp_ag_internal.h"
 #include "bt_hfp_audio.h"
+#include "bt_hfp_codec_pref.h"
+#include "bt_hfp_event_contract.h"
 #include "bt_hfp_connection.h"
 #include "bt_duplex_policy.h"
 #include "bt_link_role.h"
@@ -249,6 +251,39 @@ static void handle_production_audio_event(const char *peer,
     bind_audio_callback_state(peer, param);
 }
 
+static void record_event_emit(esp_err_t err)
+{
+    if (err == ESP_OK || bt_hfp_ag_lock() != ESP_OK) return;
+    g_bt_hfp_ag.snapshot.response_failures++;
+    g_bt_hfp_ag.snapshot.last_error = err;
+    (void)bt_hfp_ag_unlock(ESP_OK);
+}
+
+/* Keep the codec preference module in step with the link, and say why
+ * whenever a call's audio comes up on CVSD. */
+static void note_connection_for_codec(esp_hf_connection_state_t state)
+{
+    if (state == ESP_HF_CONNECTION_STATE_SLC_CONNECTED) {
+        bt_hfp_codec_pref_on_link_up();
+    } else if (state == ESP_HF_CONNECTION_STATE_DISCONNECTED) {
+        bt_hfp_codec_pref_on_link_down();
+    }
+}
+
+static void note_audio_for_codec(esp_hf_audio_state_t state)
+{
+    bool connected = state == ESP_HF_AUDIO_STATE_CONNECTED ||
+                     state == ESP_HF_AUDIO_STATE_CONNECTED_MSBC;
+    if (!connected && state != ESP_HF_AUDIO_STATE_DISCONNECTED) return;
+    bt_hfp_cvsd_reason_t reason = bt_hfp_codec_pref_on_audio(
+        connected, state == ESP_HF_AUDIO_STATE_CONNECTED);
+    if (reason == BT_HFP_CVSD_REASON_NONE) return;
+    bt_duplex_snapshot_t snapshot;
+    if (bt_duplex_get_snapshot(&snapshot) != ESP_OK) return;
+    record_event_emit(
+        bt_hfp_event_emit_cvsd_reason(reason, snapshot.session_generation));
+}
+
 static void record_query_reply(esp_err_t err)
 {
     if (err == ESP_OK || bt_hfp_ag_lock() != ESP_OK) return;
@@ -347,6 +382,7 @@ static void production_event_callback(esp_hf_cb_event_t event,
         if (param->conn_stat.state == ESP_HF_CONNECTION_STATE_SLC_CONNECTED) {
             bt_link_request_central_role(param->conn_stat.remote_bda, "HFP SLC");
         }
+        note_connection_for_codec(param->conn_stat.state);
         bt_hfp_ag_handle_connection_state(
             peer, (bt_hfp_ag_connection_state_t)param->conn_stat.state);
         break;
@@ -362,6 +398,7 @@ static void production_event_callback(esp_hf_cb_event_t event,
         }
         bda_to_string(param->audio_stat.remote_addr, peer);
         handle_production_audio_event(peer, param);
+        note_audio_for_codec(param->audio_stat.state);
         break;
     case ESP_HF_BCS_RESPONSE_EVT:
         bda_to_string(param->bcs_rep.remote_addr, peer);
@@ -371,6 +408,8 @@ static void production_event_callback(esp_hf_cb_event_t event,
         break;
 #if CONFIG_BT_HFP_WBS_ENABLE
     case ESP_HF_WBS_RESPONSE_EVT:
+        bt_hfp_codec_pref_on_stack_codec(
+            param->wbs_rep.codec == ESP_HF_WBS_YES);
         bda_to_string(param->wbs_rep.remote_addr, peer);
         bt_hfp_ag_handle_codec_event(
             peer, param->wbs_rep.codec == ESP_HF_WBS_YES

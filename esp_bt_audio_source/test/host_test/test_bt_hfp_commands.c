@@ -11,6 +11,8 @@ void test_hfp_disconnect_acceptance_and_idempotence_are_distinct(void);
 void test_hfp_audio_start_stop_only_claim_confirmed_success(void);
 void test_hfp_mode_parsing_is_exact(void);
 void test_hfp_codec_reports_authoritative_generation(void);
+void test_hfp_codec_reports_preference_peer_and_reason(void);
+void test_hfp_codec_preference_is_set_and_parsed_exactly(void);
 void test_hfp_stats_max_values_are_split_without_truncation(void);
 void test_hfp_stats_reports_fd13_available_diagnostics(void);
 void test_hfp_stats_reports_unavailable_diagnostics_without_fake_zero(void);
@@ -39,6 +41,8 @@ int main(void)
     RUN_TEST(test_hfp_audio_start_stop_only_claim_confirmed_success);
     RUN_TEST(test_hfp_mode_parsing_is_exact);
     RUN_TEST(test_hfp_codec_reports_authoritative_generation);
+    RUN_TEST(test_hfp_codec_reports_preference_peer_and_reason);
+    RUN_TEST(test_hfp_codec_preference_is_set_and_parsed_exactly);
     RUN_TEST(test_hfp_stats_max_values_are_split_without_truncation);
     RUN_TEST(test_hfp_stats_reports_fd13_available_diagnostics);
     RUN_TEST(test_hfp_stats_reports_unavailable_diagnostics_without_fake_zero);
