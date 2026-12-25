@@ -281,3 +281,12 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - CVSD stays below 100% even with concealment; an earlier low-loss CVSD run also read 96%, so the rest looks like the codec itself, not checked further.
 - Host tests 1296/1296 (4 new module cases, 4 new receive-path cases, 1 renamed); all 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Board runs this build.
 - Kawa restored (Echo reconnected).
+
+## 2026-12-25T20:03:55Z - Claude Fable 5.2 - Strict mSBC-only codec preference added (uncommitted)
+
+- `HFP CODEC MSBC`: third preference in `bt_hfp_codec_pref.c`. `HFP AUDIO START` replies `ERR|HFP|MSBC_UNAVAILABLE|<reason>` without opening audio when the connected peer does not offer mSBC, and also when the link comes up on CVSD anyway.
+- Any CVSD audio connection under this preference (peer-opened or Bluedroid's own fallback) emits `EVENT|HFP|CODEC|REJECTED|<reason>|<gen>` and is closed with `esp_hf_ag_audio_disconnect` from the AG callback. `HFP CODEC` gains `REJECT_REASON`, kept until an mSBC call, a preference change or disconnect.
+- Hardware (second WROOM32, kawa as HF): with mSBC offered, strict call comes up `CONNECTED_MSBC`. With kawa made CVSD-only (`bluez5.enable-msbc = false` in the test-peer wireplumber conf, since reverted) kawa sends no codec list: start refused with `PEER_NO_CODEC_NEGOTIATION`; under AUTO the call is CVSD with that reason (second reason now seen on hardware). Temporary build with the up-front check off: `CONNECTED_CVSD`, `REJECTED`, `DISCONNECTED` all at the same 10 ms timestamp, command reply `ERR|HFP|MSBC_UNAVAILABLE`.
+- Side effect, existing behaviour: the audio control layer treats the closed link as a dropped call, so health goes `DEGRADED|OPERATION_FAILED` and stayed that way through the next good call. Not changed.
+- Not seen on hardware: `PEER_NO_MSBC` and `MSBC_SETUP_FAILED`. Preference still not stored across reboots.
+- Host tests 1302/1302; 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Board runs the final build; kawa's conf and Echo connection restored.

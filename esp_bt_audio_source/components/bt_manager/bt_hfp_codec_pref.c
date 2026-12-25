@@ -13,6 +13,7 @@
 static atomic_uint s_pref = BT_HFP_CODEC_PREF_AUTO;
 static atomic_uint s_peer_msbc = BT_HFP_PEER_MSBC_UNKNOWN;
 static atomic_uint s_last_reason = BT_HFP_CVSD_REASON_NONE;
+static atomic_uint s_last_reject = BT_HFP_CVSD_REASON_NONE;
 static atomic_bool s_link_up = false;
 /* Codec selections this module has sent to the stack and not yet seen
  * reported back. See bt_hfp_codec_pref_on_stack_codec(). */
@@ -64,18 +65,52 @@ bt_hfp_cvsd_reason_t bt_hfp_codec_pref_last_cvsd_reason(void)
     return (bt_hfp_cvsd_reason_t)atomic_load(&s_last_reason);
 }
 
+bt_hfp_cvsd_reason_t bt_hfp_codec_pref_last_reject_reason(void)
+{
+    return (bt_hfp_cvsd_reason_t)atomic_load(&s_last_reject);
+}
+
+bool bt_hfp_codec_pref_requires_msbc(void)
+{
+    return bt_hfp_codec_pref_get() == BT_HFP_CODEC_PREF_MSBC;
+}
+
+bt_hfp_cvsd_reason_t bt_hfp_codec_pref_cvsd_reason_now(void)
+{
+    if (bt_hfp_codec_pref_get() == BT_HFP_CODEC_PREF_CVSD) {
+        return BT_HFP_CVSD_REASON_FORCED;
+    }
+    switch (bt_hfp_codec_pref_peer_msbc()) {
+    case BT_HFP_PEER_MSBC_YES: return BT_HFP_CVSD_REASON_MSBC_SETUP_FAILED;
+    case BT_HFP_PEER_MSBC_NO: return BT_HFP_CVSD_REASON_PEER_NO_MSBC;
+    default: return BT_HFP_CVSD_REASON_PEER_NO_CODEC_NEGOTIATION;
+    }
+}
+
+bt_hfp_cvsd_reason_t bt_hfp_codec_pref_start_blocker(void)
+{
+    /* Without a connection the start fails for its own reason; with a peer
+     * that offers mSBC it is worth trying. */
+    if (!bt_hfp_codec_pref_requires_msbc() || !atomic_load(&s_link_up) ||
+        bt_hfp_codec_pref_peer_msbc() == BT_HFP_PEER_MSBC_YES) {
+        return BT_HFP_CVSD_REASON_NONE;
+    }
+    return bt_hfp_codec_pref_cvsd_reason_now();
+}
+
 esp_err_t bt_hfp_codec_pref_set(bt_hfp_codec_pref_t pref)
 {
     if ((unsigned)pref >= (unsigned)BT_HFP_CODEC_PREF_COUNT) {
         return ESP_ERR_INVALID_ARG;
     }
     atomic_store(&s_pref, (unsigned)pref);
+    atomic_store(&s_last_reject, (unsigned)BT_HFP_CVSD_REASON_NONE);
     /* With no connection there is nothing to tell the stack: the preference
      * is applied when the next peer sends its codec list. A peer that does
      * not offer mSBC gets CVSD from the stack whatever is asked. */
     if (atomic_load(&s_link_up) &&
         atomic_load(&s_peer_msbc) == (unsigned)BT_HFP_PEER_MSBC_YES) {
-        select_codec(pref == BT_HFP_CODEC_PREF_AUTO);
+        select_codec(pref != BT_HFP_CODEC_PREF_CVSD);
     }
     return ESP_OK;
 }
@@ -91,6 +126,7 @@ void bt_hfp_codec_pref_on_link_down(void)
     atomic_store(&s_peer_msbc, (unsigned)BT_HFP_PEER_MSBC_UNKNOWN);
     atomic_store(&s_own_selections, 0);
     atomic_store(&s_last_reason, (unsigned)BT_HFP_CVSD_REASON_NONE);
+    atomic_store(&s_last_reject, (unsigned)BT_HFP_CVSD_REASON_NONE);
 }
 
 void bt_hfp_codec_pref_on_stack_codec(bool msbc)
@@ -119,21 +155,12 @@ bt_hfp_cvsd_reason_t bt_hfp_codec_pref_on_audio(bool connected, bool cvsd)
 {
     bt_hfp_cvsd_reason_t reason = BT_HFP_CVSD_REASON_NONE;
     if (connected && cvsd) {
-        if (bt_hfp_codec_pref_get() == BT_HFP_CODEC_PREF_CVSD) {
-            reason = BT_HFP_CVSD_REASON_FORCED;
-        } else {
-            switch (bt_hfp_codec_pref_peer_msbc()) {
-            case BT_HFP_PEER_MSBC_YES:
-                reason = BT_HFP_CVSD_REASON_MSBC_SETUP_FAILED;
-                break;
-            case BT_HFP_PEER_MSBC_NO:
-                reason = BT_HFP_CVSD_REASON_PEER_NO_MSBC;
-                break;
-            default:
-                reason = BT_HFP_CVSD_REASON_PEER_NO_CODEC_NEGOTIATION;
-                break;
-            }
+        reason = bt_hfp_codec_pref_cvsd_reason_now();
+        if (bt_hfp_codec_pref_requires_msbc()) {
+            atomic_store(&s_last_reject, (unsigned)reason);
         }
+    } else if (connected) {
+        atomic_store(&s_last_reject, (unsigned)BT_HFP_CVSD_REASON_NONE);
     }
     atomic_store(&s_last_reason, (unsigned)reason);
     return reason;
@@ -144,6 +171,7 @@ const char *bt_hfp_codec_pref_wire(bt_hfp_codec_pref_t pref)
     switch (pref) {
     case BT_HFP_CODEC_PREF_AUTO: return "AUTO";
     case BT_HFP_CODEC_PREF_CVSD: return "CVSD";
+    case BT_HFP_CODEC_PREF_MSBC: return "MSBC";
     default: return NULL;
     }
 }

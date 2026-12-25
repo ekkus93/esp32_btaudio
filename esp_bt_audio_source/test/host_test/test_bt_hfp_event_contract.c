@@ -91,13 +91,13 @@ void test_audio_mode_i2s_and_health_wire_records_are_stable(void)
 void test_cvsd_reason_event_wire_records_are_stable(void)
 {
     TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_event_emit_cvsd_reason(
-        BT_HFP_CVSD_REASON_FORCED, 9U));
+        BT_HFP_CVSD_REASON_FORCED, false, 9U));
     TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_event_emit_cvsd_reason(
-        BT_HFP_CVSD_REASON_PEER_NO_CODEC_NEGOTIATION, 9U));
+        BT_HFP_CVSD_REASON_PEER_NO_CODEC_NEGOTIATION, false, 9U));
     TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_event_emit_cvsd_reason(
-        BT_HFP_CVSD_REASON_PEER_NO_MSBC, 9U));
+        BT_HFP_CVSD_REASON_PEER_NO_MSBC, false, 9U));
     TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_event_emit_cvsd_reason(
-        BT_HFP_CVSD_REASON_MSBC_SETUP_FAILED, 9U));
+        BT_HFP_CVSD_REASON_MSBC_SETUP_FAILED, false, 9U));
     TEST_ASSERT_EQUAL_size_t(4U, bt_hfp_event_command_stub_count());
     TEST_ASSERT_EQUAL_STRING("EVENT|HFP|CODEC|CVSD|FORCED|9",
                              bt_hfp_event_command_stub_line(0U));
@@ -110,14 +110,30 @@ void test_cvsd_reason_event_wire_records_are_stable(void)
                              bt_hfp_event_command_stub_line(3U));
 }
 
+void test_cvsd_rejected_event_wire_records_are_stable(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_event_emit_cvsd_reason(
+        BT_HFP_CVSD_REASON_PEER_NO_MSBC, true, 4U));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_event_emit_cvsd_reason(
+        BT_HFP_CVSD_REASON_MSBC_SETUP_FAILED, true, 4U));
+    TEST_ASSERT_EQUAL_STRING("EVENT|HFP|CODEC|REJECTED|PEER_NO_MSBC|4",
+                             bt_hfp_event_command_stub_line(0U));
+    TEST_ASSERT_EQUAL_STRING("EVENT|HFP|CODEC|REJECTED|MSBC_SETUP_FAILED|4",
+                             bt_hfp_event_command_stub_line(1U));
+    /* A forced-CVSD call is never a rejection. */
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, bt_hfp_event_emit_cvsd_reason(
+        BT_HFP_CVSD_REASON_FORCED, true, 4U));
+    TEST_ASSERT_EQUAL_size_t(2U, bt_hfp_event_command_stub_count());
+}
+
 void test_cvsd_reason_event_rejects_no_reason_and_no_session(void)
 {
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, bt_hfp_event_emit_cvsd_reason(
-        BT_HFP_CVSD_REASON_NONE, 9U));
+        BT_HFP_CVSD_REASON_NONE, false, 9U));
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, bt_hfp_event_emit_cvsd_reason(
-        BT_HFP_CVSD_REASON_COUNT, 9U));
+        BT_HFP_CVSD_REASON_COUNT, false, 9U));
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, bt_hfp_event_emit_cvsd_reason(
-        BT_HFP_CVSD_REASON_FORCED, 0U));
+        BT_HFP_CVSD_REASON_FORCED, false, 0U));
     TEST_ASSERT_EQUAL_size_t(0U, bt_hfp_event_command_stub_count());
 }
 
@@ -333,6 +349,7 @@ int main(void)
     RUN_TEST(test_invalid_profile_mac_is_rejected_without_emission);
     RUN_TEST(test_audio_mode_i2s_and_health_wire_records_are_stable);
     RUN_TEST(test_cvsd_reason_event_wire_records_are_stable);
+    RUN_TEST(test_cvsd_rejected_event_wire_records_are_stable);
     RUN_TEST(test_cvsd_reason_event_rejects_no_reason_and_no_session);
     RUN_TEST(test_i2s_event_rejects_inconsistent_error_fields);
     RUN_TEST(test_generic_failure_uses_stable_esp_fail_token);

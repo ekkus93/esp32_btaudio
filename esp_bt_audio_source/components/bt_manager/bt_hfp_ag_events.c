@@ -270,7 +270,8 @@ static void note_connection_for_codec(esp_hf_connection_state_t state)
     }
 }
 
-static void note_audio_for_codec(esp_hf_audio_state_t state)
+static void note_audio_for_codec(esp_hf_audio_state_t state,
+                                 esp_bd_addr_t remote_addr)
 {
     bool connected = state == ESP_HF_AUDIO_STATE_CONNECTED ||
                      state == ESP_HF_AUDIO_STATE_CONNECTED_MSBC;
@@ -280,8 +281,12 @@ static void note_audio_for_codec(esp_hf_audio_state_t state)
     if (reason == BT_HFP_CVSD_REASON_NONE) return;
     bt_duplex_snapshot_t snapshot;
     if (bt_duplex_get_snapshot(&snapshot) != ESP_OK) return;
-    record_event_emit(
-        bt_hfp_event_emit_cvsd_reason(reason, snapshot.session_generation));
+    /* Under the MSBC preference a CVSD call is not kept: say so and close the
+     * audio link. The request only queues a message to the stack. */
+    bool rejected = bt_hfp_codec_pref_requires_msbc();
+    record_event_emit(bt_hfp_event_emit_cvsd_reason(
+        reason, rejected, snapshot.session_generation));
+    if (rejected) record_event_emit(esp_hf_ag_audio_disconnect(remote_addr));
 }
 
 static void record_query_reply(esp_err_t err)
@@ -398,7 +403,8 @@ static void production_event_callback(esp_hf_cb_event_t event,
         }
         bda_to_string(param->audio_stat.remote_addr, peer);
         handle_production_audio_event(peer, param);
-        note_audio_for_codec(param->audio_stat.state);
+        note_audio_for_codec(param->audio_stat.state,
+                             param->audio_stat.remote_addr);
         break;
     case ESP_HF_BCS_RESPONSE_EVT:
         bda_to_string(param->bcs_rep.remote_addr, peer);

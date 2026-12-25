@@ -283,11 +283,13 @@ esp_err_t bt_hfp_event_emit_audio(bt_hfp_audio_state_t state,
 }
 
 esp_err_t bt_hfp_event_emit_cvsd_reason(bt_hfp_cvsd_reason_t reason,
+                                        bool rejected,
                                         uint32_t session_generation)
 {
     char data[BT_HFP_EVENT_DATA_LEN];
     if (reason <= BT_HFP_CVSD_REASON_NONE ||
-        reason >= BT_HFP_CVSD_REASON_COUNT || session_generation == 0U) {
+        reason >= BT_HFP_CVSD_REASON_COUNT || session_generation == 0U ||
+        (rejected && reason == BT_HFP_CVSD_REASON_FORCED)) {
         return ESP_ERR_INVALID_ARG;
     }
     const char *reason_text;
@@ -302,7 +304,8 @@ esp_err_t bt_hfp_event_emit_cvsd_reason(bt_hfp_cvsd_reason_t reason,
     default: reason_text = "MSBC_SETUP_FAILED"; break;
     }
     return format_and_emit("CODEC", data, sizeof(data),
-                           "CVSD|%s|%" PRIu32,
+                           "%s|%s|%" PRIu32,
+                           rejected ? "REJECTED" : "CVSD",
                            reason_text, session_generation);
 }
 

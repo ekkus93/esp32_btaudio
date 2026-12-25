@@ -233,14 +233,36 @@ static cmd_status_t send_audio_status_unavailable(const char *operation,
                              "AUDIO_STATUS_UNAVAILABLE", data);
 }
 
+/* Under HFP CODEC MSBC a call that cannot be wideband is an error, never a
+ * quiet CVSD call. */
+static void send_msbc_unavailable(bt_hfp_cvsd_reason_t reason)
+{
+    (void)cmd_send_response(CMD_STATUS_ERR, "HFP", "MSBC_UNAVAILABLE",
+                            bt_hfp_cvsd_reason_wire(reason));
+}
+
 static cmd_status_t handle_audio_start(void)
 {
+    bt_hfp_cvsd_reason_t blocker = bt_hfp_codec_pref_start_blocker();
+    if (blocker != BT_HFP_CVSD_REASON_NONE) {
+        send_msbc_unavailable(blocker);
+        return CMD_SUCCESS;
+    }
+
     esp_err_t err = bt_manager_hfp_audio_start();
     if (err != ESP_OK) return send_esp_error(NULL, err);
 
     bt_hfp_manager_status_t status;
     err = bt_manager_hfp_get_status(&status);
     if (err != ESP_OK) return send_audio_status_unavailable("START", err);
+
+    /* The link came up on CVSD after all (the stack falls back by itself
+     * when mSBC setup fails). The audio event handler is closing it. */
+    if (bt_hfp_codec_pref_requires_msbc() &&
+        status.duplex.codec == BT_HFP_CODEC_CVSD) {
+        send_msbc_unavailable(bt_hfp_codec_pref_cvsd_reason_now());
+        return CMD_SUCCESS;
+    }
 
     char data[96];
     if (!format_checked(data, sizeof(data),
@@ -308,16 +330,18 @@ static cmd_status_t handle_codec(void)
     esp_err_t err = bt_manager_hfp_get_status(&status);
     if (err != ESP_OK) return send_esp_error(NULL, err);
 
-    char data[128];
+    char data[160];
     if (!format_checked(data, sizeof(data),
                         "GEN=%" PRIu32 ",CODEC=%s,PREF=%s,PEER_MSBC=%s,"
-                        "CVSD_REASON=%s",
+                        "CVSD_REASON=%s,REJECT_REASON=%s",
                         status.duplex.session_generation,
                         wire_codec(status.duplex.codec),
                         bt_hfp_codec_pref_wire(bt_hfp_codec_pref_get()),
                         bt_hfp_peer_msbc_wire(bt_hfp_codec_pref_peer_msbc()),
                         bt_hfp_cvsd_reason_wire(
-                            bt_hfp_codec_pref_last_cvsd_reason()))) {
+                            bt_hfp_codec_pref_last_cvsd_reason()),
+                        bt_hfp_cvsd_reason_wire(
+                            bt_hfp_codec_pref_last_reject_reason()))) {
         (void)cmd_send_response(CMD_STATUS_ERR, "HFP",
                                 "CODEC_LINE_TOO_LONG", NULL);
         return CMD_SUCCESS;
@@ -326,7 +350,7 @@ static cmd_status_t handle_codec(void)
     return CMD_SUCCESS;
 }
 
-/* HFP CODEC AUTO|CVSD: choose the codec for the next audio connection. */
+/* HFP CODEC AUTO|CVSD|MSBC: choose the codec for the next audio connection. */
 static cmd_status_t handle_codec_pref(const char *pref_text)
 {
     bt_hfp_codec_pref_t pref;
@@ -334,6 +358,8 @@ static cmd_status_t handle_codec_pref(const char *pref_text)
         pref = BT_HFP_CODEC_PREF_AUTO;
     } else if (pref_text != NULL && strcasecmp(pref_text, "CVSD") == 0) {
         pref = BT_HFP_CODEC_PREF_CVSD;
+    } else if (pref_text != NULL && strcasecmp(pref_text, "MSBC") == 0) {
+        pref = BT_HFP_CODEC_PREF_MSBC;
     } else {
         char safe_pref[CMD_MAX_PARAM_LEN];
         sanitize_field(pref_text, safe_pref, sizeof(safe_pref));

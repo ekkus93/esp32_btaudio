@@ -192,12 +192,102 @@ static void test_disconnect_forgets_the_peer_but_keeps_the_preference(void)
     TEST_ASSERT_EQUAL(BT_HFP_PEER_MSBC_NO, bt_hfp_codec_pref_peer_msbc());
 }
 
+static void test_msbc_preference_keeps_msbc_selected(void)
+{
+    TEST_ASSERT_FALSE(bt_hfp_codec_pref_requires_msbc());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_MSBC));
+    TEST_ASSERT_TRUE(bt_hfp_codec_pref_requires_msbc());
+    bt_hfp_codec_pref_on_stack_codec(true);   /* stack already picked mSBC */
+    TEST_ASSERT_EQUAL_INT(0, s_selects);
+
+    /* Coming from forced CVSD on a live link, mSBC is selected again. */
+    bt_hfp_codec_pref_on_link_up();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_CVSD));
+    echo(false);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_MSBC));
+    TEST_ASSERT_EQUAL_INT(2, s_selects);
+    TEST_ASSERT_TRUE(s_last_msbc);
+}
+
+static void test_msbc_preference_blocks_start_only_for_a_known_bad_peer(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_MSBC));
+    /* No connection: the start fails for its own reason. */
+    TEST_ASSERT_EQUAL(BT_HFP_CVSD_REASON_NONE,
+                      bt_hfp_codec_pref_start_blocker());
+
+    bt_hfp_codec_pref_on_link_up();           /* connected, no codec list */
+    TEST_ASSERT_EQUAL(BT_HFP_CVSD_REASON_PEER_NO_CODEC_NEGOTIATION,
+                      bt_hfp_codec_pref_start_blocker());
+    bt_hfp_codec_pref_on_stack_codec(false);  /* list without mSBC */
+    TEST_ASSERT_EQUAL(BT_HFP_CVSD_REASON_PEER_NO_MSBC,
+                      bt_hfp_codec_pref_start_blocker());
+    bt_hfp_codec_pref_on_stack_codec(true);
+    TEST_ASSERT_EQUAL(BT_HFP_CVSD_REASON_NONE,
+                      bt_hfp_codec_pref_start_blocker());
+
+    /* The other preferences never block. */
+    bt_hfp_codec_pref_on_stack_codec(false);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_AUTO));
+    TEST_ASSERT_EQUAL(BT_HFP_CVSD_REASON_NONE,
+                      bt_hfp_codec_pref_start_blocker());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_CVSD));
+    TEST_ASSERT_EQUAL(BT_HFP_CVSD_REASON_NONE,
+                      bt_hfp_codec_pref_start_blocker());
+}
+
+static void test_msbc_preference_records_why_a_cvsd_call_was_rejected(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_MSBC));
+    bt_hfp_codec_pref_on_stack_codec(true);
+    TEST_ASSERT_EQUAL(BT_HFP_CVSD_REASON_MSBC_SETUP_FAILED,
+                      bt_hfp_codec_pref_on_audio(true, true));
+    TEST_ASSERT_EQUAL(BT_HFP_CVSD_REASON_MSBC_SETUP_FAILED,
+                      bt_hfp_codec_pref_last_reject_reason());
+
+    /* It outlives the audio link it closed... */
+    (void)bt_hfp_codec_pref_on_audio(false, false);
+    TEST_ASSERT_EQUAL(BT_HFP_CVSD_REASON_NONE,
+                      bt_hfp_codec_pref_last_cvsd_reason());
+    TEST_ASSERT_EQUAL(BT_HFP_CVSD_REASON_MSBC_SETUP_FAILED,
+                      bt_hfp_codec_pref_last_reject_reason());
+    /* ...until a wideband call succeeds. */
+    (void)bt_hfp_codec_pref_on_audio(true, false);
+    TEST_ASSERT_EQUAL(BT_HFP_CVSD_REASON_NONE,
+                      bt_hfp_codec_pref_last_reject_reason());
+
+    /* A change of preference or the end of the connection clears it too. */
+    (void)bt_hfp_codec_pref_on_audio(true, true);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_AUTO));
+    TEST_ASSERT_EQUAL(BT_HFP_CVSD_REASON_NONE,
+                      bt_hfp_codec_pref_last_reject_reason());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_MSBC));
+    (void)bt_hfp_codec_pref_on_audio(true, true);
+    bt_hfp_codec_pref_on_link_down();
+    TEST_ASSERT_EQUAL(BT_HFP_CVSD_REASON_NONE,
+                      bt_hfp_codec_pref_last_reject_reason());
+}
+
+static void test_other_preferences_never_record_a_rejection(void)
+{
+    bt_hfp_codec_pref_on_link_up();
+    (void)bt_hfp_codec_pref_on_audio(true, true);
+    TEST_ASSERT_EQUAL(BT_HFP_CVSD_REASON_NONE,
+                      bt_hfp_codec_pref_last_reject_reason());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_CVSD));
+    (void)bt_hfp_codec_pref_on_audio(true, true);
+    TEST_ASSERT_EQUAL(BT_HFP_CVSD_REASON_NONE,
+                      bt_hfp_codec_pref_last_reject_reason());
+}
+
 static void test_wire_names_are_stable(void)
 {
     TEST_ASSERT_EQUAL_STRING("AUTO",
         bt_hfp_codec_pref_wire(BT_HFP_CODEC_PREF_AUTO));
     TEST_ASSERT_EQUAL_STRING("CVSD",
         bt_hfp_codec_pref_wire(BT_HFP_CODEC_PREF_CVSD));
+    TEST_ASSERT_EQUAL_STRING("MSBC",
+        bt_hfp_codec_pref_wire(BT_HFP_CODEC_PREF_MSBC));
     TEST_ASSERT_NULL(bt_hfp_codec_pref_wire(BT_HFP_CODEC_PREF_COUNT));
     TEST_ASSERT_EQUAL_STRING("UNKNOWN",
         bt_hfp_peer_msbc_wire(BT_HFP_PEER_MSBC_UNKNOWN));
@@ -232,6 +322,10 @@ int main(void)
     RUN_TEST(test_each_cvsd_reason);
     RUN_TEST(test_reason_clears_when_audio_ends_or_is_wideband);
     RUN_TEST(test_disconnect_forgets_the_peer_but_keeps_the_preference);
+    RUN_TEST(test_msbc_preference_keeps_msbc_selected);
+    RUN_TEST(test_msbc_preference_blocks_start_only_for_a_known_bad_peer);
+    RUN_TEST(test_msbc_preference_records_why_a_cvsd_call_was_rejected);
+    RUN_TEST(test_other_preferences_never_record_a_rejection);
     RUN_TEST(test_wire_names_are_stable);
     return UNITY_END();
 }
