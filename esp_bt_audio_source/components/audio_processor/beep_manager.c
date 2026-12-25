@@ -49,6 +49,8 @@ typedef struct {
 	size_t fade_frames;        /* Fade in/out duration in frames */
 	uint16_t amplitude_16;     /* Amplitude for 16-bit samples */
 	uint32_t amplitude_32;     /* Amplitude for 32-bit samples */
+	uint32_t epoch;            /* Bumped by every start, hold and restart */
+	bool held;                 /* Between hold and restart: fills mix nothing */
 } beep_overlay_state_t;
 
 static beep_overlay_state_t s_overlay = {0};
@@ -205,6 +207,8 @@ esp_err_t beep_overlay_start(const beep_request_t *req, const audio_config_t *cf
 	/* Initialize overlay state */
 	BEEP_ENTER_CRITICAL();
 	s_overlay.active = true;
+	s_overlay.held = false;
+	s_overlay.epoch++;
 	s_overlay.phase = 0.0;
 	s_overlay.phase_inc = phase_inc;
 	s_overlay.frames_generated = 0;
@@ -237,6 +241,28 @@ void beep_overlay_stop(void)
 	BEEP_EXIT_CRITICAL();
 }
 
+void beep_overlay_hold(void)
+{
+	BEEP_ENTER_CRITICAL();
+	if (s_overlay.active) {
+		s_overlay.held = true;
+		s_overlay.epoch++;
+	}
+	BEEP_EXIT_CRITICAL();
+}
+
+void beep_overlay_restart(void)
+{
+	BEEP_ENTER_CRITICAL();
+	if (s_overlay.active) {
+		s_overlay.held = false;
+		s_overlay.phase = 0.0;
+		s_overlay.frames_generated = 0;
+		s_overlay.epoch++;
+	}
+	BEEP_EXIT_CRITICAL();
+}
+
 void beep_overlay_fill(uint8_t *buffer, size_t bytes, const audio_config_t *cfg)
 {
 	if (buffer == NULL || bytes == 0 || cfg == NULL) {
@@ -249,6 +275,11 @@ void beep_overlay_fill(uint8_t *buffer, size_t bytes, const audio_config_t *cfg)
 		return;  /* No beep active - nothing to mix */
 	}
 	
+	if (s_overlay.held) {
+		BEEP_EXIT_CRITICAL();
+		return;  /* Waiting for the restart: leave the silence as it is */
+	}
+
 	/* Check if beep completed */
 	if (s_overlay.frames_generated >= s_overlay.total_frames) {
 		s_overlay.active = false;
@@ -269,6 +300,7 @@ void beep_overlay_fill(uint8_t *buffer, size_t bytes, const audio_config_t *cfg)
 	size_t fade_frames = s_overlay.fade_frames;
 	uint16_t amplitude_16 = s_overlay.amplitude_16;
 	uint32_t amplitude_32 = s_overlay.amplitude_32;
+	const uint32_t epoch = s_overlay.epoch;
 	BEEP_EXIT_CRITICAL();
 	
 	/* Calculate frame parameters */
@@ -352,10 +384,22 @@ void beep_overlay_fill(uint8_t *buffer, size_t bytes, const audio_config_t *cfg)
 	phase = fmod(phase + phase_inc * (double)frames_to_mix, 2.0 * M_PI);
 
 	/* Update state */
+	bool restarted = false;
 	BEEP_ENTER_CRITICAL();
 	if (s_overlay.active) {
-		s_overlay.phase = phase;
-		s_overlay.frames_generated += frames_to_mix;
+		if (s_overlay.epoch == epoch) {
+			s_overlay.phase = phase;
+			s_overlay.frames_generated += frames_to_mix;
+		} else {
+			restarted = true;
+		}
 	}
 	BEEP_EXIT_CRITICAL();
+
+	/* The beep was held or started again while these frames were being made:
+	 * they belong to the old run and would be heard as a blip ahead of the
+	 * new fade-in. A beep plays over silence, so silence replaces them. */
+	if (restarted) {
+		memset(buffer, 0, frames_to_mix * frame_bytes);
+	}
 }

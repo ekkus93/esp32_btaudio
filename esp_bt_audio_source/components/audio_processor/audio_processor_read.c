@@ -171,6 +171,7 @@ static esp_err_t read_exclusive(uint8_t* buffer, size_t size, size_t* bytes_read
     if (s_drop_ring_audio && s_audio_ring != NULL) {
         size_t drained = 0;
         uint8_t drain_buf[512];
+        beep_overlay_hold();  /* until the restart after the drain */
         size_t ring_capacity = audio_rb_capacity(s_audio_ring);
         size_t max_iterations = (ring_capacity / sizeof(drain_buf)) + 1;  /* Prevent infinite loop */
         size_t iterations = 0;
@@ -182,6 +183,19 @@ static esp_err_t read_exclusive(uint8_t* buffer, size_t size, size_t* bytes_read
         }
         
         s_drop_ring_audio = false;  /* Clear flag after drain */
+
+        /* The drain also took whatever the engine had already made of the
+         * beep, fade-in included, which left the beep starting at full level
+         * (measured on a capture). It was held above so nothing of the old
+         * run can land behind the drain; start it again from its first
+         * frame, and wake the engine so the empty ring is refilled at once
+         * instead of at its next tick. */
+        beep_overlay_restart();
+#ifndef UNIT_TEST
+        if (s_audio_engine_task_handle != NULL) {
+            xTaskNotifyGive(s_audio_engine_task_handle);
+        }
+#endif
         
         ESP_LOGI(TAG, "audio_processor_read: drained %zu bytes from ring buffer (beep starting)", drained);  // NOLINT(bugprone-branch-clone)
         
