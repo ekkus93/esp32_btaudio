@@ -77,8 +77,9 @@ esp_err_t bt_duplex_policy_evaluate(const bt_duplex_policy_input_t *input,
             result.state = BT_DUPLEX_POLICY_WAITING;
             result.reason = BT_DUPLEX_POLICY_REASON_WAITING_SCO;
         } else if (!input->hfp_downlink_supported) {
-            /* SCO is open with a codec that has no downlink send path
-             * (mSBC). Never report this as operationally satisfied. */
+            /* SCO is open with a codec that has no downlink send path.
+             * CVSD and mSBC both have one, so the caller reports this only
+             * for a codec it does not know. Never report it as satisfied. */
             result.state = BT_DUPLEX_POLICY_COMPATIBILITY_REQUIRED;
             result.reason =
                 BT_DUPLEX_POLICY_REASON_HFP_DOWNLINK_NOT_IMPLEMENTED;

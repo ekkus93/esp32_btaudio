@@ -46,9 +46,8 @@ typedef struct {
     bool a2dp_streaming;
     bool hfp_slc_connected;
     bool sco_connected;
-    /* The negotiated HFP codec has a downlink send path (CVSD does; mSBC
-     * would need an encoder the firmware does not have). Only meaningful
-     * while sco_connected. */
+    /* The negotiated HFP codec has a downlink send path (CVSD as PCM, mSBC
+     * through bt_hfp_msbc). Only meaningful while sco_connected. */
     bool hfp_downlink_supported;
     bool a2dp_interrupted_during_sco;
     bt_duplex_policy_reason_t interruption_reason;

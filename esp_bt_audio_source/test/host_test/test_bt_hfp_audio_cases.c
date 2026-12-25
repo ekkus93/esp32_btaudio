@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "bt_hfp_audio.h"
+#include "bt_hfp_msbc.h"
 #include "hfp_i2s_output.h"
 
 #define PEER "AA:BB:CC:DD:EE:FF"
@@ -16,6 +17,7 @@ void mock_hfp_audio_i2s_reset(void);
 void mock_hfp_audio_i2s_set_accept(bool accept);
 void mock_hfp_audio_i2s_set_expected_generation(uint32_t generation);
 unsigned mock_hfp_audio_i2s_calls(void);
+unsigned mock_hfp_audio_i2s_pcm16k_calls(void);
 uint32_t mock_hfp_audio_i2s_last_generation(void);
 size_t mock_hfp_audio_i2s_last_samples(void);
 const int16_t *mock_hfp_audio_i2s_last_pcm(void);
@@ -253,20 +255,199 @@ void test_bad_frame_is_rejected(void)
     TEST_ASSERT_EQUAL_UINT(0, mock_hfp_audio_i2s_calls());
 }
 
-void test_unexpected_msbc_is_rejected_visibly(void)
+static void register_and_activate_msbc(void)
 {
-    bt_hfp_audio_snapshot_t audio;
     bt_duplex_snapshot_t snapshot = ready_snapshot();
     snapshot.hfp_audio_state = BT_HFP_AUDIO_CONNECTED_MSBC;
     snapshot.codec = BT_HFP_CODEC_MSBC;
     TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_register_callback());
-    TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED,
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_apply_duplex_state(
+        &snapshot, PEER, SYNC_HANDLE, BT_HFP_MSBC_FRAME_BYTES));
+    mock_hfp_audio_i2s_set_expected_generation(GENERATION);
+}
+
+/* A received mSBC payload as the stack delivers it: `lead` bytes the stack
+ * failed to strip, the 57-byte frame (sync byte, then `tag`), then padding up
+ * to `total` bytes. */
+static size_t make_msbc_payload(uint8_t *out, size_t lead, uint8_t tag,
+                                size_t total)
+{
+    memset(out, 0, BT_HFP_MSBC_RX_MAX_BYTES);
+    out[lead] = BT_HFP_MSBC_SYNC_BYTE;
+    out[lead + 1U] = tag;
+    return total;
+}
+
+void test_msbc_route_activates(void)
+{
+    bt_hfp_audio_snapshot_t audio;
+    register_and_activate_msbc();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_get_snapshot(&audio));
+    TEST_ASSERT_TRUE(audio.accepting_incoming);
+    TEST_ASSERT_EQUAL(BT_HFP_CODEC_MSBC, audio.codec);
+    TEST_ASSERT_EQUAL_UINT64(0, audio.activation_failures);
+}
+
+void test_mismatched_state_and_codec_do_not_activate(void)
+{
+    bt_hfp_audio_snapshot_t audio;
+    bt_duplex_snapshot_t snapshot = ready_snapshot();
+    snapshot.hfp_audio_state = BT_HFP_AUDIO_CONNECTED_MSBC; /* codec: CVSD */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_register_callback());
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
                       bt_hfp_audio_apply_duplex_state(
                           &snapshot, PEER, SYNC_HANDLE, 120U));
     TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_get_snapshot(&audio));
     TEST_ASSERT_FALSE(audio.accepting_incoming);
     TEST_ASSERT_EQUAL_UINT64(1, audio.activation_failures);
-    TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, audio.last_error);
+}
+
+void test_msbc_frame_is_decoded_and_pushed_at_16k(void)
+{
+    uint8_t payload[BT_HFP_MSBC_RX_MAX_BYTES];
+    bt_hfp_audio_snapshot_t snapshot;
+    register_and_activate_msbc();
+    /* 58 bytes: the frame plus one padding byte, as measured on hardware. */
+    size_t len = make_msbc_payload(payload, 0U, 7U, 58U);
+
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, payload, len,
+                                      sizeof(payload), false);
+
+    TEST_ASSERT_EQUAL_UINT(1, mock_hfp_audio_i2s_pcm16k_calls());
+    TEST_ASSERT_EQUAL_size_t(BT_HFP_MSBC_FRAME_SAMPLES,
+                             mock_hfp_audio_i2s_last_samples());
+    TEST_ASSERT_EACH_EQUAL_INT16(7, mock_hfp_audio_i2s_last_pcm(),
+                                 BT_HFP_MSBC_FRAME_SAMPLES);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_get_snapshot(&snapshot));
+    TEST_ASSERT_EQUAL_UINT64(1, snapshot.accepted_frames);
+    TEST_ASSERT_EQUAL_UINT64(len, snapshot.accepted_bytes);
+    TEST_ASSERT_EQUAL_UINT64(0, snapshot.dropped_frames);
+}
+
+void test_msbc_frame_is_found_after_an_unstripped_header_byte(void)
+{
+    uint8_t payload[BT_HFP_MSBC_RX_MAX_BYTES];
+    register_and_activate_msbc();
+    size_t len = make_msbc_payload(payload, 1U, 9U, 59U);
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, payload, len,
+                                      sizeof(payload), false);
+    TEST_ASSERT_EQUAL_UINT(1, mock_hfp_audio_i2s_pcm16k_calls());
+    TEST_ASSERT_EACH_EQUAL_INT16(9, mock_hfp_audio_i2s_last_pcm(),
+                                 BT_HFP_MSBC_FRAME_SAMPLES);
+}
+
+void test_msbc_frame_without_sync_byte_counts_as_bad(void)
+{
+    uint8_t payload[BT_HFP_MSBC_RX_MAX_BYTES];
+    bt_hfp_audio_snapshot_t snapshot;
+    register_and_activate_msbc();
+    memset(payload, 0x11, sizeof(payload));
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, payload, 58U,
+                                      sizeof(payload), false);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_get_snapshot(&snapshot));
+    TEST_ASSERT_EQUAL_UINT64(1, snapshot.bad_frames);
+    TEST_ASSERT_EQUAL_UINT64(58, snapshot.bad_bytes);
+    TEST_ASSERT_EQUAL_UINT(0, mock_hfp_audio_i2s_calls());
+}
+
+void test_msbc_frame_flagged_bad_by_the_stack_is_dropped(void)
+{
+    uint8_t payload[BT_HFP_MSBC_RX_MAX_BYTES];
+    bt_hfp_audio_snapshot_t snapshot;
+    register_and_activate_msbc();
+    size_t len = make_msbc_payload(payload, 0U, 7U, 58U);
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, payload, len,
+                                      sizeof(payload), true);
+    /* A lost packet can arrive with any length; it is still a bad frame. */
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, payload, 30U,
+                                      sizeof(payload), true);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_get_snapshot(&snapshot));
+    TEST_ASSERT_EQUAL_UINT64(2, snapshot.bad_frames);
+    TEST_ASSERT_EQUAL_UINT64(0, snapshot.invalid_frames);
+    TEST_ASSERT_EQUAL_UINT(0, mock_hfp_audio_i2s_calls());
+}
+
+void test_msbc_frame_of_wrong_length_is_invalid(void)
+{
+    uint8_t payload[2U * BT_HFP_MSBC_RX_MAX_BYTES];
+    bt_hfp_audio_snapshot_t snapshot;
+    register_and_activate_msbc();
+    (void)make_msbc_payload(payload, 0U, 7U, 58U);
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, payload, 56U,
+                                      sizeof(payload), false);
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, payload, 61U,
+                                      sizeof(payload), false);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_get_snapshot(&snapshot));
+    TEST_ASSERT_EQUAL_UINT64(2, snapshot.invalid_frames);
+    TEST_ASSERT_EQUAL_UINT(0, mock_hfp_audio_i2s_calls());
+}
+
+void test_cvsd_session_does_not_decode_msbc(void)
+{
+    /* Same 58-byte payload on a CVSD session is 29 PCM samples, pushed
+     * through the 8 kHz path and never through the 16 kHz one. */
+    uint8_t payload[BT_HFP_MSBC_RX_MAX_BYTES];
+    register_and_activate();
+    size_t len = make_msbc_payload(payload, 0U, 7U, 58U);
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, payload, len,
+                                      sizeof(payload), false);
+    TEST_ASSERT_EQUAL_UINT(1, mock_hfp_audio_i2s_calls());
+    TEST_ASSERT_EQUAL_UINT(0, mock_hfp_audio_i2s_pcm16k_calls());
+    TEST_ASSERT_EQUAL_size_t(29U, mock_hfp_audio_i2s_last_samples());
+}
+
+void test_codec_change_between_calls_switches_the_route(void)
+{
+    uint8_t payload[BT_HFP_MSBC_RX_MAX_BYTES];
+    const int16_t pcm[] = {1, 2, 3};
+    register_and_activate_msbc();
+    size_t len = make_msbc_payload(payload, 0U, 7U, 58U);
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, payload, len,
+                                      sizeof(payload), false);
+    TEST_ASSERT_EQUAL_UINT(1, mock_hfp_audio_i2s_pcm16k_calls());
+
+    /* The next call on the same link negotiates CVSD. */
+    bt_hfp_audio_profile_stopping();
+    bt_duplex_snapshot_t cvsd = ready_snapshot();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_apply_duplex_state(
+        &cvsd, PEER, SYNC_HANDLE, 120U));
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, (const uint8_t *)pcm,
+                                      sizeof(pcm), sizeof(pcm), false);
+    TEST_ASSERT_EQUAL_UINT(1, mock_hfp_audio_i2s_pcm16k_calls());
+    TEST_ASSERT_EQUAL_UINT(2, mock_hfp_audio_i2s_calls());
+    TEST_ASSERT_EQUAL_size_t(3U, mock_hfp_audio_i2s_last_samples());
+
+    /* And back to mSBC: an odd-length frame is valid again. */
+    bt_hfp_audio_profile_stopping();
+    bt_duplex_snapshot_t msbc = ready_snapshot();
+    msbc.hfp_audio_state = BT_HFP_AUDIO_CONNECTED_MSBC;
+    msbc.codec = BT_HFP_CODEC_MSBC;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_apply_duplex_state(
+        &msbc, PEER, SYNC_HANDLE, BT_HFP_MSBC_FRAME_BYTES));
+    len = make_msbc_payload(payload, 1U, 5U, 59U);
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, payload, len,
+                                      sizeof(payload), false);
+    TEST_ASSERT_EQUAL_UINT(2, mock_hfp_audio_i2s_pcm16k_calls());
+}
+
+void test_msbc_find_frame_rules(void)
+{
+    uint8_t payload[BT_HFP_MSBC_RX_MAX_BYTES + 1U];
+    memset(payload, 0, sizeof(payload));
+    TEST_ASSERT_NULL(bt_hfp_msbc_find_frame(NULL, 58U));
+    TEST_ASSERT_NULL(bt_hfp_msbc_find_frame(payload, 58U)); /* no sync */
+    payload[0] = BT_HFP_MSBC_SYNC_BYTE;
+    TEST_ASSERT_EQUAL_PTR(payload, bt_hfp_msbc_find_frame(payload, 57U));
+    TEST_ASSERT_NULL(bt_hfp_msbc_find_frame(payload, 56U)); /* too short */
+    TEST_ASSERT_NULL(bt_hfp_msbc_find_frame(
+        payload, BT_HFP_MSBC_RX_MAX_BYTES + 1U));           /* too long */
+    payload[0] = 0U;
+    payload[2] = BT_HFP_MSBC_SYNC_BYTE;
+    TEST_ASSERT_EQUAL_PTR(&payload[2], bt_hfp_msbc_find_frame(payload, 59U));
+    TEST_ASSERT_NULL(bt_hfp_msbc_find_frame(payload, 58U)); /* frame cut */
+    payload[2] = 0U;
+    payload[3] = BT_HFP_MSBC_SYNC_BYTE;                     /* too far in */
+    TEST_ASSERT_NULL(bt_hfp_msbc_find_frame(payload, 60U));
 }
 
 void test_valid_unaligned_cvsd_frame_is_copied_whole(void)

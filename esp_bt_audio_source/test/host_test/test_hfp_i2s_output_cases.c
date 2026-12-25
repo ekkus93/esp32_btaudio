@@ -415,6 +415,40 @@ void test_stale_generation_and_cvsd_duplication(void)
     TEST_ASSERT_EQUAL_UINT64(2, snapshot.invalid_pushes);
 }
 
+void test_pcm16k_push_is_queued_unchanged(void)
+{
+    int16_t input[HFP_I2S_PCM16K_MAX_INPUT_SAMPLES];
+    int16_t output[HFP_I2S_PCM16K_MAX_INPUT_SAMPLES] = {0};
+    hfp_i2s_output_snapshot_t snapshot;
+    for (size_t i = 0; i < HFP_I2S_PCM16K_MAX_INPUT_SAMPLES; ++i) {
+        input[i] = (int16_t)(i * 100 - 6000);
+    }
+
+    initialize_component();
+    TEST_ASSERT_EQUAL(ESP_OK, hfp_i2s_output_start(GENERATION, PEER));
+    TEST_ASSERT_FALSE(hfp_i2s_output_push_pcm16k(
+        input, HFP_I2S_PCM16K_MAX_INPUT_SAMPLES, GENERATION - 1U));
+    TEST_ASSERT_TRUE(hfp_i2s_output_push_pcm16k(
+        input, HFP_I2S_PCM16K_MAX_INPUT_SAMPLES, GENERATION));
+    /* No rate conversion: the same samples, the same count. */
+    TEST_ASSERT_EQUAL(sizeof(output),
+                      hfp_i2s_output_test_read_pcm(output, sizeof(output),
+                                                   GENERATION));
+    TEST_ASSERT_EQUAL_INT16_ARRAY(input, output,
+                                  HFP_I2S_PCM16K_MAX_INPUT_SAMPLES);
+    TEST_ASSERT_EQUAL(0U, hfp_i2s_output_test_read_pcm(output, sizeof(output),
+                                                       GENERATION));
+    TEST_ASSERT_FALSE(hfp_i2s_output_push_pcm16k(NULL, 3U, GENERATION));
+    TEST_ASSERT_FALSE(hfp_i2s_output_push_pcm16k(input, 0U, GENERATION));
+    TEST_ASSERT_FALSE(hfp_i2s_output_push_pcm16k(
+        input, HFP_I2S_PCM16K_MAX_INPUT_SAMPLES + 1U, GENERATION));
+    TEST_ASSERT_EQUAL(ESP_OK, hfp_i2s_output_get_snapshot(&snapshot));
+    TEST_ASSERT_EQUAL_UINT64(1, snapshot.stale_pushes);
+    TEST_ASSERT_EQUAL_UINT64(3, snapshot.invalid_pushes);
+    TEST_ASSERT_EQUAL_UINT64(5, snapshot.push_calls);
+    TEST_ASSERT_EQUAL_UINT64(4, snapshot.push_failures);
+}
+
 void test_ring_full_rejects_entire_cvsd_frame(void)
 {
     int16_t input[HFP_I2S_CVSD_MAX_INPUT_SAMPLES];

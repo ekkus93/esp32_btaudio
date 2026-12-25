@@ -217,9 +217,7 @@ static void bind_audio_callback_state(const char *peer,
     bool same_peer = snapshot.peer_valid &&
         strcasecmp(snapshot.peer_mac, peer) == 0;
     if (route != ESP_OK && connected_event && same_peer) {
-        const char *reason = route == ESP_ERR_NOT_SUPPORTED
-            ? "mSBC unsupported during CVSD phase"
-            : "HFP audio callback route not ready";
+        const char *reason = "HFP audio callback route not ready";
         (void)bt_duplex_set_health(snapshot.session_generation, peer,
                                    BT_AUDIO_HEALTH_DEGRADED, route, reason);
     }

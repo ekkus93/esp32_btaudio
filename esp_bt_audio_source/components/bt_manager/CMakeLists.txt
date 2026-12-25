@@ -42,6 +42,7 @@ idf_component_register(
         "bt_hfp_connection.c"
         "bt_hfp_audio.c"
         "bt_hfp_downlink.c"
+        "bt_hfp_msbc.c"
         "bt_hfp_audio_control.c"
         "bt_hfp_audio_control_i2s.c"
         "bt_hfp_audio_control_work.c"
@@ -65,3 +66,13 @@ idf_component_register(
     REQUIRES bt_stack_stub bt
     PRIV_REQUIRES ${priv_requires}
 )
+
+# bt_hfp_msbc.c drives the SBC codec Bluedroid bundles (there is no public
+# mSBC API in ESP-IDF 6.1). Its headers are private to the bt component, so
+# the include directories are added for that one source file only.
+if(CONFIG_BT_ENABLED AND NOT CONFIG_APP_NO_BLOBS)
+    idf_component_get_property(bt_dir bt COMPONENT_DIR)
+    set(bluedroid_dir "${bt_dir}/host/bluedroid")
+    set_source_files_properties(bt_hfp_msbc.c PROPERTIES INCLUDE_DIRECTORIES
+        "${bluedroid_dir}/external/sbc/decoder/include;${bluedroid_dir}/external/sbc/encoder/include;${bluedroid_dir}/common/include;${bluedroid_dir}/stack/include;${bluedroid_dir}/config/include;${bt_dir}/common/include;${bt_dir}/common/osi/include")
+endif()

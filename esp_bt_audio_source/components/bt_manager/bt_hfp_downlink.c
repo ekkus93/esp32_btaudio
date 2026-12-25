@@ -5,6 +5,7 @@
 
 #include "audio_processor.h"
 #include "bt_duplex_state.h"
+#include "bt_hfp_msbc.h"
 #include "esp_a2dp_api.h"
 #include "esp_hf_ag_api.h"
 #include "esp_log.h"
@@ -29,6 +30,8 @@ typedef struct {
     atomic_uint generation;
     atomic_uint sync_conn_handle;
     atomic_uint preferred_frame_size;
+    /* HFP PCM rate of the running session: 8000 (CVSD) or 16000 (mSBC). */
+    atomic_uint codec_rate_hz;
     /* Set when a session ends so the sender task clears an alert it raised;
      * the task owns all health reporting. */
     atomic_bool alert_clear_pending;
@@ -143,10 +146,18 @@ static void send_one_frame_inner(uint32_t missed_slots,
         (void)hfp_downlink_note_skipped_frames(missed_slots, generation);
     }
 
-    const size_t frame_bytes = frame_bytes_now();
+    /* CVSD goes out as PCM in the frame size the stack prefers. mSBC goes
+     * out as one encoded 57-byte frame made from 120 samples (240 bytes) of
+     * 16 kHz PCM; the stack adds the H2 header. */
+    const bool msbc = atomic_load_explicit(&s_ctx.codec_rate_hz,
+                                           memory_order_relaxed) ==
+                      BT_HFP_MSBC_SAMPLE_RATE_HZ;
+    const size_t pcm_bytes = msbc
+        ? BT_HFP_MSBC_FRAME_SAMPLES * sizeof(int16_t) : frame_bytes_now();
+    const size_t frame_bytes = msbc ? BT_HFP_MSBC_FRAME_BYTES : pcm_bytes;
     /* A source error still leaves whatever is queued; the frame below is
      * padded with counted silence if that is not enough. */
-    (void)hfp_downlink_pump(audio_processor_read, frame_bytes, generation);
+    (void)hfp_downlink_pump(audio_processor_read, pcm_bytes, generation);
 
     esp_hf_audio_buff_t *buffer =
         esp_hf_ag_audio_buff_alloc((uint16_t)frame_bytes);
@@ -154,9 +165,13 @@ static void send_one_frame_inner(uint32_t missed_slots,
         bump(&s_ctx.alloc_failures, 1U);
         return;
     }
-    if (hfp_downlink_read_frame(buffer->data, frame_bytes, generation,
-                                NULL) != ESP_OK) {
-        /* The session ended between the checks above and here. */
+    static int16_t msbc_pcm[BT_HFP_MSBC_FRAME_SAMPLES]; /* sender task only */
+    uint8_t *pcm_dst = msbc ? (uint8_t *)msbc_pcm : buffer->data;
+    if (hfp_downlink_read_frame(pcm_dst, pcm_bytes, generation, NULL) !=
+            ESP_OK ||
+        (msbc && !bt_hfp_msbc_encode(msbc_pcm, buffer->data))) {
+        /* The session ended between the checks above and here, or the
+         * encoder refused the frame. */
         esp_hf_ag_audio_buff_free(buffer);
         bump(&s_ctx.frame_failures, 1U);
         return;
@@ -225,12 +240,21 @@ void bt_hfp_downlink_set_enabled(bool enabled, uint32_t generation,
         }
         return;
     }
-    if (was_enabled && old_generation == generation) return;
+    if (was_enabled && old_generation == generation &&
+        atomic_load_explicit(&s_ctx.codec_rate_hz, memory_order_relaxed) ==
+            codec_rate_hz) {
+        return;
+    }
+    /* Nothing may encode while the session (and the encoder) is replaced. */
+    atomic_store_explicit(&s_ctx.enabled, false, memory_order_release);
 
     audio_config_t config;
     memset(&config, 0, sizeof(config));
     esp_err_t err = ensure_task() ? audio_processor_get_config(&config)
                                   : ESP_ERR_NO_MEM;
+    if (err == ESP_OK && codec_rate_hz == BT_HFP_MSBC_SAMPLE_RATE_HZ) {
+        err = bt_hfp_msbc_encoder_reset();
+    }
     if (err == ESP_OK) {
         err = hfp_downlink_start(generation, (uint32_t)config.sample_rate,
                                  codec_rate_hz);
@@ -242,6 +266,8 @@ void bt_hfp_downlink_set_enabled(bool enabled, uint32_t generation,
         return;
     }
     atomic_store_explicit(&s_ctx.generation, generation, memory_order_release);
+    atomic_store_explicit(&s_ctx.codec_rate_hz, codec_rate_hz,
+                          memory_order_release);
     atomic_store_explicit(&s_ctx.enabled, true, memory_order_release);
     ESP_LOGI(DL_TAG, "downlink started (gen %u, %u Hz -> %u Hz)",
              (unsigned)generation, (unsigned)config.sample_rate,

@@ -143,7 +143,7 @@ Do not reference any generated review, response, template, or closeout file unle
 - [x] Use alignment-safe bounded copy and fixed-size conversion arrays.
 - [x] Push one whole converted frame to the generation-bound ring.
 - [x] Release each non-null ESP-IDF-owned buffer exactly once.
-- [x] Reject mSBC visibly until FD-21.
+- [x] Reject mSBC visibly until FD-21. (FD-21 landed 2026-12-25: mSBC is now decoded; see FD-21.)
 - [x] Use a nonblocking overlap gate and saturating overlap counter.
 - [x] Keep ordinary callback counters single-writer.
 - [x] Expose overlap through `HFP STATS`.
@@ -312,7 +312,7 @@ Do not reference any generated review, response, template, or closeout file unle
 - [x] Downmix and resample with explicit bounded phase state.
 - [x] Write to a bounded generation-bound downlink ring (4096 bytes).
 - [x] Disable work when HFP downlink is inactive.
-- [x] Reset phase/ring on session or codec change. Every start empties the ring and the converter, including a restart inside one call. Only CVSD exists, so no codec change can occur yet.
+- [x] Reset phase/ring on session or codec change. Every start empties the ring and the converter, including a restart inside one call. A codec change between calls restarts it at the new rate (host-tested). Within one call no codec change can occur yet.
 - [ ] Preserve source priority and A2DP timing. Source priority is preserved (the tap takes the engine's mixed output). A2DP timing after a call hands the ring back is not measured.
 - [x] Count overflow and reject hidden loss (`OVERFLOW_SAMPLES`, `SILENCE_BYTES`, `PARTIAL`, `SILENT` in `HFP STATS`).
 
@@ -334,10 +334,10 @@ Do not reference any generated review, response, template, or closeout file unle
 - [ ] Validate simultaneous earbud speaker downlink and microphone-to-I2S0 CVSD. Done on 2026-12-24 against a Linux HFP hands-free peer, not earbuds: board beep received at 262 Hz while the peer's 1 kHz tone reached I2S0 at 993 Hz.
 - [ ] Verify no false A2DP-streaming status.
 - [ ] Test AUTO transitions and all playback sources.
-- [ ] Enable WBS/mSBC only after CVSD acceptance.
-- [ ] Measure flash/DRAM growth.
-- [ ] Handle negotiation, fallback, codec changes, and stale old-codec data explicitly.
-- [ ] Add transition/fallback/flush/strict-mode tests and hardware validation.
+- [x] Enable WBS/mSBC only after CVSD acceptance. `CONFIG_BT_HFP_WBS_ENABLE=y` (2026-12-25). The firmware decodes and encodes mSBC itself (`bt_hfp_msbc.c`, Bluedroid's bundled SBC codec through private headers) because the external-codec option is on. Run on hardware against a Linux hands-free peer: the call negotiates mSBC, board beep received at the peer at 260 Hz with 100% tone share, 400/800/1600 Hz tones from the peer measured at I2S0 with 97% tone share each (frame loss about 3% in that run). A CVSD-only peer still gets CVSD in both directions.
+- [ ] Measure flash/DRAM growth. DRAM: about 17.4 KB free in an mSBC call (lowest 13 KB) against about 21 KB (lowest 17 KB) on CVSD, same board. Flash growth against the CVSD-only build is not measured.
+- [ ] Handle negotiation, fallback, codec changes, and stale old-codec data explicitly. Done: the route follows the codec each audio connection reports, the downlink restarts empty when the rate changes, and frames of the wrong shape for the session's codec are counted and dropped. Not done: there is no policy or command to prefer or force CVSD, no fallback reason event, and no packet-loss concealment (a lost mSBC frame is 7.5 ms of silence).
+- [ ] Add transition/fallback/flush/strict-mode tests and hardware validation. Host tests cover mSBC routing, frame location, bad/invalid frames, CVSD-to-mSBC-to-CVSD route changes, wideband downlink timing and the old-rate flush. Fallback and strict-mode tests wait on the fallback policy above. Hardware: see the first item; not run against earbuds.
 
 ---
 

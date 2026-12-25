@@ -7,13 +7,12 @@
 #include "hfp_voice_convert.h"
 #include "util_safe.h"
 
-bool hfp_i2s_output_push_cvsd(const int16_t *samples_8k,
-                               size_t sample_count,
-                               uint32_t generation)
+/* Claim the right to write one frame for generation. On success the caller
+ * must call push_leave(). Counts the rejection otherwise. */
+static bool push_enter(bool arguments_valid, uint32_t generation)
 {
     atomic_fetch_add_explicit(&s_output.push_calls, 1U, memory_order_relaxed);
-    if (samples_8k == NULL || sample_count == 0U ||
-        sample_count > HFP_I2S_CVSD_MAX_INPUT_SAMPLES) {
+    if (!arguments_valid) {
         atomic_fetch_add_explicit(&s_output.invalid_pushes, 1U,
                                   memory_order_relaxed);
         atomic_fetch_add_explicit(&s_output.push_failures, 1U,
@@ -44,22 +43,53 @@ bool hfp_i2s_output_push_cvsd(const int16_t *samples_8k,
                                   memory_order_relaxed);
         return false;
     }
+    return true;
+}
 
-    int16_t converted[HFP_I2S_CVSD_MAX_INPUT_SAMPLES *
-                      HFP_I2S_CVSD_UPSAMPLE_FACTOR];
-    size_t produced = hfp_cvsd_8k_to_16k(
-        samples_8k, sample_count, converted,
-        sizeof(converted) / sizeof(converted[0]));
-    bool accepted =
-        produced == sample_count * HFP_I2S_CVSD_UPSAMPLE_FACTOR &&
-        hfp_pcm_ring_write_frame(&s_output.ring, converted,
-                                 produced * sizeof(converted[0]), generation);
+static bool push_leave(bool accepted)
+{
     if (!accepted) {
         atomic_fetch_add_explicit(&s_output.push_failures, 1U,
                                   memory_order_relaxed);
     }
     atomic_fetch_sub_explicit(&s_output.active_pushes, 1U, memory_order_acq_rel);
     return accepted;
+}
+
+bool hfp_i2s_output_push_cvsd(const int16_t *samples_8k,
+                               size_t sample_count,
+                               uint32_t generation)
+{
+    if (!push_enter(samples_8k != NULL && sample_count != 0U &&
+                        sample_count <= HFP_I2S_CVSD_MAX_INPUT_SAMPLES,
+                    generation)) {
+        return false;
+    }
+
+    int16_t converted[HFP_I2S_CVSD_MAX_INPUT_SAMPLES *
+                      HFP_I2S_CVSD_UPSAMPLE_FACTOR];
+    size_t produced = hfp_cvsd_8k_to_16k(
+        samples_8k, sample_count, converted,
+        sizeof(converted) / sizeof(converted[0]));
+    return push_leave(
+        produced == sample_count * HFP_I2S_CVSD_UPSAMPLE_FACTOR &&
+        hfp_pcm_ring_write_frame(&s_output.ring, converted,
+                                 produced * sizeof(converted[0]), generation));
+}
+
+bool hfp_i2s_output_push_pcm16k(const int16_t *samples_16k,
+                                 size_t sample_count,
+                                 uint32_t generation)
+{
+    if (!push_enter(samples_16k != NULL && sample_count != 0U &&
+                        sample_count <= HFP_I2S_PCM16K_MAX_INPUT_SAMPLES,
+                    generation)) {
+        return false;
+    }
+    /* Already at the I2S wire rate: no conversion. */
+    return push_leave(hfp_pcm_ring_write_frame(
+        &s_output.ring, samples_16k, sample_count * sizeof(samples_16k[0]),
+        generation));
 }
 
 esp_err_t hfp_i2s_output_writer_iteration(void)

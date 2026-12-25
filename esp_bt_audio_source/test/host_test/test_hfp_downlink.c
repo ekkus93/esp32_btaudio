@@ -543,6 +543,61 @@ static void test_steady_state_consumes_the_source_in_real_time(void)
     TEST_ASSERT_TRUE((double)s.source_frames <= expected + slack);
 }
 
+/* mSBC: the sender takes 240-byte frames (120 samples of 16 kHz PCM) every
+ * 7.5 ms and encodes each into one 57-byte frame. */
+static unsigned tick_wideband(hfp_downlink_source_read_fn source)
+{
+    enum { WB_FRAME_BYTES = 240 };
+    uint8_t frame[WB_FRAME_BYTES];
+    const unsigned before = s_source_calls;
+    TEST_ASSERT_EQUAL(ESP_OK, hfp_downlink_pump(source, WB_FRAME_BYTES, GEN));
+    TEST_ASSERT_EQUAL(ESP_OK, hfp_downlink_read_frame(frame, WB_FRAME_BYTES, GEN, NULL));
+    return s_source_calls - before;
+}
+
+static void test_wideband_frames_are_full_and_consume_in_real_time(void)
+{
+    static const uint32_t rates[] = {16000U, 22050U, 44100U, 48000U};
+    enum { TICKS = 4000 };
+    for (size_t r = 0; r < sizeof(rates) / sizeof(rates[0]); r++) {
+        reset_source(500);
+        TEST_ASSERT_EQUAL(ESP_OK, hfp_downlink_start(GEN, rates[r], 16000U));
+        for (int i = 0; i < TICKS; i++) {
+            TEST_ASSERT_TRUE(tick_wideband(constant_source) <=
+                             HFP_DOWNLINK_MAX_PULLS_PER_PUMP);
+        }
+        hfp_downlink_stats_t s = stats();
+        TEST_ASSERT_EQUAL_UINT64(TICKS, s.full_frames);
+        TEST_ASSERT_EQUAL_UINT64(0U, s.silence_bytes);
+        TEST_ASSERT_EQUAL_UINT64(0U, s.overflow_samples);
+        TEST_ASSERT_EQUAL_UINT64(0U, s.underrun_frames);
+        const double expected = (double)TICKS * (double)rates[r] * 0.0075;
+        const double slack = 3.0 * HFP_DOWNLINK_SOURCE_CHUNK_FRAMES +
+                             2.0 * 120.0 * (double)rates[r] / 16000.0;
+        TEST_ASSERT_TRUE((double)s.source_frames >= expected);
+        TEST_ASSERT_TRUE((double)s.source_frames <= expected + slack);
+    }
+}
+
+static void test_codec_change_restart_drops_old_rate_audio(void)
+{
+    /* A call at 8 kHz ends with audio still queued; the next one on the same
+     * generation runs at 16 kHz. Nothing converted for the old rate may be
+     * played at the new one. */
+    uint8_t frame[240];
+    size_t audio = 0U;
+    reset_source(900);
+    TEST_ASSERT_EQUAL(ESP_OK, hfp_downlink_start(GEN, 44100U, 8000U));
+    TEST_ASSERT_EQUAL(ESP_OK, hfp_downlink_pump(constant_source, FRAME_BYTES, GEN));
+    TEST_ASSERT_TRUE(stats().ring_used > 0U);
+
+    TEST_ASSERT_EQUAL(ESP_OK, hfp_downlink_start(GEN, 44100U, 16000U));
+    TEST_ASSERT_EQUAL_size_t(0U, stats().ring_used);
+    TEST_ASSERT_EQUAL(ESP_OK, hfp_downlink_read_frame(frame, sizeof(frame), GEN, &audio));
+    TEST_ASSERT_EQUAL_size_t(0U, audio);
+    TEST_ASSERT_EACH_EQUAL_UINT8(0, frame, sizeof(frame));
+}
+
 static void test_queued_audio_stays_within_the_latency_bound(void)
 {
     /* Latency added by the ring: never more than the fill target plus what
@@ -651,5 +706,7 @@ int main(void)
     RUN_TEST(test_pulls_per_tick_are_bounded_and_even);
     RUN_TEST(test_missed_ticks_do_not_cause_a_catch_up_burst);
     RUN_TEST(test_conversion_has_no_long_run_drift);
+    RUN_TEST(test_wideband_frames_are_full_and_consume_in_real_time);
+    RUN_TEST(test_codec_change_restart_drops_old_rate_audio);
     return UNITY_END();
 }

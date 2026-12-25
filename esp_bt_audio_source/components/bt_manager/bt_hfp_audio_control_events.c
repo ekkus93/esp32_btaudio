@@ -96,9 +96,12 @@ esp_err_t bt_hfp_audio_control_handle_event(
         case BT_HFP_AG_AUDIO_CONNECTING:
             return ESP_OK;
         case BT_HFP_AG_AUDIO_CONNECTED_CVSD:
+        case BT_HFP_AG_AUDIO_CONNECTED_MSBC:
             err = set_audio_state_if_needed(
                 operation.generation, operation.peer_mac,
-                BT_HFP_AUDIO_CONNECTED_CVSD);
+                state == BT_HFP_AG_AUDIO_CONNECTED_MSBC
+                    ? BT_HFP_AUDIO_CONNECTED_MSBC
+                    : BT_HFP_AUDIO_CONNECTED_CVSD);
             if (err == ESP_OK && bt_duplex_get_snapshot(&duplex) == ESP_OK) {
                 err = bt_hfp_audio_apply_duplex_state(
                     &duplex, peer_mac, sync_conn_handle,
@@ -118,21 +121,6 @@ esp_err_t bt_hfp_audio_control_handle_event(
             terminal_state = err == ESP_OK
                 ? BT_HFP_AUDIO_OPERATION_CONFIRMED
                 : BT_HFP_AUDIO_OPERATION_FAULTED;
-            break;
-        case BT_HFP_AG_AUDIO_CONNECTED_MSBC:
-            bt_hfp_audio_profile_stopping();
-            (void)set_audio_state_if_needed(
-                operation.generation, operation.peer_mac,
-                BT_HFP_AUDIO_CONNECTED_MSBC);
-            (void)set_audio_state_if_needed(
-                operation.generation, operation.peer_mac,
-                BT_HFP_AUDIO_FAULTED);
-            set_health(operation.generation, operation.peer_mac,
-                       BT_AUDIO_HEALTH_FAULTED, ESP_ERR_NOT_SUPPORTED,
-                       "mSBC is unsupported during the CVSD phase");
-            completion = ESP_ERR_NOT_SUPPORTED;
-            terminal = true;
-            terminal_state = BT_HFP_AUDIO_OPERATION_FAULTED;
             break;
         case BT_HFP_AG_AUDIO_DISCONNECTED:
             bt_hfp_audio_profile_stopping();

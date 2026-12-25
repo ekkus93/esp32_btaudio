@@ -5,6 +5,7 @@
 #include <stdatomic.h>
 #include <string.h>
 
+#include "bt_hfp_msbc.h"
 #include "bt_hfp_downlink.h"
 #include "hfp_i2s_output.h"
 #include "platform_sync.h"
@@ -266,12 +267,27 @@ static bool same_peer(const char *lhs, const char *rhs)
            rhs[BT_DUPLEX_MAC_STR_LEN - 1U] == '\0';
 }
 
-static bool snapshot_is_cvsd_ready(const bt_duplex_snapshot_t *snapshot)
+/* The codec the snapshot's connected audio state carries, or NONE if the
+ * state and codec fields disagree or audio is not connected. */
+static bt_hfp_codec_t snapshot_connected_codec(
+    const bt_duplex_snapshot_t *snapshot)
+{
+    if (snapshot->hfp_audio_state == BT_HFP_AUDIO_CONNECTED_CVSD &&
+        snapshot->codec == BT_HFP_CODEC_CVSD) {
+        return BT_HFP_CODEC_CVSD;
+    }
+    if (snapshot->hfp_audio_state == BT_HFP_AUDIO_CONNECTED_MSBC &&
+        snapshot->codec == BT_HFP_CODEC_MSBC) {
+        return BT_HFP_CODEC_MSBC;
+    }
+    return BT_HFP_CODEC_NONE;
+}
+
+static bool snapshot_is_audio_ready(const bt_duplex_snapshot_t *snapshot)
 {
     return snapshot->peer_valid && snapshot->session_generation != 0U &&
            snapshot->hfp_profile_state == BT_HFP_PROFILE_SLC_CONNECTED &&
-           snapshot->hfp_audio_state == BT_HFP_AUDIO_CONNECTED_CVSD &&
-           snapshot->codec == BT_HFP_CODEC_CVSD &&
+           snapshot_connected_codec(snapshot) != BT_HFP_CODEC_NONE &&
            snapshot->i2s_state == BT_HFP_I2S_RUNNING;
 }
 
@@ -348,14 +364,8 @@ esp_err_t bt_hfp_audio_apply_duplex_state(
      * wrong-peer event is rejected above without disrupting valid audio. */
     bt_hfp_audio_profile_stopping();
 
-    if (snapshot->hfp_audio_state == BT_HFP_AUDIO_CONNECTED_MSBC ||
-        snapshot->codec == BT_HFP_CODEC_MSBC) {
-        counter64_add(&s_audio.activation_failures, 1U);
-        atomic_store_explicit(&s_audio.last_error, ESP_ERR_NOT_SUPPORTED,
-                              memory_order_relaxed);
-        return ESP_ERR_NOT_SUPPORTED;
-    }
-    if (snapshot->hfp_audio_state != BT_HFP_AUDIO_CONNECTED_CVSD) {
+    if (snapshot->hfp_audio_state != BT_HFP_AUDIO_CONNECTED_CVSD &&
+        snapshot->hfp_audio_state != BT_HFP_AUDIO_CONNECTED_MSBC) {
         return ESP_OK;
     }
     if (sync_conn_handle == BT_HFP_AUDIO_INVALID_SYNC_HANDLE) {
@@ -364,7 +374,7 @@ esp_err_t bt_hfp_audio_apply_duplex_state(
                               memory_order_relaxed);
         return ESP_ERR_INVALID_ARG;
     }
-    if (!snapshot_is_cvsd_ready(snapshot) ||
+    if (!snapshot_is_audio_ready(snapshot) ||
         atomic_load_explicit(&s_audio.callback_registration_state,
                              memory_order_acquire) !=
             (unsigned)BT_HFP_CALLBACK_REGISTERED) {
@@ -372,6 +382,19 @@ esp_err_t bt_hfp_audio_apply_duplex_state(
         atomic_store_explicit(&s_audio.last_error, ESP_ERR_INVALID_STATE,
                               memory_order_relaxed);
         return ESP_ERR_INVALID_STATE;
+    }
+
+    const bt_hfp_codec_t codec = snapshot_connected_codec(snapshot);
+    if (codec == BT_HFP_CODEC_MSBC) {
+        /* The gate is closed (profile_stopping above), so no callback is
+         * decoding while the filter state is cleared. */
+        err = bt_hfp_msbc_decoder_reset();
+        if (err != ESP_OK) {
+            counter64_add(&s_audio.activation_failures, 1U);
+            atomic_store_explicit(&s_audio.last_error, err,
+                                  memory_order_relaxed);
+            return err;
+        }
     }
 
     err = audio_lock();
@@ -384,7 +407,7 @@ esp_err_t bt_hfp_audio_apply_duplex_state(
                           memory_order_release);
     atomic_store_explicit(&s_audio.preferred_frame_size, preferred_frame_size,
                           memory_order_release);
-    atomic_store_explicit(&s_audio.codec, (unsigned)BT_HFP_CODEC_CVSD,
+    atomic_store_explicit(&s_audio.codec, (unsigned)codec,
                           memory_order_release);
     atomic_store_explicit(&s_audio.accepting_incoming, true,
                           memory_order_release);
@@ -458,8 +481,9 @@ static void process_incoming(uint16_t sync_conn_handle,
 {
     counter64_add(&s_audio.incoming_callbacks, 1U);
 
+    /* Codec-independent bounds first; the exact size rule depends on the
+     * codec and is applied once the session's codec is known. */
     if (data == NULL || data_len == 0U || data_len > buffer_capacity ||
-        (data_len % sizeof(int16_t)) != 0U ||
         data_len > HFP_I2S_CVSD_MAX_INPUT_SAMPLES * sizeof(int16_t)) {
         record_drop(&s_audio.invalid_frames, &s_audio.invalid_bytes, data_len);
         goto out;
@@ -490,9 +514,17 @@ static void process_incoming(uint16_t sync_conn_handle,
                     &s_audio.stale_handle_bytes, data_len);
         goto out;
     }
-    if (codec != BT_HFP_CODEC_CVSD) {
+    if (codec != BT_HFP_CODEC_CVSD && codec != BT_HFP_CODEC_MSBC) {
         record_drop(&s_audio.unsupported_codec_frames,
                     &s_audio.unsupported_codec_bytes, data_len);
+        goto out;
+    }
+    /* CVSD arrives as whole 16-bit PCM samples; mSBC as one encoded frame. */
+    if (codec == BT_HFP_CODEC_CVSD
+            ? (data_len % sizeof(int16_t)) != 0U
+            : (!bad_frame && (data_len < BT_HFP_MSBC_FRAME_BYTES ||
+                              data_len > BT_HFP_MSBC_RX_MAX_BYTES))) {
+        record_drop(&s_audio.invalid_frames, &s_audio.invalid_bytes, data_len);
         goto out;
     }
     if (bad_frame) {
@@ -500,10 +532,26 @@ static void process_incoming(uint16_t sync_conn_handle,
         goto out;
     }
 
-    int16_t aligned[HFP_I2S_CVSD_MAX_INPUT_SAMPLES];
-    memcpy(aligned, data, data_len);
-    size_t sample_count = data_len / sizeof(aligned[0]);
-    if (!hfp_i2s_output_push_cvsd(aligned, sample_count, generation)) {
+    /* One 240-byte array serves both codecs: the CVSD samples copied to an
+     * aligned buffer, or the 120 samples one mSBC frame decodes to. */
+    int16_t pcm[HFP_I2S_CVSD_MAX_INPUT_SAMPLES];
+    bool queued;
+    if (codec == BT_HFP_CODEC_CVSD) {
+        memcpy(pcm, data, data_len);
+        queued = hfp_i2s_output_push_cvsd(pcm, data_len / sizeof(pcm[0]),
+                                          generation);
+    } else {
+        const uint8_t *frame = bt_hfp_msbc_find_frame(data, data_len);
+        if (frame == NULL ||
+            !bt_hfp_msbc_decode(frame, BT_HFP_MSBC_FRAME_BYTES, pcm)) {
+            /* The baseband passed it, the decoder did not: corrupt payload. */
+            record_drop(&s_audio.bad_frames, &s_audio.bad_bytes, data_len);
+            goto out;
+        }
+        queued = hfp_i2s_output_push_pcm16k(pcm, BT_HFP_MSBC_FRAME_SAMPLES,
+                                            generation);
+    }
+    if (!queued) {
         record_drop(&s_audio.ring_rejected_frames,
                     &s_audio.ring_rejected_bytes, data_len);
         goto out;

@@ -390,15 +390,30 @@ void test_dispatch_failure_rolls_back_without_lower_request(void)
     TEST_ASSERT_EQUAL_UINT64(1U, control.dispatch_failures);
 }
 
-void test_msbc_confirmation_is_visibly_rejected(void)
+void test_msbc_confirmation_completes_the_start(void)
 {
     s_connect_event = BT_HFP_AG_AUDIO_CONNECTED_MSBC;
-    TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, bt_hfp_audio_start());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_start());
+
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_HFP_AUDIO_CONNECTED_MSBC, duplex.hfp_audio_state);
+    TEST_ASSERT_EQUAL(BT_HFP_CODEC_MSBC, duplex.codec);
+    TEST_ASSERT_EQUAL(BT_HFP_I2S_RUNNING, duplex.i2s_state);
+    TEST_ASSERT_EQUAL_UINT(0U, s_disconnect_calls);
+    TEST_ASSERT_EQUAL_UINT(0U, mock_hfp_audio_control_i2s_stop_calls());
+    TEST_ASSERT_EQUAL_UINT(1U, mock_hfp_audio_control_apply_calls());
+}
+
+void test_msbc_route_failure_rolls_back_and_disconnects(void)
+{
+    s_connect_event = BT_HFP_AG_AUDIO_CONNECTED_MSBC;
+    mock_hfp_audio_control_set_apply_result(ESP_FAIL);
+    TEST_ASSERT_EQUAL(ESP_FAIL, bt_hfp_audio_start());
 
     bt_duplex_snapshot_t duplex;
     TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
     TEST_ASSERT_EQUAL(BT_HFP_AUDIO_FAULTED, duplex.hfp_audio_state);
-    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_FAULTED, duplex.health);
     TEST_ASSERT_EQUAL_UINT(1U, s_disconnect_calls);
     TEST_ASSERT_EQUAL_UINT(1U, mock_hfp_audio_control_i2s_stop_calls());
 }

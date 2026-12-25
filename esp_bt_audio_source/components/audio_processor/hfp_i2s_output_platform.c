@@ -36,6 +36,8 @@ static void default_free(void *ptr)
     heap_caps_free(ptr);
 }
 
+#define HFP_I2S_TX_CHUNK_SAMPLES 120U
+
 static esp_err_t default_channel_new(const hfp_i2s_output_config_t *config,
                                      void **channel_out)
 {
@@ -59,7 +61,7 @@ static esp_err_t default_channel_init_mode(
     i2s_std_config_t std_cfg = {
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(config->sample_rate_hz),
         .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(
-            I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO),
+            I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
         .gpio_cfg = {
             .mclk = I2S_GPIO_UNUSED,
             .bclk = (gpio_num_t)config->bclk_gpio,
@@ -73,8 +75,15 @@ static esp_err_t default_channel_init_mode(
             },
         },
     };
+    /* Stereo slot mode on purpose. In 16-bit mono mode the ESP32 I2S
+     * transmitter sends each adjacent pair of samples in swapped order
+     * (measured on a WROOM-32 with ESP-IDF 6.1; slot_cfg.msb_right does not
+     * change it). CVSD audio hid that, because every 8 kHz sample was sent
+     * twice; native 16 kHz mSBC audio came out with an image at 8 kHz minus
+     * the signal frequency (35% of the power for a 1.6 kHz tone). The wire
+     * format is unchanged: 16 kHz, two 16-bit slots, audio in the left one. */
     std_cfg.slot_cfg.slot_bit_width = I2S_SLOT_BIT_WIDTH_16BIT;
-    std_cfg.slot_cfg.slot_mask = I2S_STD_SLOT_LEFT;
+    std_cfg.slot_cfg.slot_mask = I2S_STD_SLOT_BOTH;
     std_cfg.slot_cfg.ws_width = 16U;
     return i2s_channel_init_std_mode((i2s_chan_handle_t)channel, &std_cfg);
 }
@@ -101,8 +110,33 @@ static esp_err_t default_channel_write(void *channel, const void *data,
                                        size_t bytes, size_t *bytes_written,
                                        uint32_t timeout_ms)
 {
-    return i2s_channel_write((i2s_chan_handle_t)channel, data, bytes,
-                             bytes_written, timeout_ms);
+    /* The channel runs in stereo slot mode (see default_channel_init_mode):
+     * each mono sample goes out in the left slot of its own frame, with the
+     * right slot zero. Only the writer task calls this. */
+    static int16_t stereo[2U * HFP_I2S_TX_CHUNK_SAMPLES];
+    if (data == NULL || (bytes % sizeof(int16_t)) != 0U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    const int16_t *mono = (const int16_t *)data;
+    const size_t total = bytes / sizeof(int16_t);
+    size_t done = 0U;
+    esp_err_t err = ESP_OK;
+    while (done < total && err == ESP_OK) {
+        size_t chunk = total - done;
+        if (chunk > HFP_I2S_TX_CHUNK_SAMPLES) chunk = HFP_I2S_TX_CHUNK_SAMPLES;
+        for (size_t i = 0U; i < chunk; i++) {
+            stereo[2U * i] = mono[done + i];
+            stereo[2U * i + 1U] = 0;
+        }
+        const size_t chunk_bytes = chunk * 2U * sizeof(int16_t);
+        size_t written = 0U;
+        err = i2s_channel_write((i2s_chan_handle_t)channel, stereo,
+                                chunk_bytes, &written, timeout_ms);
+        done += written / (2U * sizeof(int16_t));
+        if (written != chunk_bytes) break;
+    }
+    if (bytes_written != NULL) *bytes_written = done * sizeof(int16_t);
+    return err;
 }
 
 static void writer_task(void *arg)

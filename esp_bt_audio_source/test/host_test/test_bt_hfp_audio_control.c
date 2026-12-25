@@ -18,7 +18,8 @@ void test_i2s_stop_timeout_is_quarantined_and_takes_precedence(void);
 void test_stop_i2s_double_fault_preserves_primary_error(void);
 void test_late_old_connected_event_after_timeout_is_ignored(void);
 void test_dispatch_failure_rolls_back_without_lower_request(void);
-void test_msbc_confirmation_is_visibly_rejected(void);
+void test_msbc_confirmation_completes_the_start(void);
+void test_msbc_route_failure_rolls_back_and_disconnects(void);
 void test_wrong_peer_event_does_not_complete_operation(void);
 void test_profile_stopping_closes_fast_gate_before_control_init(void);
 
@@ -39,7 +40,8 @@ int main(void)
     RUN_TEST(test_stop_i2s_double_fault_preserves_primary_error);
     RUN_TEST(test_late_old_connected_event_after_timeout_is_ignored);
     RUN_TEST(test_dispatch_failure_rolls_back_without_lower_request);
-    RUN_TEST(test_msbc_confirmation_is_visibly_rejected);
+    RUN_TEST(test_msbc_confirmation_completes_the_start);
+    RUN_TEST(test_msbc_route_failure_rolls_back_and_disconnects);
     RUN_TEST(test_wrong_peer_event_does_not_complete_operation);
     RUN_TEST(test_profile_stopping_closes_fast_gate_before_control_init);
     RUN_TEST(test_health_report_failure_after_i2s_start_failure_is_visible);

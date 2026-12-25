@@ -1290,6 +1290,7 @@ add_executable(test_bt_hfp_audio test_bt_hfp_audio.c
     test_bt_hfp_audio_concurrency.c
     test_bt_hfp_audio_lifetime.c
     ../../components/bt_manager/bt_hfp_audio.c
+    ../../components/bt_manager/bt_hfp_msbc.c
     mocks/bt_hfp_audio_i2s_stub.c)
 target_link_libraries(test_bt_hfp_audio unity util_safe_host platform_shim_host)
 target_compile_definitions(test_bt_hfp_audio PRIVATE UNIT_TEST)

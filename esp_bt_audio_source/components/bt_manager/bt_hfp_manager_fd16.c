@@ -23,6 +23,7 @@ typedef struct {
 } bt_hfp_policy_runtime_t;
 
 #define BT_HFP_DOWNLINK_CVSD_RATE_HZ 8000U
+#define BT_HFP_DOWNLINK_MSBC_RATE_HZ 16000U
 
 static bt_hfp_policy_runtime_t s_policy;
 
@@ -158,8 +159,7 @@ static esp_err_t refresh_from_duplex_locked(bt_duplex_snapshot_t *duplex)
         .hfp_slc_connected = duplex->hfp_profile_state ==
                              BT_HFP_PROFILE_SLC_CONNECTED,
         .sco_connected = sco_connected(duplex->hfp_audio_state),
-        .hfp_downlink_supported =
-            duplex->hfp_audio_state == BT_HFP_AUDIO_CONNECTED_CVSD,
+        .hfp_downlink_supported = sco_connected(duplex->hfp_audio_state),
         .a2dp_interrupted_during_sco =
             s_policy.a2dp_interrupted_during_sco,
         .interruption_reason = s_policy.interruption_reason,
@@ -173,8 +173,8 @@ static esp_err_t refresh_from_duplex_locked(bt_duplex_snapshot_t *duplex)
     esp_err_t err = bt_duplex_policy_evaluate(&input, &result);
     if (err != ESP_OK) return err;
 
-    /* Start or stop the HFP downlink sender to match the decision. CVSD is
-     * the only codec with a send path, so the PCM rate is 8 kHz. */
+    /* Start or stop the HFP downlink sender to match the decision. The PCM
+     * rate follows the call's codec: 8 kHz for CVSD, 16 kHz for mSBC. */
     /* Hand the playback path to the call: suspend A2DP ourselves instead of
      * waiting for a peer that may never do it, then give it back afterwards.
      * One request per streaming episode; the stack answers with an A2DP
@@ -197,9 +197,10 @@ static esp_err_t refresh_from_duplex_locked(bt_duplex_snapshot_t *duplex)
         }
     }
 
-    bt_hfp_downlink_set_enabled(result.run_hfp_downlink,
-                                duplex->session_generation,
-                                BT_HFP_DOWNLINK_CVSD_RATE_HZ);
+    bt_hfp_downlink_set_enabled(
+        result.run_hfp_downlink, duplex->session_generation,
+        duplex->hfp_audio_state == BT_HFP_AUDIO_CONNECTED_MSBC
+            ? BT_HFP_DOWNLINK_MSBC_RATE_HZ : BT_HFP_DOWNLINK_CVSD_RATE_HZ);
 
     const bt_duplex_policy_snapshot_t previous = s_policy.snapshot;
     bt_duplex_policy_snapshot_t next = previous;
