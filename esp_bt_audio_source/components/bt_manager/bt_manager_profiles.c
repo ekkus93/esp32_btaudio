@@ -3,6 +3,8 @@
 #include "bt_events_avrc.h"
 #include "bt_events_a2dp.h"
 #include "bt_hfp_ag.h"
+#include "bt_hfp_codec_pref.h"
+#include "nvs_storage.h"
 #include "util_safe.h"
 
 #ifdef ESP_PLATFORM
@@ -52,6 +54,17 @@ esp_err_t bt_manager_init_profiles(void)
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Register A2DP data callback failed: %s", esp_err_to_name(ret));
         goto fail;
+    }
+    /* The HFP codec preference survives reboots. A missing or unreadable
+     * value leaves the default (AUTO) and never blocks start-up. */
+    static const bt_hfp_codec_pref_storage_t codec_pref_storage = {
+        .load = nvs_storage_get_hfp_codec_pref,
+        .save = nvs_storage_set_hfp_codec_pref,
+    };
+    bt_hfp_codec_pref_set_storage(&codec_pref_storage);
+    ret = bt_hfp_codec_pref_load();
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "Stored HFP codec preference not used: %s", esp_err_to_name(ret));
     }
     hfp_attempted = true;
     ret = bt_hfp_ag_profile_init(BT_HFP_AG_DEFAULT_LIFECYCLE_TIMEOUT_MS);

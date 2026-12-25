@@ -371,9 +371,13 @@ static cmd_status_t handle_codec_pref(const char *pref_text)
     esp_err_t err = bt_hfp_codec_pref_set(pref);
     if (err != ESP_OK) return send_esp_error(pref_text, err);
 
+    /* The preference applies from now on either way; STORED says whether it
+     * will also survive a reboot. */
     char data[48];
-    if (!format_checked(data, sizeof(data), "PREF=%s",
-                        bt_hfp_codec_pref_wire(pref))) {
+    if (!format_checked(data, sizeof(data), "PREF=%s,STORED=%s",
+                        bt_hfp_codec_pref_wire(pref),
+                        bt_hfp_codec_pref_save_result() == ESP_OK
+                            ? "YES" : "NO")) {
         (void)cmd_send_response(CMD_STATUS_ERR, "HFP",
                                 "CODEC_LINE_TOO_LONG", NULL);
         return CMD_SUCCESS;

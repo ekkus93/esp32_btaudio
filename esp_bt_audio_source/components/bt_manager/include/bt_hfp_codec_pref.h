@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "esp_err.h"
 
@@ -14,8 +15,9 @@ extern "C" {
  *   MSBC: mSBC or nothing. A call whose audio comes up on CVSD is closed
  *         again and reported as rejected; audio is not started at all when
  *         the peer is already known not to offer mSBC.
- * The choice is not stored across reboots; it starts as AUTO. A change takes
- * effect at the next audio connection, never in the middle of one. */
+ * A change takes effect at the next audio connection, never in the middle of
+ * one. It starts as AUTO, or as the stored value once storage is attached
+ * and bt_hfp_codec_pref_load() has run. */
 typedef enum {
     BT_HFP_CODEC_PREF_AUTO = 0,
     BT_HFP_CODEC_PREF_CVSD,
@@ -59,6 +61,25 @@ bt_hfp_cvsd_reason_t bt_hfp_codec_pref_last_reject_reason(void);
 /* Store the preference and, if a hands-free connection is up, tell the stack.
  * ESP_ERR_INVALID_ARG for a value outside the enum. */
 esp_err_t bt_hfp_codec_pref_set(bt_hfp_codec_pref_t pref);
+
+/* Where the preference is kept across reboots. Both functions must outlive
+ * the module's use of them; NULL detaches storage. */
+typedef struct {
+    esp_err_t (*load)(uint8_t *value);   /* ESP_ERR_NOT_FOUND: none stored */
+    esp_err_t (*save)(uint8_t value);
+} bt_hfp_codec_pref_storage_t;
+void bt_hfp_codec_pref_set_storage(const bt_hfp_codec_pref_storage_t *storage);
+
+/* Adopt the stored preference. Nothing stored is not an error and leaves the
+ * current value; a stored value outside the enum is ESP_ERR_INVALID_STATE and
+ * also leaves it. ESP_ERR_NOT_SUPPORTED without storage. */
+esp_err_t bt_hfp_codec_pref_load(void);
+
+/* Result of storing the last bt_hfp_codec_pref_set(): ESP_OK when the value
+ * is in storage (including when it already was), ESP_ERR_NOT_SUPPORTED
+ * without storage, otherwise the storage error. The preference applies for
+ * this boot either way. */
+esp_err_t bt_hfp_codec_pref_save_result(void);
 
 /* Stack events, fed from the HFP AG callback. */
 void bt_hfp_codec_pref_on_link_up(void);

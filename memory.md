@@ -290,3 +290,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Side effect, existing behaviour: the audio control layer treats the closed link as a dropped call, so health goes `DEGRADED|OPERATION_FAILED` and stayed that way through the next good call. Not changed.
 - Not seen on hardware: `PEER_NO_MSBC` and `MSBC_SETUP_FAILED`. Preference still not stored across reboots.
 - Host tests 1302/1302; 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Board runs the final build; kawa's conf and Echo connection restored.
+
+## 2026-12-25T20:14:45Z - Claude Fable 5.2 - HFP codec preference stored in NVS (uncommitted)
+
+- `nvs_storage_get/set_hfp_codec_pref` (i32 key `hfp_codec`). `bt_hfp_codec_pref.c` takes load/save hooks (`bt_hfp_codec_pref_set_storage`, `_load`, `_save_result`) so it stays free of NVS in host tests; `bt_manager_init_profiles()` attaches NVS and loads before HFP init.
+- `HFP CODEC <pref>` now replies `PREF=...,STORED=YES|NO`. A failed write is not an error: the preference applies for this boot. An unchanged value is not written again. Nothing stored or an out-of-range value leaves AUTO (boot log warns `Stored HFP codec preference not used` on first boot with nothing stored).
+- Hardware: set CVSD, reset, `PREF=CVSD` and the call came up `CVSD|FORCED`; same for MSBC and AUTO. Board left on AUTO (stored).
+- Test rig note: restarting `serd.py` does NOT reset the WROOM32 (session GEN carries over). Pulse RTS with pyserial for a real reset; GEN goes back to 1.
+- Host tests pass (8 new module cases, 1 command, 2 NVS); 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Kawa restored.

@@ -280,6 +280,129 @@ static void test_other_preferences_never_record_a_rejection(void)
                       bt_hfp_codec_pref_last_reject_reason());
 }
 
+/* ---- storage ---- */
+
+static esp_err_t s_load_result;
+static uint8_t s_load_value;
+static esp_err_t s_save_result;
+static int s_saves;
+static uint8_t s_saved_value;
+
+static esp_err_t fake_load(uint8_t *value)
+{
+    if (s_load_result == ESP_OK) *value = s_load_value;
+    return s_load_result;
+}
+
+static esp_err_t fake_save(uint8_t value)
+{
+    s_saves++;
+    s_saved_value = value;
+    return s_save_result;
+}
+
+static const bt_hfp_codec_pref_storage_t s_fake_storage = {
+    .load = fake_load,
+    .save = fake_save,
+};
+
+static void attach_storage(esp_err_t load_result, uint8_t load_value)
+{
+    s_load_result = load_result;
+    s_load_value = load_value;
+    s_save_result = ESP_OK;
+    s_saves = 0;
+    s_saved_value = 0xFFU;
+    bt_hfp_codec_pref_set_storage(&s_fake_storage);
+}
+
+static void test_without_storage_nothing_is_loaded_or_saved(void)
+{
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, bt_hfp_codec_pref_load());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_CVSD));
+    TEST_ASSERT_EQUAL(BT_HFP_CODEC_PREF_CVSD, bt_hfp_codec_pref_get());
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, bt_hfp_codec_pref_save_result());
+}
+
+static void test_stored_preference_is_adopted(void)
+{
+    attach_storage(ESP_OK, (uint8_t)BT_HFP_CODEC_PREF_MSBC);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_load());
+    TEST_ASSERT_EQUAL(BT_HFP_CODEC_PREF_MSBC, bt_hfp_codec_pref_get());
+    TEST_ASSERT_EQUAL_INT(0, s_selects);   /* no connection yet */
+    TEST_ASSERT_EQUAL_INT(0, s_saves);
+}
+
+static void test_nothing_stored_keeps_the_default(void)
+{
+    attach_storage(ESP_ERR_NOT_FOUND, 0U);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_load());
+    TEST_ASSERT_EQUAL(BT_HFP_CODEC_PREF_AUTO, bt_hfp_codec_pref_get());
+}
+
+static void test_unusable_stored_value_keeps_the_default(void)
+{
+    attach_storage(ESP_OK, (uint8_t)BT_HFP_CODEC_PREF_COUNT);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, bt_hfp_codec_pref_load());
+    TEST_ASSERT_EQUAL(BT_HFP_CODEC_PREF_AUTO, bt_hfp_codec_pref_get());
+
+    attach_storage(ESP_FAIL, (uint8_t)BT_HFP_CODEC_PREF_CVSD);
+    TEST_ASSERT_EQUAL(ESP_FAIL, bt_hfp_codec_pref_load());
+    TEST_ASSERT_EQUAL(BT_HFP_CODEC_PREF_AUTO, bt_hfp_codec_pref_get());
+}
+
+static void test_set_stores_the_preference_once(void)
+{
+    attach_storage(ESP_ERR_NOT_FOUND, 0U);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_load());
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_CVSD));
+    TEST_ASSERT_EQUAL_INT(1, s_saves);
+    TEST_ASSERT_EQUAL_UINT8(BT_HFP_CODEC_PREF_CVSD, s_saved_value);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_save_result());
+
+    /* Setting the same value again does not write flash again. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_CVSD));
+    TEST_ASSERT_EQUAL_INT(1, s_saves);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_save_result());
+
+    /* Nothing was stored at first, so even the default is written. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_AUTO));
+    TEST_ASSERT_EQUAL_INT(2, s_saves);
+    TEST_ASSERT_EQUAL_UINT8(BT_HFP_CODEC_PREF_AUTO, s_saved_value);
+}
+
+static void test_set_of_the_loaded_value_does_not_write(void)
+{
+    attach_storage(ESP_OK, (uint8_t)BT_HFP_CODEC_PREF_CVSD);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_load());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_CVSD));
+    TEST_ASSERT_EQUAL_INT(0, s_saves);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_save_result());
+}
+
+static void test_failed_store_still_applies_and_is_retried(void)
+{
+    attach_storage(ESP_ERR_NOT_FOUND, 0U);
+    s_save_result = ESP_ERR_NO_MEM;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_CVSD));
+    TEST_ASSERT_EQUAL(BT_HFP_CODEC_PREF_CVSD, bt_hfp_codec_pref_get());
+    TEST_ASSERT_EQUAL(ESP_ERR_NO_MEM, bt_hfp_codec_pref_save_result());
+
+    s_save_result = ESP_OK;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_CVSD));
+    TEST_ASSERT_EQUAL_INT(2, s_saves);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_codec_pref_save_result());
+}
+
+static void test_rejected_value_is_not_stored(void)
+{
+    attach_storage(ESP_ERR_NOT_FOUND, 0U);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+                      bt_hfp_codec_pref_set(BT_HFP_CODEC_PREF_COUNT));
+    TEST_ASSERT_EQUAL_INT(0, s_saves);
+}
+
 static void test_wire_names_are_stable(void)
 {
     TEST_ASSERT_EQUAL_STRING("AUTO",
@@ -326,6 +449,14 @@ int main(void)
     RUN_TEST(test_msbc_preference_blocks_start_only_for_a_known_bad_peer);
     RUN_TEST(test_msbc_preference_records_why_a_cvsd_call_was_rejected);
     RUN_TEST(test_other_preferences_never_record_a_rejection);
+    RUN_TEST(test_without_storage_nothing_is_loaded_or_saved);
+    RUN_TEST(test_stored_preference_is_adopted);
+    RUN_TEST(test_nothing_stored_keeps_the_default);
+    RUN_TEST(test_unusable_stored_value_keeps_the_default);
+    RUN_TEST(test_set_stores_the_preference_once);
+    RUN_TEST(test_set_of_the_loaded_value_does_not_write);
+    RUN_TEST(test_failed_store_still_applies_and_is_retried);
+    RUN_TEST(test_rejected_value_is_not_stored);
     RUN_TEST(test_wire_names_are_stable);
     return UNITY_END();
 }

@@ -213,11 +213,46 @@ void test_hfp_codec_reports_preference_peer_and_reason(void)
     bt_hfp_codec_pref_test_reset();
 }
 
+static esp_err_t s_codec_save_result;
+
+static esp_err_t codec_load_none(uint8_t *value)
+{
+    (void)value;
+    return ESP_ERR_NOT_FOUND;
+}
+
+static esp_err_t codec_save(uint8_t value)
+{
+    (void)value;
+    return s_codec_save_result;
+}
+
+void test_hfp_codec_set_reports_whether_it_was_stored(void)
+{
+    static const bt_hfp_codec_pref_storage_t storage = {
+        .load = codec_load_none,
+        .save = codec_save,
+    };
+    bt_hfp_codec_pref_test_reset();
+    bt_hfp_codec_pref_set_storage(&storage);
+
+    s_codec_save_result = ESP_OK;
+    const char *tx = execute_command("HFP CODEC CVSD");
+    TEST_ASSERT_NOT_NULL(strstr(tx, "OK|HFP|CODEC_SET|PREF=CVSD,STORED=YES"));
+
+    /* A failed write is not an error: the preference still applies. */
+    s_codec_save_result = ESP_FAIL;
+    tx = execute_command("HFP CODEC MSBC");
+    TEST_ASSERT_NOT_NULL(strstr(tx, "OK|HFP|CODEC_SET|PREF=MSBC,STORED=NO"));
+    TEST_ASSERT_EQUAL(BT_HFP_CODEC_PREF_MSBC, bt_hfp_codec_pref_get());
+    bt_hfp_codec_pref_test_reset();
+}
+
 void test_hfp_codec_preference_is_set_and_parsed_exactly(void)
 {
     bt_hfp_codec_pref_test_reset();
     const char *tx = execute_command("HFP CODEC CVSD");
-    TEST_ASSERT_NOT_NULL(strstr(tx, "OK|HFP|CODEC_SET|PREF=CVSD"));
+    TEST_ASSERT_NOT_NULL(strstr(tx, "OK|HFP|CODEC_SET|PREF=CVSD,STORED=NO"));
     TEST_ASSERT_EQUAL(BT_HFP_CODEC_PREF_CVSD, bt_hfp_codec_pref_get());
 
     tx = execute_command("HFP CODEC auto");

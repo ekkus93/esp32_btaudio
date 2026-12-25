@@ -19,6 +19,13 @@ static atomic_bool s_link_up = false;
  * reported back. See bt_hfp_codec_pref_on_stack_codec(). */
 static atomic_int s_own_selections = 0;
 
+/* Storage is attached once at start-up and written from the command task
+ * only, so these need no atomics. s_stored is the value known to be in
+ * storage, or -1: an unchanged preference is not written again. */
+static const bt_hfp_codec_pref_storage_t *s_storage;
+static int s_stored = -1;
+static esp_err_t s_save_result = ESP_ERR_NOT_SUPPORTED;
+
 #ifdef UNIT_TEST
 static void (*s_select_hook)(bool msbc);
 #endif
@@ -105,6 +112,14 @@ esp_err_t bt_hfp_codec_pref_set(bt_hfp_codec_pref_t pref)
     }
     atomic_store(&s_pref, (unsigned)pref);
     atomic_store(&s_last_reject, (unsigned)BT_HFP_CVSD_REASON_NONE);
+    if (s_storage == NULL || s_storage->save == NULL) {
+        s_save_result = ESP_ERR_NOT_SUPPORTED;
+    } else if (s_stored == (int)pref) {
+        s_save_result = ESP_OK;
+    } else {
+        s_save_result = s_storage->save((uint8_t)pref);
+        s_stored = s_save_result == ESP_OK ? (int)pref : -1;
+    }
     /* With no connection there is nothing to tell the stack: the preference
      * is applied when the next peer sends its codec list. A peer that does
      * not offer mSBC gets CVSD from the stack whatever is asked. */
@@ -113,6 +128,35 @@ esp_err_t bt_hfp_codec_pref_set(bt_hfp_codec_pref_t pref)
         select_codec(pref != BT_HFP_CODEC_PREF_CVSD);
     }
     return ESP_OK;
+}
+
+void bt_hfp_codec_pref_set_storage(const bt_hfp_codec_pref_storage_t *storage)
+{
+    s_storage = storage;
+    s_stored = -1;
+    s_save_result = ESP_ERR_NOT_SUPPORTED;
+}
+
+esp_err_t bt_hfp_codec_pref_load(void)
+{
+    if (s_storage == NULL || s_storage->load == NULL) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    uint8_t value = 0U;
+    esp_err_t err = s_storage->load(&value);
+    if (err == ESP_ERR_NOT_FOUND) return ESP_OK;
+    if (err != ESP_OK) return err;
+    if (value >= (uint8_t)BT_HFP_CODEC_PREF_COUNT) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    atomic_store(&s_pref, (unsigned)value);
+    s_stored = (int)value;
+    return ESP_OK;
+}
+
+esp_err_t bt_hfp_codec_pref_save_result(void)
+{
+    return s_save_result;
 }
 
 void bt_hfp_codec_pref_on_link_up(void)
@@ -208,6 +252,7 @@ void bt_hfp_codec_pref_test_set_select_hook(void (*hook)(bool msbc))
 void bt_hfp_codec_pref_test_reset(void)
 {
     s_select_hook = NULL;
+    bt_hfp_codec_pref_set_storage(NULL);
     atomic_store(&s_pref, (unsigned)BT_HFP_CODEC_PREF_AUTO);
     bt_hfp_codec_pref_on_link_down();
 }

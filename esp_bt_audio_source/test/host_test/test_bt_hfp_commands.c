@@ -12,6 +12,7 @@ void test_hfp_audio_start_stop_only_claim_confirmed_success(void);
 void test_hfp_mode_parsing_is_exact(void);
 void test_hfp_codec_reports_authoritative_generation(void);
 void test_hfp_codec_reports_preference_peer_and_reason(void);
+void test_hfp_codec_set_reports_whether_it_was_stored(void);
 void test_hfp_codec_preference_is_set_and_parsed_exactly(void);
 void test_hfp_audio_start_under_msbc_preference_never_reports_cvsd(void);
 void test_hfp_stats_max_values_are_split_without_truncation(void);
@@ -43,6 +44,7 @@ int main(void)
     RUN_TEST(test_hfp_mode_parsing_is_exact);
     RUN_TEST(test_hfp_codec_reports_authoritative_generation);
     RUN_TEST(test_hfp_codec_reports_preference_peer_and_reason);
+    RUN_TEST(test_hfp_codec_set_reports_whether_it_was_stored);
     RUN_TEST(test_hfp_codec_preference_is_set_and_parsed_exactly);
     RUN_TEST(test_hfp_audio_start_under_msbc_preference_never_reports_cvsd);
     RUN_TEST(test_hfp_stats_max_values_are_split_without_truncation);
