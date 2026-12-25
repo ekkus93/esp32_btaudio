@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -25,6 +26,9 @@ typedef struct {
 
 typedef struct {
     bool initialized;
+    /* Set by bt_hfp_audio_control_expect_local_disconnect(); used up by the
+     * next audio event. */
+    atomic_bool local_disconnect_expected;
     platform_mutex_t lock;
     platform_binary_sem_t request_done;
     platform_binary_sem_t event_done;

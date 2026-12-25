@@ -286,7 +286,11 @@ static void note_audio_for_codec(esp_hf_audio_state_t state,
     bool rejected = bt_hfp_codec_pref_requires_msbc();
     record_event_emit(bt_hfp_event_emit_cvsd_reason(
         reason, rejected, snapshot.session_generation));
-    if (rejected) record_event_emit(esp_hf_ag_audio_disconnect(remote_addr));
+    if (rejected) {
+        /* Our own doing, not a dropped call: keep health out of it. */
+        bt_hfp_audio_control_expect_local_disconnect();
+        record_event_emit(esp_hf_ag_audio_disconnect(remote_addr));
+    }
 }
 
 static void record_query_reply(esp_err_t err)

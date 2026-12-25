@@ -32,6 +32,11 @@ static void reject_unexpected_connected_event(
     }
 }
 
+void bt_hfp_audio_control_expect_local_disconnect(void)
+{
+    atomic_store(&s_control.local_disconnect_expected, true);
+}
+
 esp_err_t bt_hfp_audio_control_handle_event(
     const char *peer_mac,
     bt_hfp_ag_audio_state_t state,
@@ -42,6 +47,16 @@ esp_err_t bt_hfp_audio_control_handle_event(
         return ESP_ERR_INVALID_ARG;
     }
     if (!s_control.initialized) return ESP_ERR_NOT_FOUND;
+
+    /* The note covers the disconnect of the link that was up when it was
+     * given; a new connection makes it stale. */
+    const bool local_disconnect =
+        state == BT_HFP_AG_AUDIO_DISCONNECTED &&
+        atomic_exchange(&s_control.local_disconnect_expected, false);
+    if (state == BT_HFP_AG_AUDIO_CONNECTED_CVSD ||
+        state == BT_HFP_AG_AUDIO_CONNECTED_MSBC) {
+        atomic_store(&s_control.local_disconnect_expected, false);
+    }
 
     bt_hfp_audio_control_snapshot_t operation;
     esp_err_t err = bt_hfp_audio_control_get_snapshot(&operation);
@@ -179,9 +194,11 @@ esp_err_t bt_hfp_audio_control_handle_event(
         (void)set_audio_state_if_needed(
             operation.generation, operation.peer_mac,
             BT_HFP_AUDIO_DISCONNECTED);
-        set_health(operation.generation, operation.peer_mac,
-                   BT_AUDIO_HEALTH_DEGRADED, ESP_FAIL,
-                   "Remote HFP audio disconnected outside explicit stop");
+        if (!local_disconnect) {
+            set_health(operation.generation, operation.peer_mac,
+                       BT_AUDIO_HEALTH_DEGRADED, ESP_FAIL,
+                       "Remote HFP audio disconnected outside explicit stop");
+        }
         dispatch_remote_cleanup(operation.generation,
                                 operation.peer_mac, false, true);
         return ESP_OK;

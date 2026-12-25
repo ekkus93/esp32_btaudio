@@ -304,3 +304,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Cause: `nvs_storage_get_hfp_codec_pref` passed up `ESP_ERR_NVS_NOT_FOUND`, but `bt_hfp_codec_pref_load()` only treats `ESP_ERR_NOT_FOUND` as "nothing stored", so a fresh board logged `Stored HFP codec preference not used`.
 - Fix: the getter maps the storage layer's not-found code (missing key or missing namespace) to `ESP_ERR_NOT_FOUND`, as its header already promised. Real read errors and out-of-range values still warn.
 - One new host case in `test_nvs_storage_errors`. Device build clean, sdkconfig unchanged; flashed, boot shows no warning with a stored value. The never-stored case is host-tested only (the test board now has a stored value; clearing it means erasing NVS and its pairings).
+
+## 2026-12-25T20:40:18Z - Claude Fable 5.2 - Rejected CVSD call no longer degrades health (uncommitted)
+
+- Cause: closing a CVSD call under `HFP CODEC MSBC` reached the audio control layer as a disconnect after a confirmed start, which it reports as "Remote HFP audio disconnected outside explicit stop" (`DEGRADED`). Health is only reset at the next session begin, so it stuck.
+- Fix: `bt_hfp_audio_control_expect_local_disconnect()`; the AG callback calls it just before `esp_hf_ag_audio_disconnect`. The next DISCONNECTED event is cleaned up as before but skips the health report. The note covers one disconnect and lapses at the next connected event. A call the peer drops still degrades health.
+- Hardware (temporary build with the start pre-check off, kawa CVSD-only, both since reverted): two rejected calls then an AUTO call, `HEALTH=OK` throughout, no HEALTH events. Final build re-flashed; mSBC call OK.
+- Host tests 1318/1318 (4 new audio-control cases); 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged.
+- Not changed: a genuinely dropped call still leaves `DEGRADED` until the next session begins.

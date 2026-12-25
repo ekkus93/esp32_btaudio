@@ -155,6 +155,13 @@ esp_err_t bt_hfp_audio_control_handle_event(
     uint16_t sync_conn_handle,
     uint16_t preferred_frame_size);
 
+/* Say that the firmware itself is about to close the connected audio link
+ * outside bt_hfp_audio_stop() (a CVSD call rejected under the mSBC-only
+ * codec preference). The disconnect that follows is then cleaned up as usual
+ * but not reported as a dropped call: health is left alone. It covers one
+ * disconnect and lapses at the next connected event. */
+void bt_hfp_audio_control_expect_local_disconnect(void);
+
 esp_err_t bt_hfp_audio_control_get_snapshot(
     bt_hfp_audio_control_snapshot_t *out);
 

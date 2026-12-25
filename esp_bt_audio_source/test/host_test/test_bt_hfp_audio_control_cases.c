@@ -268,6 +268,62 @@ void test_unsolicited_connected_event_is_rejected_without_fast_route(void)
     TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, duplex.health);
 }
 
+static void start_then_lose_audio(bool expected_by_firmware)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_start());
+    if (expected_by_firmware) bt_hfp_audio_control_expect_local_disconnect();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_control_handle_event(
+        PEER, BT_HFP_AG_AUDIO_DISCONNECTED,
+        BT_HFP_AUDIO_INVALID_SYNC_HANDLE, 0U));
+}
+
+void test_remote_audio_drop_after_start_degrades_health(void)
+{
+    start_then_lose_audio(false);
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_HFP_AUDIO_DISCONNECTED, duplex.hfp_audio_state);
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, duplex.health);
+}
+
+void test_expected_local_disconnect_cleans_up_without_degrading_health(void)
+{
+    start_then_lose_audio(true);
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_HFP_AUDIO_DISCONNECTED, duplex.hfp_audio_state);
+    TEST_ASSERT_EQUAL(BT_HFP_I2S_STOPPED, duplex.i2s_state);
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_OK, duplex.health);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(
+        1U, mock_hfp_audio_control_profile_stopping_calls());
+}
+
+void test_expected_local_disconnect_covers_one_disconnect_only(void)
+{
+    /* Used up by the rejected call... */
+    start_then_lose_audio(true);
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_OK, duplex.health);
+
+    /* ...so a real drop on the next call is still reported. */
+    start_then_lose_audio(false);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, duplex.health);
+}
+
+void test_expected_local_disconnect_lapses_when_audio_connects_again(void)
+{
+    /* Given with no link to close, then a call connects: the note is stale
+     * and that call's drop is a real one. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_control_init());
+    bt_hfp_audio_control_expect_local_disconnect();
+    start_then_lose_audio(false);
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, duplex.health);
+}
+
 void test_audio_stop_handles_connecting_and_connected_states(void)
 {
     uint32_t generation = 0U;
