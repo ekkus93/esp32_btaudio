@@ -96,6 +96,14 @@ target_include_directories(test_tone PRIVATE
 target_link_libraries(test_tone unity m)
 add_test(NAME test_tone COMMAND test_tone)
 
+# mic_in: pure tone meter (level, frequency, tone share)
+add_executable(test_mic_meter test_mic_meter.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/mic_in/mic_meter.c)
+target_include_directories(test_mic_meter PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/mic_in/include)
+target_link_libraries(test_mic_meter unity m)
+add_test(NAME test_mic_meter COMMAND test_mic_meter)
+
 # SIG-1b: pcm_ring SPSC ring
 add_executable(test_pcm_ring test_pcm_ring.c ${I2S_OUT_DIR}/pcm_ring.c)
 target_include_directories(test_pcm_ring PRIVATE ${I2S_OUT_DIR}/include)

@@ -3,10 +3,14 @@
 #include "wifi_mgr.h"
 #include "stations.h"
 #include "runtime_capabilities.h"
+#include "tone.h"
+#include "mic_in.h"
 
 #include <string.h>
 #include <strings.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <inttypes.h>
 
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
@@ -81,6 +85,84 @@ static void handle_stations(char *args)
     }
 }
 
+/* TONE <hz> [amp_pct] | TONE OFF | TONE STATUS — the test tone the S3 sends
+ * to the WROOM32 when the radio is not playing. */
+static void handle_tone(char *args)
+{
+    while (*args == ' ') args++;
+    if (strcasecmp(args, "OFF") == 0) {
+        tone_off();
+    } else if (*args != '\0' && strcasecmp(args, "STATUS") != 0) {
+        char *end = NULL;
+        long hz = strtol(args, &end, 10);
+        if (end == args || hz < TONE_HZ_MIN || hz > TONE_HZ_MAX) {
+            printf("ERR|TONE|BAD_ARG|usage: TONE <%d..%d> [amp 0..100] | OFF | STATUS\n",
+                   TONE_HZ_MIN, TONE_HZ_MAX);
+            return;
+        }
+        while (*end == ' ') end++;
+        if (*end != '\0') {
+            char *amp_end = NULL;
+            long amp = strtol(end, &amp_end, 10);
+            if (amp_end == end || amp < 0 || amp > 100) {
+                printf("ERR|TONE|BAD_ARG|amp must be 0..100\n");
+                return;
+            }
+            tone_set_amplitude((int)amp);
+        }
+        tone_set_voice(TONE_VOICE_SINE);
+        tone_set((int)hz);
+    } else if (*args == '\0') {
+        printf("ERR|TONE|MISSING_ARG|usage: TONE <hz> [amp 0..100] | OFF | STATUS\n");
+        return;
+    }
+    bool on = false;
+    int hz_now = 0;
+    tone_get(&on, &hz_now);
+    printf("OK|TONE|%s|hz=%d\n", on ? "ON" : "OFF", hz_now);
+}
+
+/* MIC START | STOP | STATUS | RESET | EXPECT <hz> — measure the WROOM32's HFP
+ * microphone I2S output (see mic_in.h for the wiring). STATUS reports the
+ * window since the last RESET or EXPECT. */
+static void handle_mic(char *args)
+{
+    while (*args == ' ') args++;
+    bool reset = false;
+    if (strcasecmp(args, "START") == 0) {
+        esp_err_t e = mic_in_start();
+        if (e != ESP_OK) { printf("ERR|MIC|START|%s\n", esp_err_to_name(e)); return; }
+    } else if (strcasecmp(args, "STOP") == 0) {
+        esp_err_t e = mic_in_stop();
+        if (e != ESP_OK) { printf("ERR|MIC|STOP|%s\n", esp_err_to_name(e)); return; }
+    } else if (strcasecmp(args, "RESET") == 0) {
+        reset = true;
+    } else if (strncasecmp(args, "EXPECT", 6) == 0 && (args[6] == ' ' || args[6] == '\0')) {
+        char *end = NULL;
+        long hz = strtol(args + 6, &end, 10);
+        if (end == args + 6 || hz < 0 || hz >= MIC_IN_SAMPLE_RATE_HZ / 2) {
+            printf("ERR|MIC|BAD_ARG|usage: MIC EXPECT <0..%d>\n", MIC_IN_SAMPLE_RATE_HZ / 2 - 1);
+            return;
+        }
+        mic_in_set_expect((uint32_t)hz);
+    } else if (strcasecmp(args, "STATUS") != 0) {
+        printf("ERR|MIC|UNKNOWN_SUBCOMMAND|usage: MIC START | STOP | STATUS | RESET | EXPECT <hz>\n");
+        return;
+    }
+    mic_in_status_t st;
+    mic_in_get_status(&st, reset);
+    const mic_meter_report_t *w = &st.window;
+    int32_t db = w->dbfs_x10;
+    printf("OK|MIC|STATUS|STATE=%s,TOTAL=%" PRIu64 ",TIMEOUTS=%" PRIu32 ",ERRORS=%" PRIu32
+           ",WIN_SAMPLES=%" PRIu64 ",RMS=%" PRIu32 ",DBFS=%s%" PRId32 ".%" PRId32
+           ",PEAK=%" PRId32 ",CLIPPED=%" PRIu64 ",HZ=%" PRIu32 ",EXPECT=%" PRIu32
+           ",TONE_PCT=%" PRId32 "\n",
+           mic_in_state_name(st.state), st.samples_total, st.read_timeouts, st.read_errors,
+           w->samples, w->rms, db < 0 ? "-" : "", (db < 0 ? -db : db) / 10,
+           (db < 0 ? -db : db) % 10, w->peak, w->clipped, w->est_hz, w->expect_hz,
+           w->tone_pct);
+}
+
 static void dispatch(char *line)
 {
     while (*line == ' ') line++;
@@ -93,6 +175,10 @@ static void dispatch(char *line)
         handle_wifi(args);
     } else if (strcasecmp(line, "STATIONS") == 0) {
         handle_stations(args);
+    } else if (strcasecmp(line, "TONE") == 0) {
+        handle_tone(args);
+    } else if (strcasecmp(line, "MIC") == 0) {
+        handle_mic(args);
     } else if (strcasecmp(line, "STATUS") == 0) {
         char buf[160];
         wifi_mgr_get_status(buf, sizeof(buf));
@@ -109,7 +195,7 @@ static void console_task(void *arg)
     uint8_t rx[64];
     char line[CONSOLE_LINE_MAX];
     size_t len = 0;
-    printf("DIAG|CONSOLE|READY|cmds=WIFI <ssid> [pass],WIFI STATUS,WIFI RESET,STATIONS RESET,STATUS\n");
+    printf("DIAG|CONSOLE|READY|cmds=WIFI <ssid> [pass],WIFI STATUS,WIFI RESET,STATIONS RESET,TONE,MIC,STATUS\n");
     fflush(stdout);
     for (;;) {
         int n = usb_serial_jtag_read_bytes(rx, sizeof(rx), pdMS_TO_TICKS(100));

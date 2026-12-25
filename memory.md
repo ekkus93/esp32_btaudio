@@ -155,3 +155,12 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - New observation: MIN_FREE heap fell to 5168 bytes during A2DP + HFP call on this run (free 41 KiB afterwards), plus one "btc_media_aa_prep_sbc_2_send no buffer" at the role switch. Memory headroom with both profiles active needs a look.
 - Plain SCO (HV3) on the stock example crashed Bluedroid (LoadProhibited) once; not pursued.
 - Test note: block Echo-2HK on kawa during tests (it reconnects by itself otherwise) and unblock after. kawa <-> arisu pairing was redone this session.
+
+## 2026-12-25T00:54:13Z - Claude Fable 5.2 - S3 mic_in component + TONE/MIC console commands (built, not flashed)
+
+- Firmware fixes committed as cb30d277 (not pushed).
+- New esp_i2s_source component `mic_in` (uncommitted): I2S_NUM_1 slave RX for the WROOM32's HFP mic output (16 kHz, mono left slot, 16-bit Philips) feeding a pure `mic_meter` (RMS/dBFS, peak, clipping, zero-crossing frequency, Goertzel share at an expected tone). Wiring it expects: WROOM32 GPIO32 BCLK -> S3 GPIO9, GPIO33 WS -> S3 GPIO10, GPIO27 DOUT -> S3 GPIO11, plus common ground.
+- Console (USB-Serial-JTAG): `TONE <hz> [amp] | OFF | STATUS` (the tone generator was web-only before) and `MIC START | STOP | STATUS | RESET | EXPECT <hz>`.
+- Host: new test_mic_meter (10 cases); strict, ASan and UBSan runs pass 28/28; gate-assert pytest passes. `idf.py build` for the S3 is clean and leaves sdkconfig unchanged.
+- verify_host.sh fails at `npm ci` in web/ because package-lock.json is out of sync with package.json (missing @emnapi/*); web/ is untouched by this work. It also needs the root .venv active for pytest.
+- Not done: nothing flashed or run on an S3. No S3 is attached: /dev/ttyACM0 is a Samsung Android phone's modem port (a "STATUS" line was sent to it by mistake; it answered ERROR). GPIO9/10/11 are an untested pin choice (i2s_out notes GPIO5/6 never synced as clock inputs on this board).
