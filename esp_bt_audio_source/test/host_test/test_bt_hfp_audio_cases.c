@@ -498,7 +498,7 @@ void test_msbc_concealed_frame_the_output_rejects_is_not_counted(void)
     TEST_ASSERT_EQUAL_UINT64(0, snapshot.concealed_frames);
 }
 
-void test_cvsd_bad_frame_is_not_concealed(void)
+void test_cvsd_short_frames_are_not_concealed(void)
 {
     const int16_t pcm[] = {1, 2, 3, 4};
     bt_hfp_audio_snapshot_t snapshot;
@@ -511,6 +511,119 @@ void test_cvsd_bad_frame_is_not_concealed(void)
                                       sizeof(pcm), sizeof(pcm), true);
     bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, NULL, 0U, 0U, true);
     TEST_ASSERT_EQUAL_UINT(4, mock_hfp_audio_i2s_calls());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_get_snapshot(&snapshot));
+    TEST_ASSERT_EQUAL_UINT64(0, snapshot.concealed_frames);
+}
+
+#define CVSD_FRAME BT_HFP_PLC_NARROWBAND_FRAME_SAMPLES
+
+/* One 7.5 ms CVSD frame of a 400 Hz tone at 8 kHz, continuing from `*pos`. */
+static void cvsd_tone_frame(int16_t *pcm, unsigned *pos)
+{
+    /* 400 Hz at 8 kHz repeats every 20 samples. */
+    static const int16_t cycle[20] = {
+        0, 2472, 4702, 6472, 7608, 8000, 7608, 6472, 4702, 2472,
+        0, -2472, -4702, -6472, -7608, -8000, -7608, -6472, -4702, -2472,
+    };
+    for (unsigned i = 0; i < CVSD_FRAME; i++) pcm[i] = cycle[(*pos)++ % 20U];
+}
+
+static void feed_cvsd_tone(unsigned frames, unsigned *pos)
+{
+    int16_t pcm[CVSD_FRAME];
+    for (unsigned n = 0; n < frames; n++) {
+        cvsd_tone_frame(pcm, pos);
+        bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, (const uint8_t *)pcm,
+                                          sizeof(pcm), sizeof(pcm), false);
+    }
+}
+
+void test_cvsd_lost_frame_is_concealed(void)
+{
+    int16_t expected[CVSD_FRAME];
+    bt_hfp_audio_snapshot_t snapshot;
+    unsigned pos = 0U;
+    register_and_activate();
+    feed_cvsd_tone(6U, &pos);
+    TEST_ASSERT_EQUAL_UINT(6, mock_hfp_audio_i2s_calls());
+
+    /* The lost frame is replaced by a continuation of the tone. */
+    cvsd_tone_frame(expected, &pos);
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, (const uint8_t *)expected,
+                                      sizeof(expected), sizeof(expected),
+                                      true);
+    TEST_ASSERT_EQUAL_UINT(7, mock_hfp_audio_i2s_calls());
+    TEST_ASSERT_EQUAL_UINT(0, mock_hfp_audio_i2s_pcm16k_calls());
+    TEST_ASSERT_EQUAL_UINT(CVSD_FRAME, mock_hfp_audio_i2s_last_samples());
+    const int16_t *out = mock_hfp_audio_i2s_last_pcm();
+    for (unsigned i = 0; i < CVSD_FRAME; i++) {
+        TEST_ASSERT_INT16_WITHIN(400, expected[i], out[i]);
+    }
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_get_snapshot(&snapshot));
+    TEST_ASSERT_EQUAL_UINT64(1, snapshot.bad_frames);
+    TEST_ASSERT_EQUAL_UINT64(1, snapshot.concealed_frames);
+    TEST_ASSERT_EQUAL_UINT64(6, snapshot.accepted_frames);
+}
+
+void test_cvsd_every_kind_of_gap_is_concealed(void)
+{
+    int16_t pcm[CVSD_FRAME] = {0};
+    bt_hfp_audio_snapshot_t snapshot;
+    unsigned pos = 0U;
+    register_and_activate();
+    feed_cvsd_tone(6U, &pos);
+
+    /* Flagged bad, empty callback, odd byte count. */
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, (const uint8_t *)pcm,
+                                      sizeof(pcm), sizeof(pcm), true);
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, NULL, 0U, 0U, true);
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, (const uint8_t *)pcm,
+                                      sizeof(pcm) - 1U, sizeof(pcm), false);
+    TEST_ASSERT_EQUAL_UINT(9, mock_hfp_audio_i2s_calls());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_get_snapshot(&snapshot));
+    TEST_ASSERT_EQUAL_UINT64(3, snapshot.concealed_frames);
+}
+
+void test_cvsd_concealment_stops_after_the_limit(void)
+{
+    int16_t pcm[CVSD_FRAME] = {0};
+    bt_hfp_audio_snapshot_t snapshot;
+    unsigned pos = 0U;
+    register_and_activate();
+    feed_cvsd_tone(6U, &pos);
+    for (unsigned n = 0; n < BT_HFP_PLC_MAX_CONCEALED_FRAMES + 3U; n++) {
+        bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, (const uint8_t *)pcm,
+                                          sizeof(pcm), sizeof(pcm), true);
+    }
+    TEST_ASSERT_EQUAL_UINT(6U + BT_HFP_PLC_MAX_CONCEALED_FRAMES,
+                           mock_hfp_audio_i2s_calls());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_get_snapshot(&snapshot));
+    TEST_ASSERT_EQUAL_UINT64(BT_HFP_PLC_MAX_CONCEALED_FRAMES,
+                             snapshot.concealed_frames);
+    TEST_ASSERT_EQUAL_UINT64(BT_HFP_PLC_MAX_CONCEALED_FRAMES + 3U,
+                             snapshot.bad_frames);
+}
+
+void test_cvsd_frame_of_another_length_restarts_concealment(void)
+{
+    int16_t pcm[CVSD_FRAME] = {0};
+    bt_hfp_audio_snapshot_t snapshot;
+    unsigned pos = 0U;
+    register_and_activate();
+    feed_cvsd_tone(6U, &pos);
+
+    /* A 30-sample frame passes through untouched and clears the history. */
+    cvsd_tone_frame(pcm, &pos);
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, (const uint8_t *)pcm,
+                                      sizeof(pcm) / 2U, sizeof(pcm), false);
+    TEST_ASSERT_EQUAL_UINT(CVSD_FRAME / 2U,
+                           mock_hfp_audio_i2s_last_samples());
+    TEST_ASSERT_EQUAL_INT16_ARRAY(pcm, mock_hfp_audio_i2s_last_pcm(),
+                                  CVSD_FRAME / 2U);
+    bt_hfp_audio_test_handle_incoming(SYNC_HANDLE, (const uint8_t *)pcm,
+                                      sizeof(pcm), sizeof(pcm), true);
+    TEST_ASSERT_EQUAL_UINT(7, mock_hfp_audio_i2s_calls());
     TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_get_snapshot(&snapshot));
     TEST_ASSERT_EQUAL_UINT64(0, snapshot.concealed_frames);
 }

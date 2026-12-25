@@ -272,3 +272,12 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Host tests 1288/1288 (13 new module cases, 2 command, 2 event-contract); 17 sanitizer scripts pass incl. new `run_bt_hfp_codec_pref_test.sh` (added to ci-host-tests.yml). Device build clean, sdkconfig unchanged.
 - Not done: strict mSBC-only mode; persistence of the preference.
 - Kawa restored (Echo reconnected). Board runs this build.
+
+## 2026-12-25T19:43:34Z - Claude Fable 5.2 - CVSD packet-loss concealment added (uncommitted)
+
+- `bt_hfp_plc.c` now runs at 8 kHz too: `bt_hfp_plc_reset_narrowband()` halves every length (60-sample frame, 128-position search, 32-sample template, 8-sample cross-fade). The two rates are separate constant-length copies of the same always-inline code, so the 16 kHz path is unchanged (its tests pass untouched). No decoder tail at 8 kHz: the substitute starts directly.
+- `bt_hfp_audio.c`: one shared state, reset for the session's codec at activation; `conceal_gap()` covers both codecs. CVSD is concealed only for 120-byte (60-sample) frames, which is what the ESP32 controller delivers (confirmed: ACCEPT_BYTES/ACCEPT_FRAMES = 120); any other length passes through and restarts concealment.
+- Hardware (second WROOM32, kawa as HF, forced CVSD, 1 kHz tone): 103/103 lost frames concealed (about 1% loss); S3 tone share 95-96% and HZ 996-1000 against 93-94% and 973-982 before; callback max 1.0 ms, none over budget. mSBC re-checked after: 100% tone share.
+- CVSD stays below 100% even with concealment; an earlier low-loss CVSD run also read 96%, so the rest looks like the codec itself, not checked further.
+- Host tests 1296/1296 (4 new module cases, 4 new receive-path cases, 1 renamed); all 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Board runs this build.
+- Kawa restored (Echo reconnected).

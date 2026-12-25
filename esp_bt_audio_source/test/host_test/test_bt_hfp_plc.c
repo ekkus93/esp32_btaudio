@@ -261,6 +261,122 @@ static void test_reset_forgets_everything(void)
     TEST_ASSERT_EACH_EQUAL_INT16(0, s_plc.hist, BT_HFP_PLC_BUFFER_SAMPLES);
 }
 
+/* ---- 8 kHz (CVSD) ---- */
+
+#define NFS BT_HFP_PLC_NARROWBAND_FRAME_SAMPLES
+#define NRT (BT_HFP_PLC_RECONVERGE / 2U)
+#define NOLAL (BT_HFP_PLC_OVERLAP / 2U)
+
+static void next_tone_8k(int16_t *out, double hz, double amplitude)
+{
+    const double pi = 3.14159265358979323846;
+    for (size_t i = 0; i < NFS; i++) {
+        out[i] = (int16_t)lround(amplitude * sin(
+            2.0 * pi * hz * (double)(s_position + (uint32_t)i) / 8000.0));
+    }
+    s_position += NFS;
+}
+
+static void feed_good_tone_8k(unsigned frames, double hz, double amplitude)
+{
+    int16_t in[NFS];
+    int16_t out[NFS];
+    for (unsigned n = 0; n < frames; n++) {
+        next_tone_8k(in, hz, amplitude);
+        bt_hfp_plc_good_frame(&s_plc, in, out);
+        TEST_ASSERT_EQUAL_INT16_ARRAY(in, out, NFS);
+    }
+}
+
+static void check_single_loss_is_rebuilt_8k(double hz, double amplitude)
+{
+    /* Guard samples prove a narrowband frame writes 60 samples, not 120. */
+    int16_t truth[NFS];
+    int16_t out[NFS + 8U];
+    for (size_t i = 0; i < 8U; i++) out[NFS + i] = SENTINEL;
+    bt_hfp_plc_reset_narrowband(&s_plc);
+    s_position = 0U;
+    feed_good_tone_8k(8, hz, amplitude);
+    next_tone_8k(truth, hz, amplitude); /* the frame that is lost */
+    TEST_ASSERT_TRUE(bt_hfp_plc_bad_frame(&s_plc, NULL, out));
+    const int16_t tolerance = (int16_t)(amplitude * 0.08 + 2.0);
+    for (size_t i = 0; i < NFS; i++) {
+        TEST_ASSERT_INT16_WITHIN(tolerance, truth[i], out[i]);
+    }
+
+    next_tone_8k(truth, hz, amplitude);
+    bt_hfp_plc_good_frame(&s_plc, truth, out);
+    for (size_t i = 0; i < NFS; i++) {
+        TEST_ASSERT_INT16_WITHIN(tolerance, truth[i], out[i]);
+    }
+    TEST_ASSERT_EQUAL_INT16_ARRAY(&truth[NRT + NOLAL], &out[NRT + NOLAL],
+                                  NFS - NRT - NOLAL);
+    TEST_ASSERT_EACH_EQUAL_INT16(SENTINEL, &out[NFS], 8);
+}
+
+static void test_narrowband_single_lost_frame_is_rebuilt(void)
+{
+    check_single_loss_is_rebuilt_8k(400.0, 8000.0);
+    check_single_loss_is_rebuilt_8k(1000.0, 8000.0);
+    check_single_loss_is_rebuilt_8k(250.0, 20000.0);
+    check_single_loss_is_rebuilt_8k(800.0, 60.0);
+}
+
+static void test_narrowband_concealment_starts_without_a_dip(void)
+{
+    /* There is no decoder tail at 8 kHz. Starting the substitute by fading
+     * up from nothing would notch the first millisecond. */
+    int16_t truth[NFS];
+    int16_t out[NFS];
+    bt_hfp_plc_reset_narrowband(&s_plc);
+    feed_good_tone_8k(8, 500.0, 10000.0);
+    next_tone_8k(truth, 500.0, 10000.0);
+    TEST_ASSERT_TRUE(bt_hfp_plc_bad_frame(&s_plc, NULL, out));
+    for (size_t i = 0; i < NOLAL; i++) {
+        TEST_ASSERT_INT16_WITHIN(800, truth[i], out[i]);
+    }
+}
+
+static void test_narrowband_run_of_losses_fades_out_then_stops(void)
+{
+    int16_t out[NFS];
+    int32_t previous_peak = INT32_MAX;
+    bt_hfp_plc_reset_narrowband(&s_plc);
+    feed_good_tone_8k(8, 400.0, 10000.0);
+    for (unsigned run = 1; run <= MAX_RUN; run++) {
+        TEST_ASSERT_TRUE(bt_hfp_plc_bad_frame(&s_plc, NULL, out));
+        int32_t peak = peak_of(out, NFS - 20U, 20U); /* one tone period */
+        if (run == 1U) {
+            TEST_ASSERT_INT32_WITHIN(800, 10000, peak);
+        } else {
+            TEST_ASSERT_LESS_THAN_INT32(previous_peak, peak);
+        }
+        previous_peak = peak;
+    }
+    TEST_ASSERT_EQUAL_INT16(0, out[NFS - 1U]);
+    for (size_t i = 0; i < NFS; i++) out[i] = SENTINEL;
+    TEST_ASSERT_FALSE(bt_hfp_plc_bad_frame(&s_plc, NULL, out));
+    TEST_ASSERT_EACH_EQUAL_INT16(SENTINEL, out, NFS);
+
+    /* The next good frame fades in from silence, not from old audio. */
+    int16_t in[NFS];
+    next_tone_8k(in, 400.0, 10000.0);
+    bt_hfp_plc_good_frame(&s_plc, in, out);
+    TEST_ASSERT_EACH_EQUAL_INT16(0, out, NRT);
+    TEST_ASSERT_EQUAL_INT16_ARRAY(&in[NRT + NOLAL], &out[NRT + NOLAL],
+                                  NFS - NRT - NOLAL);
+}
+
+static void test_reset_selects_the_rate(void)
+{
+    bt_hfp_plc_reset_narrowband(&s_plc);
+    TEST_ASSERT_TRUE(s_plc.narrowband);
+    TEST_ASSERT_FALSE(s_plc.primed);
+    bt_hfp_plc_reset(&s_plc);
+    TEST_ASSERT_FALSE(s_plc.narrowband);
+    bt_hfp_plc_reset_narrowband(NULL);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -276,5 +392,9 @@ int main(void)
     RUN_TEST(test_silence_is_concealed_with_silence);
     RUN_TEST(test_full_scale_input_does_not_overflow);
     RUN_TEST(test_reset_forgets_everything);
+    RUN_TEST(test_narrowband_single_lost_frame_is_rebuilt);
+    RUN_TEST(test_narrowband_concealment_starts_without_a_dip);
+    RUN_TEST(test_narrowband_run_of_losses_fades_out_then_stops);
+    RUN_TEST(test_reset_selects_the_rate);
     return UNITY_END();
 }

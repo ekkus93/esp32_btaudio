@@ -23,6 +23,7 @@ extern "C" {
  * is left to go silent. */
 
 #define BT_HFP_PLC_FRAME_SAMPLES 120U
+#define BT_HFP_PLC_NARROWBAND_FRAME_SAMPLES (BT_HFP_PLC_FRAME_SAMPLES / 2U)
 #define BT_HFP_PLC_MAX_CONCEALED_FRAMES 8U
 
 #define BT_HFP_PLC_MATCH_WINDOW 256U  /* candidate start positions (16 ms) */
@@ -41,9 +42,15 @@ typedef struct {
     uint16_t bad_run;    /* lost frames in a row, saturating at the maximum */
     int32_t gain_q15;    /* fade level at the end of the last lost frame */
     bool primed;         /* at least one good frame seen since reset */
+    bool narrowband;     /* 8 kHz audio in 60-sample frames */
 } bt_hfp_plc_t;
 
 void bt_hfp_plc_reset(bt_hfp_plc_t *plc);
+
+/* Reset for 8 kHz audio (CVSD as the controller delivers it): frames are
+ * BT_HFP_PLC_NARROWBAND_FRAME_SAMPLES long and every other length is halved
+ * too. There is no decoder tail at this rate, so bad_frame ignores `zir`. */
+void bt_hfp_plc_reset_narrowband(bt_hfp_plc_t *plc);
 
 /* Pass every correctly decoded frame through here. Normally `out` is a copy
  * of `in`; in the first good frame after a loss the start is blended with the

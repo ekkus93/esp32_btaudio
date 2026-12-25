@@ -4,17 +4,26 @@
 #include <stddef.h>
 #include <string.h>
 
-#define FS ((int)BT_HFP_PLC_FRAME_SAMPLES)
-#define WINDOW ((int)BT_HFP_PLC_MATCH_WINDOW)
-#define TEMPLATE ((int)BT_HFP_PLC_TEMPLATE)
-#define LHIST ((int)BT_HFP_PLC_HISTORY)
-#define RT ((int)BT_HFP_PLC_RECONVERGE)
-#define OLAL ((int)BT_HFP_PLC_OVERLAP)
+/* Every length below is given for 16 kHz audio and halved for 8 kHz, so the
+ * two rates cover the same stretch of time. `s` is 0 for 16 kHz and 1 for
+ * 8 kHz; it is a compile-time constant in each of the two entry points, which
+ * lets the compiler build a separate fixed-length copy of the loops for each
+ * rate. */
+#define ALWAYS_INLINE static inline __attribute__((always_inline))
+#define FS ((int)BT_HFP_PLC_FRAME_SAMPLES >> s)
+#define WINDOW ((int)BT_HFP_PLC_MATCH_WINDOW >> s)
+#define TEMPLATE ((int)BT_HFP_PLC_TEMPLATE >> s)
+#define LHIST (WINDOW + FS - 1)
+#define RT ((int)BT_HFP_PLC_RECONVERGE >> s)
+#define OLAL ((int)BT_HFP_PLC_OVERLAP >> s)
+/* Cross-fade weight i of OLAL, falling, and its complement, rising. */
+#define FALL(i) ((int32_t)s_rcos_q15[(i) << s])
+#define RISE(i) (UNITY_Q15 - FALL(i))
 #define MAX_RUN ((int)BT_HFP_PLC_MAX_CONCEALED_FRAMES)
 #define UNITY_Q15 32768
 
 /* Raised-cosine cross-fade, falling from ~1 to ~0, as Q15. Entry i and entry
- * OLAL-1-i sum to exactly 1.0. */
+ * 15-i sum to exactly 1.0. The 8 kHz fade uses every second entry. */
 static const int16_t s_rcos_q15[BT_HFP_PLC_OVERLAP] = {
     32489, 31662, 30314, 28492, 26258, 23687, 20868, 17896,
     14872, 11900, 9081,  6510,  4276,  2454,  1106,  279,
@@ -43,8 +52,9 @@ static int32_t gain_after(int run)
 
 /* Sum of products of the newest TEMPLATE samples with the stretch starting at
  * `n`, and that stretch's energy, both over every `step`-th sample. */
-static void correlate(const int16_t *hist, int n, int shift, int step,
-                      int32_t *corr_out, int32_t *energy_out)
+ALWAYS_INLINE void correlate(const int16_t *hist, int n, int shift, int step,
+                             int32_t *corr_out, int32_t *energy_out,
+                             const int s)
 {
     const int16_t *tmpl = &hist[LHIST - TEMPLATE];
     const int16_t *cand = &hist[n];
@@ -90,7 +100,7 @@ static bool match_beats(int32_t corr, int32_t energy, match_t *best)
  * looks at every second position using every second sample, then settles the
  * exact position among the winner's neighbours with all samples: about a
  * fifth of the work, for the same answer on pitched signals. */
-static int pattern_match(const int16_t *hist)
+ALWAYS_INLINE int pattern_match(const int16_t *hist, const int s)
 {
     /* Scale samples so a 64-term sum of products fits in 32 bits. Quiet
      * signals are not scaled at all, so they keep full precision. */
@@ -107,7 +117,7 @@ static int pattern_match(const int16_t *hist)
     int coarse = 0;
     match_t best = {0.0f, 1.0f};
     for (int n = 0; n < WINDOW; n += 2) {
-        correlate(hist, n, shift, 2, &corr, &energy);
+        correlate(hist, n, shift, 2, &corr, &energy, s);
         if (match_beats(corr, energy, &best)) coarse = n;
     }
 
@@ -115,7 +125,7 @@ static int pattern_match(const int16_t *hist)
     best = (match_t){0.0f, 1.0f};
     for (int n = coarse - 1; n <= coarse + 1; n++) {
         if (n < 0 || n >= WINDOW) continue;
-        correlate(hist, n, shift, 1, &corr, &energy);
+        correlate(hist, n, shift, 1, &corr, &energy, s);
         if (match_beats(corr, energy, &best)) exact = n;
     }
     return exact;
@@ -123,7 +133,8 @@ static int pattern_match(const int16_t *hist)
 
 /* Scale factor (Q14) that brings the substitute to the level of the last
  * frame, limited to 0.75 .. 1.2 so a poor match cannot swell or vanish. */
-static int32_t amplitude_match_q14(const int16_t *hist, int lag)
+ALWAYS_INLINE int32_t amplitude_match_q14(const int16_t *hist, int lag,
+                                          const int s)
 {
     int count = LHIST - lag < FS ? LHIST - lag : FS;
     int32_t recent = 0;
@@ -148,9 +159,16 @@ void bt_hfp_plc_reset(bt_hfp_plc_t *plc)
     plc->gain_q15 = UNITY_Q15;
 }
 
-void bt_hfp_plc_good_frame(bt_hfp_plc_t *plc, const int16_t *in, int16_t *out)
+void bt_hfp_plc_reset_narrowband(bt_hfp_plc_t *plc)
 {
-    if (plc == NULL || in == NULL || out == NULL) return;
+    if (plc == NULL) return;
+    bt_hfp_plc_reset(plc);
+    plc->narrowband = true;
+}
+
+ALWAYS_INLINE void good_frame(bt_hfp_plc_t *plc, const int16_t *in,
+                              int16_t *out, const int s)
+{
     int16_t *next = &plc->hist[LHIST];
     int i = 0;
     if (plc->bad_run > 0U) {
@@ -161,8 +179,8 @@ void bt_hfp_plc_good_frame(bt_hfp_plc_t *plc, const int16_t *in, int16_t *out)
         }
         for (; i < RT + OLAL; i++) {
             int32_t old = q15_mul(next[i], plc->gain_q15);
-            out[i] = clamp16(q15_mul(old, s_rcos_q15[i - RT]) +
-                             q15_mul(in[i], s_rcos_q15[OLAL - 1 - (i - RT)]));
+            out[i] = clamp16(q15_mul(old, FALL(i - RT)) +
+                             q15_mul(in[i], RISE(i - RT)));
         }
     }
     for (; i < FS; i++) out[i] = in[i];
@@ -174,12 +192,19 @@ void bt_hfp_plc_good_frame(bt_hfp_plc_t *plc, const int16_t *in, int16_t *out)
     plc->primed = true;
 }
 
-bool bt_hfp_plc_bad_frame(bt_hfp_plc_t *plc, const int16_t *zir, int16_t *out)
+void bt_hfp_plc_good_frame(bt_hfp_plc_t *plc, const int16_t *in, int16_t *out)
 {
-    if (plc == NULL || out == NULL || !plc->primed ||
-        plc->bad_run >= (uint16_t)MAX_RUN) {
-        return false;
+    if (plc == NULL || in == NULL || out == NULL) return;
+    if (plc->narrowband) {
+        good_frame(plc, in, out, 1);
+    } else {
+        good_frame(plc, in, out, 0);
     }
+}
+
+ALWAYS_INLINE void bad_frame(bt_hfp_plc_t *plc, const int16_t *zir,
+                             int16_t *out, const int s)
+{
     int16_t *hist = plc->hist;
     int16_t *next = &hist[LHIST];
     plc->bad_run++;
@@ -188,16 +213,17 @@ bool bt_hfp_plc_bad_frame(bt_hfp_plc_t *plc, const int16_t *zir, int16_t *out)
 
     if (plc->bad_run == 1U) {
         /* Replication starts just after the stretch that matched. */
-        int lag = pattern_match(hist) + TEMPLATE;
-        int32_t scale_q14 = amplitude_match_q14(hist, lag);
+        int lag = pattern_match(hist, s) + TEMPLATE;
+        int32_t scale_q14 = amplitude_match_q14(hist, lag, s);
         plc->lag = (uint16_t)lag;
 
-        /* Blend from the decoder's own tail into the scaled substitute... */
-        for (; i < OLAL; i++) {
+        /* Blend from the decoder's own tail into the scaled substitute...
+         * At 8 kHz there is no decoder here and so no tail: the substitute
+         * starts at once, which already continues the waveform. */
+        for (; s == 0 && i < OLAL; i++) {
             int32_t tail = zir != NULL ? zir[i] : 0;
             int32_t sub = (scale_q14 * hist[lag + i]) >> 14;
-            next[i] = clamp16(q15_mul(tail, s_rcos_q15[i]) +
-                              q15_mul(sub, s_rcos_q15[OLAL - 1 - i]));
+            next[i] = clamp16(q15_mul(tail, FALL(i)) + q15_mul(sub, RISE(i)));
         }
         for (; i < FS; i++) {
             next[i] = clamp16((scale_q14 * hist[lag + i]) >> 14);
@@ -206,8 +232,8 @@ bool bt_hfp_plc_bad_frame(bt_hfp_plc_t *plc, const int16_t *zir, int16_t *out)
         for (; i < FS + OLAL; i++) {
             int32_t plain = hist[lag + i];
             int32_t sub = (scale_q14 * plain) >> 14;
-            next[i] = clamp16(q15_mul(sub, s_rcos_q15[i - FS]) +
-                              q15_mul(plain, s_rcos_q15[OLAL - 1 - (i - FS)]));
+            next[i] = clamp16(q15_mul(sub, FALL(i - FS)) +
+                              q15_mul(plain, RISE(i - FS)));
         }
     }
     /* Reads may run into samples written a moment ago: that repeats the
@@ -237,6 +263,19 @@ bool bt_hfp_plc_bad_frame(bt_hfp_plc_t *plc, const int16_t *zir, int16_t *out)
     } else {
         memmove(hist, &hist[FS],
                 (size_t)(LHIST + RT + OLAL) * sizeof(hist[0]));
+    }
+}
+
+bool bt_hfp_plc_bad_frame(bt_hfp_plc_t *plc, const int16_t *zir, int16_t *out)
+{
+    if (plc == NULL || out == NULL || !plc->primed ||
+        plc->bad_run >= (uint16_t)MAX_RUN) {
+        return false;
+    }
+    if (plc->narrowband) {
+        bad_frame(plc, zir, out, 1);
+    } else {
+        bad_frame(plc, zir, out, 0);
     }
     return true;
 }
