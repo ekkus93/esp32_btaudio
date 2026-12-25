@@ -318,3 +318,15 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - `bt_hfp_audio_control_events.c`: when a started call is confirmed connected and its route is applied, a health state that is `DEGRADED` with the text "Remote HFP audio disconnected outside explicit stop" is set back to OK (`EVENT|HFP|HEALTH|OK|RECOVERED`). Any other DEGRADED reason is left alone, as is anything FAULTED or worse. A start that fails clears nothing.
 - Hardware (second WROOM32, kawa as HF): mSBC call up, `pactl set-card-profile bluez_card.A0_B7_65_2B_E6_5E off` on kawa closes only the audio link (SLC stays) and gives `HEALTH|DEGRADED|OPERATION_FAILED`; profile back to `audio-gateway`, `HFP AUDIO START` gives `CONNECTED_MSBC` then `HEALTH|OK|RECOVERED`. That pactl switch is a handy way to simulate a peer-dropped call.
 - Host tests 1321/1321 (3 new audio-control cases); 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Board runs this build; kawa restored.
+
+## 2026-12-25T21:12:30Z - Claude Fable 5.2 - Over-budget HFP audio callbacks traced to the audio engine task; pinned to core 1 (uncommitted)
+
+- Temporary per-stage timing in `production_incoming_callback` (removed again). mSBC call, kawa as HF, 40 s windows:
+  - no beep: 2 of 5533 callbacks over 2 ms (2.1/2.3 ms), both concealed frames (zero-frame decode ~0.7 ms + PLC ~1.3 ms).
+  - `BEEP` every 5 s: 224 of 5534 callbacks took 10-20 ms, every ~90-150 ms, all of it in the decode stage with normal PLC/push times, i.e. the BTU task was preempted, not slow.
+- Cause: `audio_engine` runs at `configMAX_PRIORITIES - 2` (23), above the Bluedroid host tasks (BTU is `configMAX_PRIORITIES - 5`), and was unpinned, so it ran on core 0 with the BT stack. During a beep it fills the ring in bursts of up to 8 chunks of per-sample float/double maths (~14 ms). The old comment "High priority, below BT" was wrong.
+- Fix: `xTaskCreatePinnedToCore(..., AUDIO_ENGINE_TASK_CORE)` with `AUDIO_ENGINE_TASK_CORE 1` (`audio_processor.c`, `audio_processor_internal.h`). Two files.
+- After: beeps every 5 s for 40 s: 0 of 5535 over budget, worst stage sum under 2 ms. 80 s without beeps, 183 lost frames (179 concealed): `OVER_BUDGET=0`, max 1878 us. Final build, 4 beeps in a call: `OVER_BUDGET=0`, max 1759 us, S3 reads 1000 Hz at 100% tone share.
+- Music (A2DP, `SYNTH ON`, 20 s) unchanged: 0 ring underruns and ~3.88 MB produced on both the old and new build; a 10 s `BEEP` adds 5-16 underruns on the old build and 7-9 on the new one. The large `UNDERRUNS` count in `AUDIO_STATUS` after boot comes from the default I2S source having no input, on both builds.
+- Not done: the beep loop still uses double maths per sample (`beep_manager.c`); it no longer hurts the call but is still slow. kawa's `bluez_input.A0_B7_65_2B_E6_5E.2` capture gave silence, so the music check is counters only.
+- Host tests 1321 total cases, 1321 passed. Device build clean, sdkconfig unchanged. Board runs this build; kawa restored.
