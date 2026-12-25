@@ -17,6 +17,8 @@ typedef struct {
      * restart under the same caller generation (downlink paused and resumed
      * within one call) and still begin with an empty ring. */
     uint32_t ring_epoch;
+    uint32_t consecutive_clean;
+    bool alert_reported;
     hfp_voice_rate_converter_t converter;
     hfp_downlink_stats_t stats;
     uint8_t storage[HFP_DOWNLINK_RING_BYTES];
@@ -43,6 +45,39 @@ static bool lock(void)
 static void unlock(void)
 {
     (void)platform_mutex_unlock(s_dl.lock);
+}
+
+/* Underrun alert state machine; see HFP_DOWNLINK_UNDERRUN_* in the header. */
+static void note_frames_locked(uint32_t underruns, uint32_t clean)
+{
+    hfp_downlink_stats_t *st = &s_dl.stats;
+    if (underruns > 0U) {
+        add_saturating(&st->underrun_frames, underruns);
+        s_dl.consecutive_clean = 0U;
+        st->consecutive_underruns =
+            (UINT32_MAX - st->consecutive_underruns < underruns)
+                ? UINT32_MAX : st->consecutive_underruns + underruns;
+        if (st->consecutive_underruns > st->max_consecutive_underruns) {
+            st->max_consecutive_underruns = st->consecutive_underruns;
+        }
+        if (!st->underrun_alert_active &&
+            st->consecutive_underruns >= HFP_DOWNLINK_UNDERRUN_ALERT_FRAMES) {
+            st->underrun_alert_active = true;
+            add_saturating(&st->underrun_alerts, 1U);
+        }
+    }
+    if (clean > 0U) {
+        st->consecutive_underruns = 0U;
+        if (st->underrun_alert_active) {
+            s_dl.consecutive_clean =
+                (UINT32_MAX - s_dl.consecutive_clean < clean)
+                    ? UINT32_MAX : s_dl.consecutive_clean + clean;
+            if (s_dl.consecutive_clean >= HFP_DOWNLINK_UNDERRUN_CLEAR_FRAMES) {
+                st->underrun_alert_active = false;
+                s_dl.consecutive_clean = 0U;
+            }
+        }
+    }
 }
 
 static bool session_matches_locked(uint32_t generation)
@@ -96,6 +131,8 @@ esp_err_t hfp_downlink_start(uint32_t generation, uint32_t input_rate_hz,
     memset(&s_dl.stats, 0, sizeof(s_dl.stats));
     s_dl.stats.sessions_started = sessions;
     add_saturating(&s_dl.stats.sessions_started, 1U);
+    s_dl.consecutive_clean = 0U;
+    s_dl.alert_reported = false;
     s_dl.generation = generation;
     s_dl.active = true;
     unlock();
@@ -240,13 +277,43 @@ esp_err_t hfp_downlink_read_frame(uint8_t *dst, size_t frame_bytes,
         add_saturating(&s_dl.stats.silence_bytes, frame_bytes - got);
         add_saturating(got == 0U ? &s_dl.stats.silent_frames
                                  : &s_dl.stats.partial_frames, 1U);
+        note_frames_locked(1U, 0U);
     } else {
         add_saturating(&s_dl.stats.full_frames, 1U);
+        note_frames_locked(0U, 1U);
     }
     add_saturating(&s_dl.stats.frames_read, 1U);
     if (audio_bytes_out != NULL) *audio_bytes_out = got;
     unlock();
     return ESP_OK;
+}
+
+esp_err_t hfp_downlink_note_skipped_frames(uint32_t frames,
+                                           uint32_t generation)
+{
+    if (!lock()) return ESP_ERR_INVALID_STATE;
+    if (!session_matches_locked(generation)) {
+        unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+    add_saturating(&s_dl.stats.skipped_frames, frames);
+    note_frames_locked(frames, 0U);
+    unlock();
+    return ESP_OK;
+}
+
+hfp_downlink_alert_t hfp_downlink_take_alert(uint32_t generation)
+{
+    hfp_downlink_alert_t alert = HFP_DOWNLINK_ALERT_NONE;
+    if (!lock()) return alert;
+    if (s_dl.active && generation != 0U && generation == s_dl.generation &&
+        s_dl.stats.underrun_alert_active != s_dl.alert_reported) {
+        s_dl.alert_reported = s_dl.stats.underrun_alert_active;
+        alert = s_dl.alert_reported ? HFP_DOWNLINK_ALERT_UNDERRUN
+                                    : HFP_DOWNLINK_ALERT_RECOVERED;
+    }
+    unlock();
+    return alert;
 }
 
 esp_err_t hfp_downlink_get_stats(hfp_downlink_stats_t *out)

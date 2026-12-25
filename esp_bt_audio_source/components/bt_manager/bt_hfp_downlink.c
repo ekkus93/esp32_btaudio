@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "audio_processor.h"
+#include "bt_duplex_state.h"
 #include "esp_a2dp_api.h"
 #include "esp_hf_ag_api.h"
 #include "esp_log.h"
@@ -19,6 +20,8 @@
 /* CVSD over HCI: 60 samples (7.5 ms) of 16-bit PCM unless the stack says
  * otherwise in ESP_HF_AUDIO_STATE_EVT. */
 #define DL_DEFAULT_FRAME_BYTES 120U
+/* Health text that marks a DEGRADED state as ours to clear. */
+#define DL_UNDERRUN_TEXT "HFP downlink underrun"
 
 typedef struct {
     atomic_uintptr_t task;
@@ -26,6 +29,11 @@ typedef struct {
     atomic_uint generation;
     atomic_uint sync_conn_handle;
     atomic_uint preferred_frame_size;
+    /* Set when a session ends so the sender task clears an alert it raised;
+     * the task owns all health reporting. */
+    atomic_bool alert_clear_pending;
+    atomic_uint alert_generation;
+    bool alert_raised; /* sender task only */
     /* Written by the sender task (start_failures by the policy caller), read
      * by get_stats. */
     atomic_uint_least64_t ticks;
@@ -56,13 +64,83 @@ static size_t frame_bytes_now(void)
     return bytes;
 }
 
-static void send_one_frame(void)
+/* Raise or clear the duplex health state for a downlink underrun. Runs on the
+ * sender task only. An alert never overrides another health state, and only
+ * a DEGRADED state that still carries our text is cleared. */
+static void report_underrun_alert(bool raised, uint32_t generation)
+{
+    static bt_duplex_snapshot_t snapshot; /* off the task stack */
+    if (bt_duplex_get_snapshot(&snapshot) != ESP_OK || !snapshot.peer_valid ||
+        snapshot.session_generation != generation) {
+        s_ctx.alert_raised = false;
+        return;
+    }
+    if (raised) {
+        ESP_LOGW(DL_TAG, "downlink underrun: %u frames in a row without "
+                 "enough playback audio", HFP_DOWNLINK_UNDERRUN_ALERT_FRAMES);
+        if (snapshot.health == BT_AUDIO_HEALTH_OK &&
+            bt_duplex_set_health(generation, snapshot.peer_mac,
+                                 BT_AUDIO_HEALTH_DEGRADED, ESP_ERR_TIMEOUT,
+                                 DL_UNDERRUN_TEXT) == ESP_OK) {
+            s_ctx.alert_raised = true;
+        }
+        return;
+    }
+    if (s_ctx.alert_raised) {
+        s_ctx.alert_raised = false;
+        ESP_LOGI(DL_TAG, "downlink underrun cleared");
+        if (snapshot.health == BT_AUDIO_HEALTH_DEGRADED &&
+            strcmp(snapshot.last_error_text, DL_UNDERRUN_TEXT) == 0) {
+            (void)bt_duplex_set_health(generation, snapshot.peer_mac,
+                                       BT_AUDIO_HEALTH_OK, ESP_OK, NULL);
+        }
+    }
+}
+
+static void poll_underrun_alert(uint32_t generation)
+{
+    switch (hfp_downlink_take_alert(generation)) {
+    case HFP_DOWNLINK_ALERT_UNDERRUN:
+        atomic_store_explicit(&s_ctx.alert_generation, generation,
+                              memory_order_relaxed);
+        report_underrun_alert(true, generation);
+        break;
+    case HFP_DOWNLINK_ALERT_RECOVERED:
+        report_underrun_alert(false, generation);
+        break;
+    case HFP_DOWNLINK_ALERT_NONE:
+    default:
+        break;
+    }
+}
+
+static void send_one_frame_inner(uint32_t missed_slots, uint32_t *generation_out);
+
+static void send_one_frame(uint32_t missed_slots)
+{
+    uint32_t generation = 0U;
+    send_one_frame_inner(missed_slots, &generation);
+    if (generation != 0U) poll_underrun_alert(generation);
+}
+
+/* generation_out is set only when the tick ran against a live session. */
+static void send_one_frame_inner(uint32_t missed_slots,
+                                 uint32_t *generation_out)
 {
     uint32_t generation = 0U;
     if (!atomic_load_explicit(&s_ctx.enabled, memory_order_acquire) ||
         !hfp_downlink_is_active(&generation)) {
         bump(&s_ctx.idle_ticks, 1U);
+        if (atomic_exchange_explicit(&s_ctx.alert_clear_pending, false,
+                                     memory_order_acq_rel)) {
+            report_underrun_alert(false, (uint32_t)atomic_load_explicit(
+                &s_ctx.alert_generation, memory_order_relaxed));
+        }
         return;
+    }
+    *generation_out = generation;
+    if (missed_slots > 0U) {
+        (void)hfp_downlink_note_skipped_frames(missed_slots, generation);
     }
 
     const size_t frame_bytes = frame_bytes_now();
@@ -103,9 +181,9 @@ static void sender_task(void *arg)
         /* One frame per wake. Notifications that pile up while this task is
          * busy collapse into one: a late frame is skipped, not sent in a
          * burst the controller would have to queue. */
-        (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        const uint32_t slots = ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         bump(&s_ctx.ticks, 1U);
-        send_one_frame();
+        send_one_frame(slots > 1U ? slots - 1U : 0U);
     }
 }
 
@@ -138,6 +216,12 @@ void bt_hfp_downlink_set_enabled(bool enabled, uint32_t generation,
             hfp_downlink_stop();
             ESP_LOGI(DL_TAG, "downlink stopped (gen %u)",
                      (unsigned)old_generation);
+            /* Let the sender task clear an underrun alert it raised. */
+            atomic_store_explicit(&s_ctx.alert_clear_pending, true,
+                                  memory_order_release);
+            TaskHandle_t task = (TaskHandle_t)atomic_load_explicit(
+                &s_ctx.task, memory_order_acquire);
+            if (task != NULL) (void)xTaskNotifyGive(task);
         }
         return;
     }

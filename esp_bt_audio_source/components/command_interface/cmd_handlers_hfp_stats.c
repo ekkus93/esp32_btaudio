@@ -322,7 +322,7 @@ bool send_downlink_lines(void)
             tap.ring_peak_used)) {
         return false;
     }
-    return send_stats_line(
+    if (!send_stats_line(
         "STATS_DL4",
         "TICKS=%" PRIu64 ",IDLE_TICKS=%" PRIu64 ",ALLOC_FAIL=%" PRIu64
         ",SEND_FAIL=%" PRIu64 ",FRAME_FAIL=%" PRIu64 ",STALE=%" PRIu64
@@ -330,7 +330,20 @@ bool send_downlink_lines(void)
         sender.ticks, sender.idle_ticks, sender.alloc_failures,
         sender.send_failures, sender.frame_failures, tap.stale_operations,
         sender.task_min_free_stack_bytes,
-        audio_processor_get_read_contention_count());
+        audio_processor_get_read_contention_count())) {
+        return false;
+    }
+    return send_stats_line(
+        "STATS_DL5",
+        "UNDERRUN_ALERT=%s,ALERTS=%" PRIu64 ",UNDERRUN_FRAMES=%" PRIu64
+        ",SKIPPED_FRAMES=%" PRIu64 ",CONSECUTIVE=%" PRIu32
+        ",MAX_CONSECUTIVE=%" PRIu32 ",ALERT_AT=%u,CLEAR_AT=%u",
+        tap.underrun_alert_active ? "ACTIVE" : "CLEAR",
+        tap.underrun_alerts, tap.underrun_frames, tap.skipped_frames,
+        tap.consecutive_underruns, tap.max_consecutive_underruns,
+        HFP_DOWNLINK_UNDERRUN_ALERT_FRAMES,
+        HFP_DOWNLINK_UNDERRUN_CLEAR_FRAMES);
+
 #else
     return true;
 #endif

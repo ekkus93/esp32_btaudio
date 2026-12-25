@@ -30,6 +30,12 @@ extern "C" {
 #define HFP_DOWNLINK_TARGET_FILL_FRAMES 2U
 /* Upper bound on source pulls in one pump call. */
 #define HFP_DOWNLINK_MAX_PULLS_PER_PUMP 12U
+/* Underrun alert. A frame underruns when it needed silence padding or was
+ * skipped outright. One isolated underrun is only counted. This many in a
+ * row (150 ms of CVSD frames) raise the alert; this many clean frames in a
+ * row (about 1 s) clear it, so a marginal source does not make it chatter. */
+#define HFP_DOWNLINK_UNDERRUN_ALERT_FRAMES 20U
+#define HFP_DOWNLINK_UNDERRUN_CLEAR_FRAMES 133U
 
 /* Same contract as audio_processor_read(): fills the whole buffer with
  * 16-bit interleaved stereo and reports the byte count written. */
@@ -54,11 +60,24 @@ typedef struct {
     uint64_t silent_frames;
     uint64_t silence_bytes;
     uint64_t stale_operations;
+    /* Frames the sender could not send in time (reported by the sender). */
+    uint64_t skipped_frames;
+    uint64_t underrun_frames;
+    uint32_t consecutive_underruns;
+    uint32_t max_consecutive_underruns;
+    uint64_t underrun_alerts;
+    bool underrun_alert_active;
     size_t ring_used;
     size_t ring_peak_used;
     /* Lifetime counters. */
     uint64_t sessions_started;
 } hfp_downlink_stats_t;
+
+typedef enum {
+    HFP_DOWNLINK_ALERT_NONE = 0,
+    HFP_DOWNLINK_ALERT_UNDERRUN,
+    HFP_DOWNLINK_ALERT_RECOVERED,
+} hfp_downlink_alert_t;
 
 esp_err_t hfp_downlink_init(void);
 
@@ -91,6 +110,16 @@ esp_err_t hfp_downlink_pump(hfp_downlink_source_read_fn read_source,
 esp_err_t hfp_downlink_read_frame(uint8_t *dst, size_t frame_bytes,
                                   uint32_t generation,
                                   size_t *audio_bytes_out);
+
+/* Tell the session that the sender missed this many frame slots (it was not
+ * scheduled in time). They count as underruns: the peer heard a gap. */
+esp_err_t hfp_downlink_note_skipped_frames(uint32_t frames,
+                                           uint32_t generation);
+
+/* Report a change of the underrun alert since the last call, once per
+ * change: UNDERRUN when it was raised, RECOVERED when it cleared. A raise
+ * and clear between two calls cancel out. A new session starts clear. */
+hfp_downlink_alert_t hfp_downlink_take_alert(uint32_t generation);
 
 esp_err_t hfp_downlink_get_stats(hfp_downlink_stats_t *out);
 

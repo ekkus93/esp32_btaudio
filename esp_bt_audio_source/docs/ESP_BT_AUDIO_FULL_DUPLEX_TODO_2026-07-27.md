@@ -70,7 +70,7 @@ Do not reference any generated review, response, template, or closeout file unle
 | FD-16 | Software plus `conn_hdl` identity and atomic base-state commit complete | Fresh CI/compile |
 | FD-17 | Hardware pending | Simultaneous A2DP playback and HFP microphone |
 | FD-18 | Implemented (`hfp_downlink.c`); host tests and one hardware run against a Linux HFP peer | A2DP-timing check, earbud validation |
-| FD-19 | Implemented for CVSD (`bt_hfp_downlink.c`); hardware run against a Linux HFP peer | Underrun threshold, codec-transition and timing tests, earbud validation |
+| FD-19 | Implemented for CVSD (`bt_hfp_downlink.c`); hardware run against a Linux HFP peer | Codec-transition tests (with mSBC), earbud validation |
 | FD-20 | Both directions carried at once on hardware against a Linux HFP peer | Earbuds, AUTO transitions, all playback sources |
 | FD-21 | Future and hardware pending | WBS/mSBC support |
 | FD-22 through FD-24 | Partial | Complete failure/recovery/race matrix |
@@ -322,8 +322,8 @@ Do not reference any generated review, response, template, or closeout file unle
 - [x] Read only from the bounded downlink ring.
 - [x] Perform no callback-path allocation, blocking wait, or resampling. The incoming callback stores two integers and notifies the `hfp_dl_tx` task, which does the rest.
 - [x] Bind outgoing data to peer, generation, codec, and active audio state (session generation, CVSD-connected audio state, SCO up).
-- [ ] Count required silence and threshold repeated underrun visibly. Silence is counted; there is no threshold or event for repeated underrun yet.
-- [ ] Add full/partial/empty/inactive/codec-transition/timing tests. `test_hfp_downlink.c` covers full, partial, empty, inactive, stale generation, restart and overflow. Codec-transition and timing tests are not written.
+- [x] Count required silence and threshold repeated underrun visibly. 20 underrun frames in a row (padded, silent or skipped; 150 ms) set health `DEGRADED` with `EVENT|HFP|HEALTH|DEGRADED|TIMEOUT`; 133 clean frames in a row (about 1 s) or the end of the call clear it. `STATS_DL5` in `HFP STATS` shows the counts. Seen on hardware 2026-12-24 with a forced source failure.
+- [ ] Add full/partial/empty/inactive/codec-transition/timing tests. `test_hfp_downlink.c` covers full, partial, empty, inactive, stale generation, restart, overflow, the underrun alert, and timing (first frame full at every input rate, real-time source consumption, ring latency bound, pulls per tick, no catch-up burst after missed ticks, no long-run drift). Codec-transition tests wait for a second codec.
 
 ---
 

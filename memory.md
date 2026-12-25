@@ -221,3 +221,12 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Hardware: with kawa holding the A2DP stream open (a `pw-record` linked to the A2DP input keeps WirePlumber from suspending), the board logged the suspend request, the downlink started 50 ms later, the beep arrived at 262 Hz 100%, and A2DP returned to STARTED after `HFP AUDIO STOP`. MIN_FREE 17.3 KB. Without a listener kawa suspends A2DP itself at SLC connect and does not resume it afterwards; the firmware leaves that alone.
 - `HFP STATUS` shows a firmware-initiated suspend as `A2DP_AUDIO=REMOTE_SUSPENDED`.
 - Checks: host sweep 1224/1224, device build clean, sdkconfig unchanged. Not committed. Kawa restored.
+
+## 2026-12-25T07:55:14Z - Claude Fable 5.2 - HFP downlink underrun alert and timing tests
+
+- Underrun alert in `hfp_downlink.c`: a frame underruns when it needed silence padding or the sender skipped its slot (`hfp_downlink_note_skipped_frames`, fed from the task notification count). 20 in a row raise the alert, 133 clean frames in a row clear it; a new session starts clear. `hfp_downlink_take_alert()` reports each change once.
+- `bt_hfp_downlink.c`: the sender task turns the alert into duplex health `DEGRADED` (`ESP_ERR_TIMEOUT`, text "HFP downlink underrun") and back to `OK`; it never overrides another health state and only clears a `DEGRADED` that still carries its text. The alert is also cleared when the downlink stops. New `STATS_DL5` line in `HFP STATS`.
+- Hardware (forced source failure through a temporary debug switch, since removed): `EVENT|HFP|HEALTH|DEGRADED|TIMEOUT` after 20 frames, `EVENT|HFP|HEALTH|OK|RECOVERED` about 1 s after audio returned, and again at call end with the alert still active.
+- 15 new host cases (9 alert, 6 timing: first frame full at every input rate, real-time source consumption, ring latency under 45 ms, at most 2 pulls per tick, no catch-up burst after missed ticks, no drift over 10 minutes). Host sweep 1239/1239, HFP sanitizer scripts pass, device build clean, sdkconfig unchanged.
+- Still open for FD-19: codec-transition tests (no second codec yet). The skipped-slot path is covered by host tests only; it was not provoked on hardware.
+- Not committed. Board runs this build. Kawa restored.
