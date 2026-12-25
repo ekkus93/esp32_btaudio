@@ -359,3 +359,15 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Correction to the previous entry: in-call beeps do go through `audio_processor_read` (the downlink pumps it), so the drain/hold/restart path is used in a call too; the in-call capture shows the fade-in.
 - Not done: reading the negotiated eSCO parameters (packet type, retransmission window) to see whether the ~0.7% frame loss itself can be reduced; a real headset was not tested.
 - Board reflashed with the committed build (14abcc7b); kawa restored.
+
+## 2026-12-25T22:38:57Z - Claude Fable 5.2 - Negotiated eSCO settings read from the stack: one retransmission per frame, not changeable by asking for more latency (no code change)
+
+- Read with a temporary probe calling Bluedroid's internal `BTM_ReadEScoLinkParms()` (removed). WROOM32 as AG, kawa (Intel AX200) as HF:
+  - mSBC call: link type eSCO, `tx_interval` 12 slots (7.5 ms), `retrans_window` 2 slots (1.25 ms), 60 bytes each way, air mode 3 (transparent).
+  - Forced CVSD call: the same except air mode 2 (CVSD).
+- What the AG asks for (`bta_ag_sco.c`, `bta_ag_esco_params`): mSBC T2 = 2-EV3 only, max latency 13 ms, retransmission effort "quality" (falls back to T1 = EV3, 8 ms, then CVSD); CVSD S4 = 2-EV3, 12 ms, "quality".
+- A 2-slot window is room for one retransmission of a 2-EV3 frame. My arithmetic (7.5 ms interval + window + one 1.25 ms packet) says 13 ms would allow a 4-slot window (two retransmissions); that is my reading, not checked against the HFP spec text.
+- Experiment: `BTM_ChangeEScoLinkParms()` mid-call with max latency 16 ms, then 20 ms. Both accepted as commands (status BTM_CMD_STARTED); the link stayed at interval 12 / window 2. So asking for more latency does not widen the window with this pair of controllers; which side decides is not known.
+- Loss in 60 s windows stayed where it was: uplink 0.76% / 0.9% / ~1%, kawa's "missing mSBC" log 55 / 77 / 39 per minute (~0.5-1%).
+- Next step if wanted: same read against a peer with a different Bluetooth chip (arisu) to see whether the window is the ESP32's choice.
+- Board reflashed with the committed build (14abcc7b tree), preference AUTO; kawa restored.
