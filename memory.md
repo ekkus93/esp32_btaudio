@@ -164,3 +164,33 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Host: new test_mic_meter (10 cases); strict, ASan and UBSan runs pass 28/28; gate-assert pytest passes. `idf.py build` for the S3 is clean and leaves sdkconfig unchanged.
 - verify_host.sh fails at `npm ci` in web/ because package-lock.json is out of sync with package.json (missing @emnapi/*); web/ is untouched by this work. It also needs the root .venv active for pytest.
 - Not done: nothing flashed or run on an S3. No S3 is attached: /dev/ttyACM0 is a Samsung Android phone's modem port (a "STATUS" line was sent to it by mistake; it answered ERROR). GPIO9/10/11 are an untested pin choice (i2s_out notes GPIO5/6 never synced as clock inputs on this board).
+
+## 2026-12-25T03:48:48Z - Claude Fable 5.2 - S3 flashed with mic_in build; a different WROOM32 is now attached
+
+- S3 is on `/dev/ttyACM1` (`/dev/ttyACM0` is a Samsung phone, so always pass the port; do not use `s3_device_gate.sh`, which picks its own). Flashed commit 4f70940f's `esp_i2s_source` build with user approval. Boot completes (`DIAG|BOOT|COMPLETE|required_ok=1`); `TONE STATUS` and `MIC START` answer; `MIC` reports `STATE=WAITING_FOR_CLOCK` with no call running, as expected.
+- The WROOM32 now on `/dev/ttyUSB0` is a different board from the one used earlier this month: base MAC `a0:b7:65:2b:e6:5c` (earlier board's BT address was `A0:B7:65:2C:86:EE`). It runs an old Unity device-test app (18 tests, 0 failures at boot), not the A2DP/HFP firmware, and has no pairing with kawa.
+- Pending: user approval to flash this second WROOM32, then pair it with kawa and run the mic-path test (kawa 1 kHz tone -> HFP call -> WROOM32 I2S0 GPIO32/33/27 -> S3 GPIO9/10/11 -> `MIC STATUS`).
+
+## 2026-12-25T03:56:57Z - Claude Fable 5.2 - Mic path verified end to end: kawa tone -> HFP -> WROOM32 I2S0 -> S3 mic_in
+
+- Flashed `esp_bt_audio_source` (4f70940f build) to the second WROOM32 (BT `A0:B7:65:2B:E6:5E`) with user approval; paired and trusted it on kawa. Wiring WROOM32 GPIO32/33/27 -> S3 GPIO9/10/11 works.
+- Result with a 1 kHz tone from kawa in a CVSD call: S3 `MIC STATUS` -> `STATE=RUNNING, RMS=5159, DBFS=-16.1, PEAK=8043, CLIPPED=0, HZ=918, EXPECT=1000, TONE_PCT=88`, 16000 samples/s, no timeouts/errors. With no tone the S3 reads digital silence. First hardware proof of the HFP mic I2S output.
+- Uplink loss on this board was 7.4% (`BAD_FRAMES=979` of `CALLBACKS=13194`, `DEGRADED=1`, 1294 silence intervals) vs 0.6% on the first board; the gaps explain HZ=918 (zero-crossing count) and TONE_PCT=88. Not investigated.
+- New crash: right after `HFP CONNECT` with A2DP streaming, the board ran out of heap (`BT_OSI: calloc failed ... heap info: free=28`, `assert failed: host_recv_pkt_cb hci_hal_h4.c:646`) and rebooted. This board has less free DRAM (23 KB with A2DP streaming, 16.7 KB in a call, MIN_FREE 3956) than the first (41 KB); its NVS holds an I2S input config (port 1, bclk 18, ws 19, din 22). Worked on retry after `STOP` (A2DP stream stopped) before `HFP MODE HFP_FULL`.
+- Other findings: `HFP MODE` is not persisted across reboot; `HFP CONNECT` returns ESP_ERR_INVALID_STATE unless A2DP is connected to the same peer; `HFP AUDIO START` worked this time with a kawa-initiated SLC; opening `/dev/ttyACM1` resets the S3, so MIC commands must share one serial session (the first pairing attempt also needed the BlueZ "Authorize service" prompt answered, then `trust`).
+- kawa restored (Echo unblocked and reconnected, discoverable off, helpers stopped). Board left paired with kawa, mode HFP_FULL until next reboot.
+
+## 2026-12-25T03:59:42Z - Claude Fable 5.2 - Memory-shortage investigation started (no code changes yet)
+
+- Static DRAM is 71 KB (.bss 47 KB, .data 24 KB); libbt.a alone holds 33 KB of it.
+- Leads not yet tried: `CONFIG_BT_AVRCP_CT_COVER_ART_ENABLED=y` still pulls in `CONFIG_BT_GOEPC_ENABLED=y` (no cover-art use found in main/ or components/); `CONFIG_BT_ACL_CONNECTIONS=4`; `CONFIG_LWIP_ENABLE=y` with Wi-Fi unused; 8192-byte stacks for BtAppTask, cmd_proc and BTC; audio_processor work buffers and ring buffer sizes not yet measured.
+- Stopped by the usage limit before measuring or changing anything.
+
+## 2026-12-25T05:37:33Z - Claude Fable 5.2 - Fix heap exhaustion: request central role at A2DP connect, before streaming
+
+- Root cause of the out-of-heap crash: the HFP-SLC role switch pauses the ACL for a few hundred ms; with A2DP streaming, Bluedroid queues ~10 media packets in 4112-byte buffers (`BTC_MEDIA_AA_BUF_SIZE`, queue limits are plain #defines in IDF). Reproduced on the second WROOM32: free DRAM 42 KB -> 4.4 KB within a second (`btc_media_aa_prep_sbc_2_send no buffer`), then back to 40 KB. Steady-state memory is fine: 52 KB idle, 47 KB streaming, 33-39 KB in a call. The earlier "23 KB streaming" reading was a boot that had already been through the burst.
+- Fix: new `components/bt_manager/bt_link_role.c/.h` (`bt_link_request_central_role`, device-only; inline no-op on host). Called on A2DP CONNECTED (before autostart) and still at HFP SLC. `bt_hfp_ag_events.c` uses the helper.
+- Result on hardware: same sequence (streaming, then `HFP CONNECT`, then `HFP AUDIO START`) now has MIN_FREE 28.8 KB, no "no buffer" errors, no second role switch. Call audio still reaches the S3 (`DBFS=-16.1, TONE_PCT=87`).
+- Tried and reverted: `CONFIG_BT_AVRCP_CT_COVER_ART_ENABLED=n` (drops GOEPC). It shrinks `BTM_SEC_MAX_SERVICE_RECORDS` to 6 and outgoing `HFP CONNECT` fails with "BTM_SEC_REG: Out of Service Records"; it saved only 556 bytes. `sdkconfig.defaults` now sets cover art =y with a comment and drops the ineffective `CONFIG_BT_GOEPC_ENABLED=n` line; `sdkconfig` is unchanged.
+- Still open: any other ACL stall during streaming (interference, a peer-initiated role switch) can cause the same burst, since the queue sizes cannot be configured; uplink loss on this board is still ~6% (333 bad of 5527); at one boot the A2DP open failed (`BTA_AV_OPEN_EVT::FAILED status: 3`) while kawa connected HFP on its own; one boot failed authentication (reason 5) and needed re-pairing.
+- Checks: host sweep 1206/1206; device build clean; `idf.py reconfigure` leaves sdkconfig unchanged. Not committed.

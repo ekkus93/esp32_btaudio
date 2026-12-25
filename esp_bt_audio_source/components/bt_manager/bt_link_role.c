@@ -1,0 +1,42 @@
+#include "bt_link_role.h"
+
+#include <string.h>
+
+#include "esp_log.h"
+
+/* Bluedroid stack-internal role API. ESP-IDF 6.1 has no public call for an
+ * ACL role switch, and neither the A2DP source nor the HFP AG profile makes
+ * Bluedroid's role manager ask for the central role against a single peer. */
+extern uint8_t BTM_GetRole(uint8_t *remote_bd_addr, uint8_t *p_role);
+extern uint8_t BTM_SwitchRole(uint8_t *remote_bd_addr, uint8_t new_role,
+                              void *p_cb);
+#define BT_LINK_ROLE_CENTRAL 0U
+
+/* Why the central role, and why early:
+ *
+ * 1. The ESP32 controller only carries (e)SCO audio reliably as the ACL
+ *    central. A peer that takes the central role when it accepts or opens the
+ *    link (BlueZ does) leaves the SCO link connected but empty: measured on a
+ *    WROOM-32 against an Intel/BlueZ hands-free peer, under 10% of packets
+ *    arrived as peripheral and 99% as central.
+ *
+ * 2. A role switch pauses the ACL for a few hundred milliseconds. If A2DP is
+ *    streaming at that moment, Bluedroid queues about ten media packets in
+ *    4112-byte buffers (BTC_MEDIA_AA_BUF_SIZE), which took free DRAM from
+ *    42 KB to under 5 KB on a WROOM-32 and once to zero (assert in
+ *    host_recv_pkt_cb). So the switch is requested when the A2DP connection
+ *    comes up, before the stream starts, and again at the HFP service level
+ *    connection in case the peer took the role back. */
+void bt_link_request_central_role(const uint8_t *remote_bda, const char *tag)
+{
+    if (remote_bda == NULL) return;
+    uint8_t bda[6];
+    memcpy(bda, remote_bda, sizeof(bda));
+    uint8_t role = BT_LINK_ROLE_CENTRAL;
+    if (BTM_GetRole(bda, &role) != 0U) return;
+    if (role == BT_LINK_ROLE_CENTRAL) return;
+    uint8_t status = BTM_SwitchRole(bda, BT_LINK_ROLE_CENTRAL, NULL);
+    ESP_LOGI("BT_LINK_ROLE",
+             "%s: ACL role is peripheral; central role requested (status %u)",
+             tag != NULL ? tag : "?", (unsigned)status);
+}

@@ -6,6 +6,7 @@
 #include "bt_manager.h"
 #include "bt_pairing_store.h"
 #include "bt_hfp_manager.h"
+#include "bt_link_role.h"
 #include <string.h>
 
 #define TAG "BT_EVT_A2DP"
@@ -117,6 +118,10 @@ void bt_events_handle_a2dp_connection(const esp_a2d_cb_param_t *param) {
 
     if (param->conn_stat.state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
         ESP_LOGI(TAG, "Connected to device: %s", bound.peer_mac);  // NOLINT(bugprone-branch-clone)
+
+        /* Before the stream starts: a role switch during streaming exhausts
+         * the heap (see bt_link_role.c). */
+        bt_link_request_central_role(param->conn_stat.remote_bda, "A2DP");
 
         if (bound.connected_callback) {
             bound.connected_callback(bound.callback_mac, bound.callback_name);

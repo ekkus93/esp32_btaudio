@@ -2,6 +2,7 @@
 #include "bt_hfp_audio.h"
 #include "bt_hfp_connection.h"
 #include "bt_duplex_policy.h"
+#include "bt_link_role.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -306,30 +307,6 @@ static bool reply_to_ag_query(esp_hf_cb_event_t event, esp_hf_cb_param_t *param)
     }
 }
 
-/* Bluedroid stack-internal role API. ESP-IDF 6.1 has no public call for an
- * ACL role switch, and the AG profile is not in Bluedroid's role-management
- * table, so nothing else asks for the central role. */
-extern uint8_t BTM_GetRole(uint8_t *remote_bd_addr, uint8_t *p_role);
-extern uint8_t BTM_SwitchRole(uint8_t *remote_bd_addr, uint8_t new_role,
-                              void *p_cb);
-#define HFP_AG_ROLE_CENTRAL 0U
-
-/* The ESP32 controller only carries (e)SCO audio reliably as the ACL central.
- * A peer that takes the central role when it accepts or opens the link (BlueZ
- * does) leaves the SCO link connected but empty: measured on a WROOM-32
- * against an Intel/BlueZ hands-free peer, under 10% of packets arrived as
- * peripheral and 99% as central. Ask for the central role once the service
- * level connection is up, before any audio connection. */
-static void request_central_role(esp_bd_addr_t remote_bda)
-{
-    uint8_t role = HFP_AG_ROLE_CENTRAL;
-    if (BTM_GetRole(remote_bda, &role) != 0U) return;
-    if (role == HFP_AG_ROLE_CENTRAL) return;
-    uint8_t status = BTM_SwitchRole(remote_bda, HFP_AG_ROLE_CENTRAL, NULL);
-    ESP_LOGI("BT_HFP_AG", "ACL role is peripheral; central role requested (status %u)",
-             (unsigned)status);
-}
-
 static void production_event_callback(esp_hf_cb_event_t event,
                                       esp_hf_cb_param_t *param)
 {
@@ -370,7 +347,7 @@ static void production_event_callback(esp_hf_cb_event_t event,
     case ESP_HF_CONNECTION_STATE_EVT:
         bda_to_string(param->conn_stat.remote_bda, peer);
         if (param->conn_stat.state == ESP_HF_CONNECTION_STATE_SLC_CONNECTED) {
-            request_central_role(param->conn_stat.remote_bda);
+            bt_link_request_central_role(param->conn_stat.remote_bda, "HFP SLC");
         }
         bt_hfp_ag_handle_connection_state(
             peer, (bt_hfp_ag_connection_state_t)param->conn_stat.state);

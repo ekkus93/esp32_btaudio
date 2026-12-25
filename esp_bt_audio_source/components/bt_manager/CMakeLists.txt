@@ -38,6 +38,7 @@ idf_component_register(
         "bt_hfp_event_contract.c"
         "bt_hfp_ag_lifecycle.c"
         "bt_hfp_ag_events.c"
+        "bt_link_role.c"
         "bt_hfp_connection.c"
         "bt_hfp_audio.c"
         "bt_hfp_audio_control.c"
