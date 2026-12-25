@@ -353,6 +353,15 @@ static void production_event_callback(esp_hf_cb_event_t event,
             peer, (bt_hfp_ag_connection_state_t)param->conn_stat.state);
         break;
     case ESP_HF_AUDIO_STATE_EVT:
+        if (param->audio_stat.state == ESP_HF_AUDIO_STATE_CONNECTED ||
+            param->audio_stat.state == ESP_HF_AUDIO_STATE_CONNECTED_MSBC) {
+            bt_link_set_sniff_allowed(param->audio_stat.remote_addr, false,
+                                      "HFP audio");
+        } else if (param->audio_stat.state ==
+                   ESP_HF_AUDIO_STATE_DISCONNECTED) {
+            bt_link_set_sniff_allowed(param->audio_stat.remote_addr, true,
+                                      "HFP audio");
+        }
         bda_to_string(param->audio_stat.remote_addr, peer);
         handle_production_audio_event(peer, param);
         break;

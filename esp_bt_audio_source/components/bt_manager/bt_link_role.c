@@ -1,5 +1,6 @@
 #include "bt_link_role.h"
 
+#include <stdbool.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -39,4 +40,32 @@ void bt_link_request_central_role(const uint8_t *remote_bda, const char *tag)
     ESP_LOGI("BT_LINK_ROLE",
              "%s: ACL role is peripheral; central role requested (status %u)",
              tag != NULL ? tag : "?", (unsigned)status);
+}
+
+/* Bluedroid-internal link policy hooks (BTA system manager). The profiles use
+ * these themselves; there is no public API for them in ESP-IDF 6.1. */
+extern void bta_sys_set_policy(uint8_t id, uint8_t policy, uint8_t *peer_addr);
+extern void bta_sys_clear_policy(uint8_t id, uint8_t policy, uint8_t *peer_addr);
+#define BT_LINK_BTA_ID_AG 5U              /* BTA_ID_AG */
+#define BT_LINK_POLICY_SNIFF 0x04U        /* HCI_ENABLE_SNIFF_MODE */
+
+/* Bluedroid's power manager puts the ACL into sniff mode 7 s after a SCO link
+ * opens (AG "sco open" spec, interval 50-150 slots). As ACL central the ESP32
+ * controller then misses one eSCO packet at every sniff anchor: measured on a
+ * WROOM-32, 0.7% of call packets were missing before sniff started and 7.8%
+ * after (one per 97.5 ms sniff interval, all counted as "not received").
+ * Removing sniff from the link policy wakes the link and keeps it active. */
+void bt_link_set_sniff_allowed(const uint8_t *remote_bda, bool allowed,
+                               const char *tag)
+{
+    if (remote_bda == NULL) return;
+    uint8_t bda[6];
+    memcpy(bda, remote_bda, sizeof(bda));
+    if (allowed) {
+        bta_sys_set_policy(BT_LINK_BTA_ID_AG, BT_LINK_POLICY_SNIFF, bda);
+    } else {
+        bta_sys_clear_policy(BT_LINK_BTA_ID_AG, BT_LINK_POLICY_SNIFF, bda);
+    }
+    ESP_LOGI("BT_LINK_ROLE", "%s: sniff mode %s", tag != NULL ? tag : "?",
+             allowed ? "allowed" : "blocked");
 }
