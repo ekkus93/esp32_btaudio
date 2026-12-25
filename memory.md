@@ -76,3 +76,82 @@
 ## 2026-12-11T12:23:01Z - Claude Opus 5.5 - Fix summary path in lint-n-test skills
 
 - lint-n-test and lint-n-test-bt (in .claude/skills and the untracked .agents/skills copies) named `esp_bt_audio_source/tmp/run_all_tests_summary.json`; run_all_tests.py writes `tmp/run_all_tests_summary.json` at the repo root. Corrected all four.
+
+## 2026-12-24T22:20:38Z - Claude Fable 5.2 - Status check: no GitHub Actions runs since 2026-08-01
+
+- GitHub shows zero workflow runs created after 2026-08-01, and zero check runs on 9826a509 (IDF 6.1 port) and 65f71604 (branch head), although both are pushed and the workflows are listed as active. `ci-i2s-source.yml` does not appear in `gh workflow list` at all. Cause not investigated.
+- So the IDF 6.1 port of both projects is verified only locally (builds, host tests 1206/1206, S3 gate A); CI on 6.1 and WROOM32 hardware runs are still outstanding.
+- Branch feature/esp-bt-audio-duplex is 194 commits ahead of master and 4 behind; PR #2 merged 2026-07-27 and there is no open PR. docs/ACTIVE_TODOS_TODO.md has 0 of 34 boxes checked.
+
+## 2026-12-24T22:50:38Z - Claude Fable 5.2 - Duplex test rig plan; arisu Bluetooth survey (read-only)
+
+- Plan agreed with the user: test full duplex with the S3 on the WROOM32's wired side (S3 tone generator plus on-device measurement of the returned mic audio first; USB audio to the computer as a later option) and the laptop arisu (ssh phil@arisu.local, key auth) as the Bluetooth peer.
+- arisu: Ubuntu 22.04.5, kernel 6.8, BlueZ 5.64, PulseAudio 15.99.1 with module-bluez5-discover (PipeWire 0.3.48 runs but is not the audio server; no wireplumber, no ofono). Adapter E8:FB:1C:25:E4:C2 is the "laptop adapter" MAC hardcoded in laptop_bt_tests/conftest.py. This dev machine is kawa (adapter 98:5F:41:11:AB:74).
+- arisu registers A2DP sink/source, Headset and Handsfree Audio Gateway, but NOT Hands-Free (0x111E), so as configured it cannot be the headset for the WROOM32's HFP AG. PulseAudio 15 needs oFono for that role; sudo on arisu needs a password, so nothing can be installed non-interactively.
+- No-install alternative: python3-dbus and python3-gi are present and Python has BTPROTO_SCO, so a script can register the Hands-Free profile with BlueZ, do the AT handshake and exchange raw 8 kHz PCM over an SCO socket. Unverified risk: PulseAudio may also claim the SCO link.
+- arisu's cached record for ESP_A2DP_SRC (A0:B7:65:2B:E6:5E, paired, trusted) lists only A2DP/AVRCP, no HFP AG UUID; probably cached before the duplex firmware. Recheck with the board. No serial devices are attached to arisu or kawa right now.
+
+## 2026-12-24T22:58:07Z - Claude Fable 5.2 - kawa (dev machine) set up as the Bluetooth test peer
+
+- Decision: use kawa's own adapter (98:5F:41:11:AB:74) as the Bluetooth peer for WROOM32 duplex tests instead of arisu. kawa: Debian 13, BlueZ 5.82, PipeWire 1.4.2 / WirePlumber 0.5.8, whose native backend includes the HFP hands-free role (no oFono, no custom AT/SCO script).
+- kawa was send-only: ~/.config/wireplumber/wireplumber.conf.d/51-bluez-send-only.conf sets roles [a2dp_source], and /etc/wireplumber/wireplumber.conf.d/99-bluez-a2dp-source.conf overrides to [a2dp_source hsp_ag hfp_ag].
+- Added ~/.config/wireplumber/wireplumber.conf.d/99-zz-esp32-test-peer.conf with override.bluez5.roles = [ a2dp_source a2dp_sink hsp_ag hfp_ag hfp_hf ] (name sorts after the /etc file so it wins; no sudo). After `systemctl --user restart wireplumber` the adapter advertises Audio Sink and Handsfree (0x111E). Undo: delete the file and restart wireplumber.
+- The existing 51 file limits codecs to [sbc], so HFP will negotiate CVSD (8 kHz), not mSBC.
+- Echo-2HK (74:75:48:C5:01:38) dropped on the restart and was reconnected; it still works as an output. Disconnect it during tests (user approved).
+- Not yet verified (needs the WROOM32): pairing kawa with it, HFP service-level connection, SCO audio in both directions.
+
+## 2026-12-24T23:12:01Z - Claude Fable 5.2 - First hardware run of the IDF 6.1 firmware on a WROOM32: two blockers found
+
+- New board on /dev/ttyUSB0: ESP32-D0WD-V3 rev 3.1, 4 MB flash (image header says 2 MB), base MAC a0:b7:65:2c:86:ec, Bluetooth MAC A0:B7:65:2C:86:EE. Not the board in laptop_bt_tests/conftest.py (A0:B7:65:2B:E6:5E). The user gave standing permission to flash and overwrite this board. The S3 is also attached on /dev/ttyACM0.
+- Built 65f71604 on IDF 6.1 and flashed with tools/flash_with_spiffs.sh. Boots cleanly; console, HELP (36 commands) and HFP STATUS work. Opening /dev/ttyUSB0 resets the board (auto-reset circuit), so a test session must hold the port open.
+- Paired with kawa (98:5F:41:11:AB:74) via `PAIR` from the board with a NoInputNoOutput agent on kawa; kawa trusts the board. A2DP profile connects. kawa sees the board's HFP AG service (0x111F).
+- BLOCKER 1: A2DP streaming never starts. bt_start_audio (bt_manager_ops.c) requires free DRAM > 64 KiB, but MEM reports DRAM=62372 idle after boot and ~56.5 KiB with A2DP connected ("skipping start due to low memory ... Auto-start after connect -> ESP_ERR_NO_MEM"). `START` still answers OK|START|STARTED while HFP STATUS shows A2DP_AUDIO=STOPPED and DIAG shows STREAM=0.
+- BLOCKER 2: `HFP MODE HFP_FULL` (A2DP connected) prints EVENT|HFP|MODE|DISABLED|HFP_FULL|COMMAND|1 and then panics: "A stack overflow in task cmd_proc has been detected"; the board reboots. cmd_proc is created in main.c with a 4096-byte stack.
+- Static RAM (idf.py size): DRAM .bss+.data 77391 bytes, libbt.a 38441 of it; IRAM 90% used. sdkconfig has BTDM dual-mode controller, GOEPC and Wi-Fi enabled although only Classic BT is used; candidates for reclaiming memory, not yet tried.
+- Not reached: HFP service-level connection, SCO audio in either direction, I2S0 mic output (GPIO32/33/27). Whether either blocker predates the 6.1 port is unknown; the duplex firmware had not been run on hardware before.
+- kawa left with the Echo reconnected, discoverable off, test helpers stopped. Scratch serial log is not preserved.
+
+## 2026-12-25T00:10:25Z - Claude Fable 5.2 - Hardware bring-up of duplex firmware against kawa: 6 fixes, call audio still silent
+
+Tested on the WROOM32 (BT A0:B7:65:2C:86:EE) with kawa as A2DP sink + HFP hands-free peer (PipeWire 1.4.2 native hfp_hf). All changes uncommitted. Host tests 1206/1206, device build OK, `idf.py reconfigure` leaves sdkconfig unchanged, layering check passes.
+
+Fixed (each reproduced on hardware first):
+- sdkconfig: BTDM dual-mode controller -> BR/EDR only, Wi-Fi SW coexistence off. IRAM 90% -> 77%; internal free +15 KiB. (GOEPC and ESP_WIFI_ENABLED are promptless in IDF 6.1; the lines for them in sdkconfig.defaults have no effect.) The mode change invalidated the stored bond with kawa; re-paired.
+- bt_start_audio memory gate 64 KiB/32 KiB -> 32 KiB/16 KiB (bt_manager_ops.c). Free DRAM is ~62 KiB idle and 50-56 KiB connected, so A2DP could never start. A2DP now autostarts; kawa records the stream at -11 dBFS.
+- cmd_proc stack 4096 -> 8192 (main.c). `HFP MODE HFP_FULL` overflowed it; measured peak use about 5.2 KiB.
+- bt_app_task_start_up() was never called outside host tests, so every HFP request failed with "bt_app_queue is not initialized". bt_manager_init now starts it (new bt_app_task_is_running()), and rollback/deinit stop it after Bluedroid callbacks stop.
+- No reply to AT+CIND? (also COPS/CLCC/CNUM/dial): Bluedroid waits for the app, so the SLC dropped after 5 s. bt_hfp_ag_events.c now answers: no calls, service available, no operator/number, dial rejected. SLC connects.
+- hfp_i2s_tx (prio 5) holds the output mutex across the blocking I2S write and retakes it at once; cmd_proc (prio 1) starved forever in hfp_i2s_output_get_snapshot, so HFP STATUS/STATS hung while SCO audio ran (found via panic gdbstub backtraces). Added lock_waiters; the writer does vTaskDelay(1) when another task is waiting.
+- CONFIG_BT_HFP_USE_EXTERNAL_CODEC=y (sdkconfig + defaults). esp_hf_ag_register_audio_data_callback only fires with it; before, RX callbacks stayed at 0.
+- MEM now also reports LARGEST, MIN_FREE and CMD_STACK_MIN.
+
+Working now: A2DP connect/autostart/stream to kawa; HFP SLC; SCO/CVSD link (HFP AUDIO START -> CONNECTED_CVSD); I2S0 writer at ~136 writes/s; RX callbacks ~125/s with 120-byte frames.
+
+Still broken / open:
+- SCO audio carries no data in either direction. The controller flags every RX packet "no data" (esp_hf_ag_pkt_stat_nums_get: rx_none == rx_total, payload all zero), so the firmware drops them as bad and I2S0 outputs silence. A temporary downlink tone (esp_hf_ag_audio_data_send, tx_total counted up) was recorded on kawa as digital silence. kawa itself writes 96-byte SCO packets at 16 kB/s and reads 48-byte packets at ~333/s. Not yet known whether the ESP32 or kawa's Intel USB adapter is at fault; next step is a reference test of kawa's SCO audio against another AG (arisu or a phone).
+- HFP AUDIO START fails at once (AUDIO CONNECTING -> DISCONNECTED, ESP_FAIL, clean rollback) when kawa initiated the SLC; it works after HFP DISCONNECT + HFP CONNECT from the board.
+- Firmware never sends downlink audio in HFP_FULL (policy reports HFP_DOWNLINK_NOT_IMPLEMENTED).
+- MIN_FREE dropped to 220 bytes once, during an A2DP reconnect-retry storm while kawa held a stale ACL (L2CAP status 0x0b); heap recovered. Not investigated.
+- `START` still answers OK|START|STARTED when bt_start_audio refuses.
+- S3 side (I2S receive + tone measurement) not started; I2S0 pins GPIO32/33/27 not yet wired or probed.
+
+Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a session. Runtime gdbstub breaks the UART0 command console; use panic gdbstub + task-WDT panic instead. kawa: disconnect Echo-2HK during tests; route audio with pw-cat/pw-record using node.autoconnect=false plus pw-link to bluez_output.A0_B7_65_2C_86_EE.* / bluez_input.*. numpy was added to the root .venv.
+
+## 2026-12-25T00:25:13Z - Claude Fable 5.2 - Silent call audio narrowed to ESP32 <-> kawa link, not our firmware
+
+- Reference test arisu (HFP AG, PulseAudio) <-> kawa (HFP HF, PipeWire): tones cross both ways on mSBC and on CVSD (700 Hz and 1000 Hz measured). kawa's adapter and audio routing are fine. arisu and kawa had to be re-paired first (stale keys).
+- Espressif's stock hfp_ag example (IDF 6.1, HCI data path, internal codec, BR/EDR only), flashed on the same WROOM32 against kawa: eSCO link connects, kawa records digital silence. So the silence is not caused by our firmware code.
+- The stock example also shows the "AUDIO connecting -> disconnected" failure when kawa opened the SLC; it works after the board reconnects the SLC itself.
+- Not yet known: negotiated eSCO parameters (packet type, air mode) on the board<->kawa link. Next: log BTM_ReadEScoLinkParms in the example, try SCO-only/other packet types, and try the board against a real headset or phone.
+- kawa always becomes ACL central (BlueZ); link is eSCO in both the working (arisu) and failing (board) cases.
+- State left: our uncommitted firmware is reflashed on the board; kawa config restored (mSBC setting reverted), Echo unblocked and reconnected; helpers on kawa and arisu stopped. Reference example copy is in the session scratchpad only.
+
+## 2026-12-25T00:47:06Z - Claude Fable 5.2 - Silent SCO root cause: ACL role. Board must be central; uplink audio now reaches I2S
+
+- Root cause of the empty SCO link: the ESP32 was the ACL peripheral. BlueZ (kawa) takes the central role on every link. As peripheral the ESP32 controller flagged nearly all SCO packets "no data" (0% with 2-EV3 or HV3, under 10% with EV3) and kawa received nothing; as central 99% arrive and kawa records the board's audio. Shown first on Espressif's stock hfp_ag example (same failure, same cure), so it is not specific to our code. RSSI/link quality were fine; packet type and the Echo's second link were ruled out.
+- Fix (uncommitted): bt_hfp_ag_events.c calls Bluedroid-internal BTM_GetRole/BTM_SwitchRole (no public ESP-IDF 6.1 API; AG is not in bta_dm_rm_cfg) to request the central role when the SLC connects.
+- Verified on the WROOM32 against kawa, HFP_FULL, CVSD, 1 kHz tone from kawa: RX CALLBACKS=1611, ACCEPT_FRAMES=1602, BAD=9, PUSH=1602, DEGRADED=0. Host tests 1206/1206; device build OK.
+- Not yet verified: the I2S0 pins themselves (needs the S3 or a probe), a kawa-initiated SLC, behaviour when a peer refuses the role switch.
+- New observation: MIN_FREE heap fell to 5168 bytes during A2DP + HFP call on this run (free 41 KiB afterwards), plus one "btc_media_aa_prep_sbc_2_send no buffer" at the role switch. Memory headroom with both profiles active needs a look.
+- Plain SCO (HV3) on the stock example crashed Bluedroid (LoadProhibited) once; not pursued.
+- Test note: block Echo-2HK on kawa during tests (it reconnects by itself otherwise) and unblock after. kawa <-> arisu pairing was redone this session.

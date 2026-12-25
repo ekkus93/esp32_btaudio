@@ -347,7 +347,9 @@ void app_main(void)
         // ERROR HANDLING: Task creation can fail (heap/stack exhausted). Check
         // return value and emit diagnostics. Device continues boot (graceful
         // degrade) but cmd processing unavailable.
-        BaseType_t task_created = xTaskCreate(cmd_process_task, "cmd_proc", 4096, NULL, tskIDLE_PRIORITY + 1, NULL);
+        // Stack: HFP commands peak at about 5.2 KiB on hardware (MEM reports
+        // CMD_STACK_MIN); 4096 overflowed on "HFP MODE".
+        BaseType_t task_created = xTaskCreate(cmd_process_task, "cmd_proc", 8192, NULL, tskIDLE_PRIORITY + 1, NULL);
         if (task_created != pdPASS) {
             ESP_LOGE(BT_AV_TAG, "Failed to create cmd_process_task - heap/stack exhausted?");  // NOLINT(bugprone-branch-clone)
             DIAG_MARKER("ERROR|CMD_IF|TASK_CREATE_FAILED|impact=NO_CMD_PROCESSING");

@@ -111,6 +111,11 @@ void bt_app_task_start_up(void)
     }
 }
 
+bool bt_app_task_is_running(void)
+{
+    return s_bt_app_queue != NULL && s_bt_app_task_handle != NULL;
+}
+
 void bt_app_task_shut_down(void)
 {
     ESP_LOGI(TAG, "%s", __func__);  // NOLINT(bugprone-branch-clone)

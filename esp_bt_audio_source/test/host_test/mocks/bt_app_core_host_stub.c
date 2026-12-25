@@ -12,6 +12,11 @@ void bt_app_task_start_up(void)
     /* No-op on host tests */
 }
 
+bool bt_app_task_is_running(void)
+{
+    return true;
+}
+
 int bt_app_work_copy_cb(bt_app_msg_t *msg, void *p_dest, int len)
 {
     if (msg == NULL || p_dest == NULL || len < 0) return BT_APP_WORK_FAIL;

@@ -306,6 +306,7 @@ MAYBE_WEAK bt_err_t bt_manager_init(const bt_manager_init_t* config) {
     bool bluedroid_enabled = false;
     bool duplex_state_initialized = false;
     bool profiles_initialized = false;
+    bool work_task_started = false;
 
     esp_err_t ret = bt_duplex_state_init();
     if (ret != ESP_OK) {
@@ -359,6 +360,19 @@ MAYBE_WEAK bt_err_t bt_manager_init(const bt_manager_init_t* config) {
         ESP_LOGE(TAG, "Register GAP callback failed: %s", esp_err_to_name(ret));
         goto fail;
     }
+
+    /* The HFP connection and audio-control paths defer their work to the
+     * bt_app work task (bt_app_work_dispatch). Start it before the profiles
+     * register their callbacks; without it every HFP request fails with
+     * "bt_app_queue is not initialized". */
+    bt_app_task_start_up();
+    if (!bt_app_task_is_running()) {
+        ESP_LOGE(TAG, "Start Bluetooth work task failed");
+        bt_app_task_shut_down();
+        ret = ESP_ERR_NO_MEM;
+        goto fail;
+    }
+    work_task_started = true;
 
     ret = bt_manager_init_profiles();
     if (ret != ESP_OK) {
@@ -430,6 +444,10 @@ fail:
             callbacks_stopped = true;
         }
     }
+    /* Only stop the work task once Bluedroid can no longer dispatch to it. */
+    if (work_task_started && callbacks_stopped) {
+        bt_app_task_shut_down();
+    }
     if (controller_enabled) {
         esp_err_t cleanup_err = esp_bt_controller_disable();
         if (cleanup_err != ESP_OK) {
@@ -495,6 +513,7 @@ fail:
     RECORD_DEINIT_ERROR(esp_bt_controller_deinit(), "Controller deinit");
 
     if (callbacks_stopped) {
+        bt_app_task_shut_down();
         bt_hfp_ag_force_cleanup_after_stack_shutdown();
         bt_duplex_state_deinit();
         ESP_LOGI(TAG, "Bluetooth manager deinitialized");

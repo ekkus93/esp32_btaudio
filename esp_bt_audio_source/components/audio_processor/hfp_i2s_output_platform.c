@@ -116,6 +116,16 @@ static void writer_task(void *arg)
                                      memory_order_acquire)) {
             esp_err_t err = hfp_i2s_output_writer_iteration();
             record_writer_stack_high_water_mark();
+            /* The iteration holds the output mutex across the blocking I2S
+             * write and this loop takes it again at once. A lower-priority
+             * task (status, stats, stop) that is woken by the unlock never
+             * wins that race, so it would wait for as long as audio runs.
+             * When someone is waiting, block for one tick so it can take the
+             * mutex. The DMA queue covers the pause. */
+            if (atomic_load_explicit(&s_output.lock_waiters,
+                                     memory_order_relaxed) > 0U) {
+                vTaskDelay(1);
+            }
             if (err != ESP_OK) {
                 bool faulted = false;
                 if (hfp_i2s_output_lock() == ESP_OK) {

@@ -50,6 +50,13 @@ void bt_app_task_start_up(void);
 void bt_app_task_shut_down(void);
 
 /**
+ * @brief     True once both the work queue and the work task exist.
+ *            bt_app_task_start_up() returns void, so callers use this to
+ *            detect an allocation failure.
+ */
+bool bt_app_task_is_running(void);
+
+/**
  * @brief Return the process-lifetime minimum free stack observed by BtAppTask.
  *
  * The ESP-IDF high-water mark is already measured in bytes. The value is

@@ -8,6 +8,7 @@
 #include <strings.h>
 
 #ifdef ESP_PLATFORM
+#include "esp_log.h"
 #include "sdkconfig.h"
 #include "esp_hf_ag_api.h"
 #endif
@@ -249,6 +250,86 @@ static void handle_production_audio_event(const char *peer,
     bind_audio_callback_state(peer, param);
 }
 
+static void record_query_reply(esp_err_t err)
+{
+    if (err == ESP_OK || bt_hfp_ag_lock() != ESP_OK) return;
+    g_bt_hfp_ag.snapshot.response_failures++;
+    g_bt_hfp_ag.snapshot.last_error = err;
+    (void)bt_hfp_ag_unlock(ESP_OK);
+}
+
+/* Bluedroid forwards these hands-free queries to the application and waits
+ * for its answer; it does not reply on its own. AT+CIND? is part of
+ * service-level connection setup, so leaving it unanswered makes the stack
+ * drop the RFCOMM link after its 5 s timeout and HFP never connects.
+ *
+ * This firmware is an audio endpoint, not a phone: it reports no calls, no
+ * operator and no subscriber number. Service is reported as available so a
+ * headset does not announce "no service". */
+static bool reply_to_ag_query(esp_hf_cb_event_t event, esp_hf_cb_param_t *param)
+{
+    static char s_empty[] = "";
+    switch (event) {
+    case ESP_HF_CIND_RESPONSE_EVT:
+        record_query_reply(esp_hf_ag_cind_response(
+            param->cind_rep.remote_addr, ESP_HF_CALL_STATUS_NO_CALLS,
+            ESP_HF_CALL_SETUP_STATUS_IDLE, ESP_HF_NETWORK_STATE_AVAILABLE, 5,
+            ESP_HF_ROAMING_STATUS_INACTIVE, 5, ESP_HF_CALL_HELD_STATUS_NONE));
+        return true;
+    case ESP_HF_COPS_RESPONSE_EVT:
+        record_query_reply(esp_hf_ag_cops_response(
+            param->cops_rep.remote_addr, s_empty));
+        return true;
+    case ESP_HF_CLCC_RESPONSE_EVT:
+        /* Index 0 ends the (empty) call list with OK. */
+        record_query_reply(esp_hf_ag_clcc_response(
+            param->clcc_rep.remote_addr, 0,
+            ESP_HF_CURRENT_CALL_DIRECTION_OUTGOING,
+            ESP_HF_CURRENT_CALL_STATUS_ACTIVE, ESP_HF_CURRENT_CALL_MODE_VOICE,
+            ESP_HF_CURRENT_CALL_MPTY_TYPE_SINGLE, s_empty,
+            ESP_HF_CALL_ADDR_TYPE_UNKNOWN));
+        return true;
+    case ESP_HF_CNUM_RESPONSE_EVT:
+        /* No subscriber number: a bare OK. */
+        record_query_reply(esp_hf_ag_cmee_send(
+            param->cnum_rep.remote_addr, ESP_HF_AT_RESPONSE_CODE_OK,
+            ESP_HF_CME_AG_FAILURE));
+        return true;
+    case ESP_HF_DIAL_EVT:
+        /* Dialling is not supported. */
+        record_query_reply(esp_hf_ag_cmee_send(
+            param->out_call.remote_addr, ESP_HF_AT_RESPONSE_CODE_ERR,
+            ESP_HF_CME_OPERATION_NOT_SUPPORTED));
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* Bluedroid stack-internal role API. ESP-IDF 6.1 has no public call for an
+ * ACL role switch, and the AG profile is not in Bluedroid's role-management
+ * table, so nothing else asks for the central role. */
+extern uint8_t BTM_GetRole(uint8_t *remote_bd_addr, uint8_t *p_role);
+extern uint8_t BTM_SwitchRole(uint8_t *remote_bd_addr, uint8_t new_role,
+                              void *p_cb);
+#define HFP_AG_ROLE_CENTRAL 0U
+
+/* The ESP32 controller only carries (e)SCO audio reliably as the ACL central.
+ * A peer that takes the central role when it accepts or opens the link (BlueZ
+ * does) leaves the SCO link connected but empty: measured on a WROOM-32
+ * against an Intel/BlueZ hands-free peer, under 10% of packets arrived as
+ * peripheral and 99% as central. Ask for the central role once the service
+ * level connection is up, before any audio connection. */
+static void request_central_role(esp_bd_addr_t remote_bda)
+{
+    uint8_t role = HFP_AG_ROLE_CENTRAL;
+    if (BTM_GetRole(remote_bda, &role) != 0U) return;
+    if (role == HFP_AG_ROLE_CENTRAL) return;
+    uint8_t status = BTM_SwitchRole(remote_bda, HFP_AG_ROLE_CENTRAL, NULL);
+    ESP_LOGI("BT_HFP_AG", "ACL role is peripheral; central role requested (status %u)",
+             (unsigned)status);
+}
+
 static void production_event_callback(esp_hf_cb_event_t event,
                                       esp_hf_cb_param_t *param)
 {
@@ -256,6 +337,7 @@ static void production_event_callback(esp_hf_cb_event_t event,
         bt_hfp_ag_handle_invalid_event();
         return;
     }
+    if (reply_to_ag_query(event, param)) return;
     char peer[BT_HFP_AG_MAC_STR_LEN];
     switch (event) {
     case ESP_HF_PROF_STATE_EVT:
@@ -287,6 +369,9 @@ static void production_event_callback(esp_hf_cb_event_t event,
         break;
     case ESP_HF_CONNECTION_STATE_EVT:
         bda_to_string(param->conn_stat.remote_bda, peer);
+        if (param->conn_stat.state == ESP_HF_CONNECTION_STATE_SLC_CONNECTED) {
+            request_central_role(param->conn_stat.remote_bda);
+        }
         bt_hfp_ag_handle_connection_state(
             peer, (bt_hfp_ag_connection_state_t)param->conn_stat.state);
         break;

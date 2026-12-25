@@ -99,7 +99,12 @@ static bool owners_equal(const hfp_i2s_pin_owners_t *a,
 esp_err_t hfp_i2s_output_lock(void)
 {
     if (s_output.lock == NULL) return ESP_ERR_INVALID_STATE;
-    return platform_mutex_lock(s_output.lock, PLATFORM_WAIT_FOREVER);
+    atomic_fetch_add_explicit(&s_output.lock_waiters, 1U,
+                              memory_order_relaxed);
+    esp_err_t err = platform_mutex_lock(s_output.lock, PLATFORM_WAIT_FOREVER);
+    atomic_fetch_sub_explicit(&s_output.lock_waiters, 1U,
+                              memory_order_relaxed);
+    return err;
 }
 
 esp_err_t hfp_i2s_output_unlock(esp_err_t prior)
