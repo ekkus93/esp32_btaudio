@@ -298,3 +298,9 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Hardware: set CVSD, reset, `PREF=CVSD` and the call came up `CVSD|FORCED`; same for MSBC and AUTO. Board left on AUTO (stored).
 - Test rig note: restarting `serd.py` does NOT reset the WROOM32 (session GEN carries over). Pulse RTS with pyserial for a real reset; GEN goes back to 1.
 - Host tests pass (8 new module cases, 1 command, 2 NVS); 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Kawa restored.
+
+## 2026-12-25T20:27:29Z - Claude Fable 5.2 - Quiet boot warning for a never-stored HFP codec preference (uncommitted)
+
+- Cause: `nvs_storage_get_hfp_codec_pref` passed up `ESP_ERR_NVS_NOT_FOUND`, but `bt_hfp_codec_pref_load()` only treats `ESP_ERR_NOT_FOUND` as "nothing stored", so a fresh board logged `Stored HFP codec preference not used`.
+- Fix: the getter maps the storage layer's not-found code (missing key or missing namespace) to `ESP_ERR_NOT_FOUND`, as its header already promised. Real read errors and out-of-range values still warn.
+- One new host case in `test_nvs_storage_errors`. Device build clean, sdkconfig unchanged; flashed, boot shows no warning with a stored value. The never-stored case is host-tested only (the test board now has a stored value; clearing it means erasing NVS and its pairings).
