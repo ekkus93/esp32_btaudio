@@ -371,3 +371,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Loss in 60 s windows stayed where it was: uplink 0.76% / 0.9% / ~1%, kawa's "missing mSBC" log 55 / 77 / 39 per minute (~0.5-1%).
 - Next step if wanted: same read against a peer with a different Bluetooth chip (arisu) to see whether the window is the ESP32's choice.
 - Board reflashed with the committed build (14abcc7b tree), preference AUTO; kawa restored.
+
+## 2026-12-25T22:59:55Z - Claude Fable 5.2 - eSCO settings repeated with arisu (Realtek) as the headset: same 2-slot window (no code change)
+
+- arisu (Ubuntu 22.04, PulseAudio 15.99, Realtek adapter E8:FB:1C:25:E4:C2) offers no Hands-Free role (only Handsfree AG and Headset), so a throwaway Python HF endpoint was run on it: registers UUID 111e with BlueZ `ProfileManager1`, does BRSF/BAC/CIND/CMER, answers `+BCS`, accepts the SCO socket (`BT_DEFER_SETUP`, `BT_VOICE` 0x0003 for mSBC). No root. Removed from arisu afterwards; a copy is in the session scratchpad only.
+- Readings (temporary `BTM_ReadEScoLinkParms` probe, removed): mSBC call and forced-CVSD call to arisu both gave eSCO, interval 12 slots, retransmission window 2 slots, 60 bytes each way (air mode 3 / 2). Identical to kawa (Intel AX200).
+- So the 2-slot window does not come from kawa's Intel adapter. Both peers are Linux hosts, so it is either the ESP32 controller's choice or what the Linux kernel's accept path offers; not separated.
+- Rig lessons: (1) the board needs the A2DP session with a peer before `HFP CONNECT` works, and `CONNECT <other MAC>` while a session with another peer exists fails with "A2DP connection policy update failed: ESP_ERR_INVALID_STATE" until a reset; connecting from the peer's side after a reset worked. (2) The board auto-reconnects to its last device at boot and that blocks other connections; `LAST_MAC clear` + reset fixes it. (3) `bluetoothctl block <board>` on kawa left kawa unable to connect to the board in either direction even after unblock (accept timeout 0x10 / br-connection-unknown) until kawa's adapter was power-cycled (`bluetoothctl power off/on`). Block the Echo, not the board.
+- Board reflashed with the committed build, preference AUTO, reconnected to kawa; Echo reconnected.
