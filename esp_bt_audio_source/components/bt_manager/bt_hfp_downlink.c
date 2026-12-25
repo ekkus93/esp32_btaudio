@@ -1,0 +1,225 @@
+#include "bt_hfp_downlink.h"
+
+#include <stdatomic.h>
+#include <string.h>
+
+#include "audio_processor.h"
+#include "esp_a2dp_api.h"
+#include "esp_hf_ag_api.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "hfp_downlink.h"
+
+#define DL_TAG "BT_HFP_DL"
+#define DL_TASK_STACK_BYTES 4096U
+/* Above the audio engine so a 7.5 ms SCO frame is not held up by it; the work
+ * per tick is short and bounded. */
+#define DL_TASK_PRIORITY 12U
+/* CVSD over HCI: 60 samples (7.5 ms) of 16-bit PCM unless the stack says
+ * otherwise in ESP_HF_AUDIO_STATE_EVT. */
+#define DL_DEFAULT_FRAME_BYTES 120U
+
+typedef struct {
+    atomic_uintptr_t task;
+    atomic_bool enabled;
+    atomic_uint generation;
+    atomic_uint sync_conn_handle;
+    atomic_uint preferred_frame_size;
+    /* Written by the sender task (start_failures by the policy caller), read
+     * by get_stats. */
+    atomic_uint_least64_t ticks;
+    atomic_uint_least64_t idle_ticks;
+    atomic_uint_least64_t sent_frames;
+    atomic_uint_least64_t sent_bytes;
+    atomic_uint_least64_t alloc_failures;
+    atomic_uint_least64_t send_failures;
+    atomic_uint_least64_t frame_failures;
+    atomic_uint_least64_t start_failures;
+} bt_hfp_downlink_context_t;
+
+static bt_hfp_downlink_context_t s_ctx;
+
+static void bump(atomic_uint_least64_t *counter, uint64_t amount)
+{
+    (void)atomic_fetch_add_explicit(counter, amount, memory_order_relaxed);
+}
+
+static size_t frame_bytes_now(void)
+{
+    size_t bytes = atomic_load_explicit(&s_ctx.preferred_frame_size,
+                                        memory_order_relaxed);
+    if (bytes == 0U || bytes > HFP_DOWNLINK_MAX_FRAME_BYTES ||
+        (bytes % sizeof(int16_t)) != 0U) {
+        bytes = DL_DEFAULT_FRAME_BYTES;
+    }
+    return bytes;
+}
+
+static void send_one_frame(void)
+{
+    uint32_t generation = 0U;
+    if (!atomic_load_explicit(&s_ctx.enabled, memory_order_acquire) ||
+        !hfp_downlink_is_active(&generation)) {
+        bump(&s_ctx.idle_ticks, 1U);
+        return;
+    }
+
+    const size_t frame_bytes = frame_bytes_now();
+    /* A source error still leaves whatever is queued; the frame below is
+     * padded with counted silence if that is not enough. */
+    (void)hfp_downlink_pump(audio_processor_read, frame_bytes, generation);
+
+    esp_hf_audio_buff_t *buffer =
+        esp_hf_ag_audio_buff_alloc((uint16_t)frame_bytes);
+    if (buffer == NULL) {
+        bump(&s_ctx.alloc_failures, 1U);
+        return;
+    }
+    if (hfp_downlink_read_frame(buffer->data, frame_bytes, generation,
+                                NULL) != ESP_OK) {
+        /* The session ended between the checks above and here. */
+        esp_hf_ag_audio_buff_free(buffer);
+        bump(&s_ctx.frame_failures, 1U);
+        return;
+    }
+    buffer->data_len = (uint16_t)frame_bytes;
+    const uint16_t handle = (uint16_t)atomic_load_explicit(
+        &s_ctx.sync_conn_handle, memory_order_relaxed);
+    if (esp_hf_ag_audio_data_send(handle, buffer) != ESP_OK) {
+        /* On failure the buffer is still ours. */
+        esp_hf_ag_audio_buff_free(buffer);
+        bump(&s_ctx.send_failures, 1U);
+        return;
+    }
+    bump(&s_ctx.sent_frames, 1U);
+    bump(&s_ctx.sent_bytes, frame_bytes);
+}
+
+static void sender_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        /* One frame per wake. Notifications that pile up while this task is
+         * busy collapse into one: a late frame is skipped, not sent in a
+         * burst the controller would have to queue. */
+        (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        bump(&s_ctx.ticks, 1U);
+        send_one_frame();
+    }
+}
+
+static bool ensure_task(void)
+{
+    if (atomic_load_explicit(&s_ctx.task, memory_order_acquire) != 0U) {
+        return true;
+    }
+    if (hfp_downlink_init() != ESP_OK) return false;
+    TaskHandle_t task = NULL;
+    if (xTaskCreate(sender_task, "hfp_dl_tx", DL_TASK_STACK_BYTES, NULL,
+                    DL_TASK_PRIORITY, &task) != pdPASS) {
+        return false;
+    }
+    atomic_store_explicit(&s_ctx.task, (uintptr_t)task, memory_order_release);
+    return true;
+}
+
+void bt_hfp_downlink_set_enabled(bool enabled, uint32_t generation,
+                                 uint32_t codec_rate_hz)
+{
+    const bool was_enabled =
+        atomic_load_explicit(&s_ctx.enabled, memory_order_acquire);
+    const uint32_t old_generation =
+        atomic_load_explicit(&s_ctx.generation, memory_order_acquire);
+
+    if (!enabled) {
+        if (was_enabled) {
+            atomic_store_explicit(&s_ctx.enabled, false, memory_order_release);
+            hfp_downlink_stop();
+            ESP_LOGI(DL_TAG, "downlink stopped (gen %u)",
+                     (unsigned)old_generation);
+        }
+        return;
+    }
+    if (was_enabled && old_generation == generation) return;
+
+    audio_config_t config;
+    memset(&config, 0, sizeof(config));
+    esp_err_t err = ensure_task() ? audio_processor_get_config(&config)
+                                  : ESP_ERR_NO_MEM;
+    if (err == ESP_OK) {
+        err = hfp_downlink_start(generation, (uint32_t)config.sample_rate,
+                                 codec_rate_hz);
+    }
+    if (err != ESP_OK) {
+        atomic_store_explicit(&s_ctx.enabled, false, memory_order_release);
+        bump(&s_ctx.start_failures, 1U);
+        ESP_LOGW(DL_TAG, "downlink start failed: %s", esp_err_to_name(err));
+        return;
+    }
+    atomic_store_explicit(&s_ctx.generation, generation, memory_order_release);
+    atomic_store_explicit(&s_ctx.enabled, true, memory_order_release);
+    ESP_LOGI(DL_TAG, "downlink started (gen %u, %u Hz -> %u Hz)",
+             (unsigned)generation, (unsigned)config.sample_rate,
+             (unsigned)codec_rate_hz);
+}
+
+void bt_hfp_downlink_note_incoming(uint16_t sync_conn_handle,
+                                   uint16_t preferred_frame_size)
+{
+    if (!atomic_load_explicit(&s_ctx.enabled, memory_order_relaxed)) return;
+    atomic_store_explicit(&s_ctx.sync_conn_handle, sync_conn_handle,
+                          memory_order_relaxed);
+    atomic_store_explicit(&s_ctx.preferred_frame_size, preferred_frame_size,
+                          memory_order_relaxed);
+    TaskHandle_t task = (TaskHandle_t)atomic_load_explicit(
+        &s_ctx.task, memory_order_acquire);
+    if (task != NULL) (void)xTaskNotifyGive(task);
+}
+
+esp_err_t bt_hfp_downlink_get_stats(bt_hfp_downlink_stats_t *out)
+{
+    if (out == NULL) return ESP_ERR_INVALID_ARG;
+    memset(out, 0, sizeof(*out));
+    out->task_created =
+        atomic_load_explicit(&s_ctx.task, memory_order_acquire) != 0U;
+    out->enabled = atomic_load_explicit(&s_ctx.enabled, memory_order_acquire);
+    out->generation =
+        atomic_load_explicit(&s_ctx.generation, memory_order_acquire);
+    out->ticks = atomic_load_explicit(&s_ctx.ticks, memory_order_relaxed);
+    out->idle_ticks =
+        atomic_load_explicit(&s_ctx.idle_ticks, memory_order_relaxed);
+    out->sent_frames =
+        atomic_load_explicit(&s_ctx.sent_frames, memory_order_relaxed);
+    out->sent_bytes =
+        atomic_load_explicit(&s_ctx.sent_bytes, memory_order_relaxed);
+    out->alloc_failures =
+        atomic_load_explicit(&s_ctx.alloc_failures, memory_order_relaxed);
+    out->send_failures =
+        atomic_load_explicit(&s_ctx.send_failures, memory_order_relaxed);
+    out->frame_failures =
+        atomic_load_explicit(&s_ctx.frame_failures, memory_order_relaxed);
+    out->start_failures =
+        atomic_load_explicit(&s_ctx.start_failures, memory_order_relaxed);
+    TaskHandle_t task = (TaskHandle_t)atomic_load_explicit(
+        &s_ctx.task, memory_order_acquire);
+    if (task != NULL) {
+        out->task_min_free_stack_bytes =
+            (uint32_t)uxTaskGetStackHighWaterMark(task);
+    }
+    return ESP_OK;
+}
+
+bool bt_hfp_downlink_is_running(void)
+{
+    return atomic_load_explicit(&s_ctx.enabled, memory_order_acquire);
+}
+
+esp_err_t bt_hfp_downlink_a2dp_media(bool start)
+{
+    esp_err_t err = esp_a2d_media_ctrl(start ? ESP_A2D_MEDIA_CTRL_START
+                                             : ESP_A2D_MEDIA_CTRL_SUSPEND);
+    ESP_LOGI(DL_TAG, "A2DP %s requested for the call (%s)",
+             start ? "resume" : "suspend", esp_err_to_name(err));
+    return err;
+}

@@ -1,5 +1,6 @@
 #include "cmd_handlers.h"
 #include "bt_manager.h"
+#include "bt_hfp_downlink.h"
 
 #include <limits.h>
 #include <stdlib.h>
@@ -138,7 +139,9 @@ cmd_status_t cmd_handle_beep(const cmd_context_t *ctx)
     }
 #endif
 #ifdef ESP_PLATFORM
-    if (streaming != 1)
+    /* In a full-duplex call the beep goes out over the HFP downlink, which
+     * reads the same playback path; A2DP must stay suspended for that. */
+    if (streaming != 1 && !bt_hfp_downlink_is_running())
     {
         int start_res = bt_manager_start_audio();
         if (start_res != 0)

@@ -296,7 +296,10 @@ void beep_overlay_fill(uint8_t *buffer, size_t bytes, const audio_config_t *cfg)
 	for (size_t f = 0; f < frames_to_mix; ++f) {
 		/* Calculate fade envelope */
 		double env = fade_env((size_t)frames_generated + f, (size_t)total_frames, fade_frames);
-		double beep_sample = sin(phase) * env;
+		/* Single precision: the ESP32 FPU has no double support, and a
+		 * software double sin() per frame at 44.1 kHz starves lower-priority
+		 * audio tasks for the length of the beep. */
+		double beep_sample = (double)sinf((float)phase) * env;
 		
 		/* Mix into existing buffer with scaling (base*0.7 + beep*0.5) */
 		if (cfg->bit_depth == AUDIO_BIT_DEPTH_16) {

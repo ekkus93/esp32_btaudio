@@ -332,6 +332,7 @@ static cmd_status_t handle_stats(void)
 
     if (!send_stats_lines(&stats)) return CMD_SUCCESS;
     if (!send_diagnostics_lines(&diagnostics)) return CMD_SUCCESS;
+    if (!send_downlink_lines()) return CMD_SUCCESS;
     (void)cmd_send_response(CMD_STATUS_OK, "HFP", "STATS", NULL);
     return CMD_SUCCESS;
 }

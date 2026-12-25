@@ -1,3 +1,4 @@
+#include <stdatomic.h>
 #include "audio_processor_internal.h"
 #include "platform_timing.h"
 #include "util_safe.h"
@@ -149,7 +150,7 @@ static void log_read_summary(const char *phase, size_t requested, size_t produce
              (unsigned)s_audio_stats.buffer_overruns);
 }
 
-esp_err_t audio_processor_read(uint8_t* buffer, size_t size, size_t* bytes_read)
+static esp_err_t read_exclusive(uint8_t* buffer, size_t size, size_t* bytes_read)
 {
     AUDIO_PROC_LOG_ONCE();
     
@@ -255,4 +256,36 @@ esp_err_t audio_processor_read(uint8_t* buffer, size_t size, size_t* bytes_read)
 void audio_processor_log_read_summary(const char *phase, size_t requested, size_t produced)
 {
     log_read_summary(phase, requested, produced);
+}
+
+/* The playback ring is single-consumer. Its usual consumer is the A2DP data
+ * callback; while HFP owns the downlink the HFP voice tap reads instead. The
+ * duplex policy names one owner at a time, but the hand-over is driven by
+ * Bluetooth events, so the two readers can meet for a moment. This gate keeps
+ * the ring single-consumer during that moment: the loser gets silence without
+ * touching the ring, and never waits (the A2DP callback must not block). */
+static atomic_flag s_read_gate = ATOMIC_FLAG_INIT;
+static atomic_uint_fast32_t s_read_gate_contended;
+
+uint32_t audio_processor_get_read_contention_count(void)
+{
+    return (uint32_t)atomic_load_explicit(&s_read_gate_contended,
+                                          memory_order_relaxed);
+}
+
+esp_err_t audio_processor_read(uint8_t* buffer, size_t size, size_t* bytes_read)
+{
+    if (buffer == NULL || bytes_read == NULL) {
+        return read_exclusive(buffer, size, bytes_read);
+    }
+    if (atomic_flag_test_and_set_explicit(&s_read_gate, memory_order_acquire)) {
+        (void)atomic_fetch_add_explicit(&s_read_gate_contended, 1U,
+                                        memory_order_relaxed);
+        util_safe_memset(buffer, size, 0, size);
+        *bytes_read = size;
+        return ESP_OK;
+    }
+    esp_err_t ret = read_exclusive(buffer, size, bytes_read);
+    atomic_flag_clear_explicit(&s_read_gate, memory_order_release);
+    return ret;
 }

@@ -5,6 +5,7 @@
 #include <stdatomic.h>
 #include <string.h>
 
+#include "bt_hfp_downlink.h"
 #include "hfp_i2s_output.h"
 #include "platform_sync.h"
 
@@ -541,6 +542,12 @@ static void production_incoming_callback(esp_hf_sync_conn_hdl_t sync_conn_hdl,
                                          esp_hf_audio_buff_t *audio_buf,
                                          bool bad_frame)
 {
+    /* Every SCO frame, good or bad, is one tick of the link's clock: it paces
+     * the downlink sender. Two atomic stores and a task notification. */
+    bt_hfp_downlink_note_incoming(
+        sync_conn_hdl,
+        (uint16_t)atomic_load_explicit(&s_audio.preferred_frame_size,
+                                       memory_order_relaxed));
     if (!callback_try_enter()) {
         if (audio_buf != NULL) {
             /* Required by the ESP-IDF HCI callback ownership contract even

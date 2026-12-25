@@ -69,9 +69,9 @@ Do not reference any generated review, response, template, or closeout file unle
 | FD-15 | Hardware pending | Real HFP SLC/SCO with earbuds |
 | FD-16 | Software plus `conn_hdl` identity and atomic base-state commit complete | Fresh CI/compile |
 | FD-17 | Hardware pending | Simultaneous A2DP playback and HFP microphone |
-| FD-18 | Future; not implemented | Playback voice tap |
-| FD-19 | Future; not implemented | HFP outgoing PCM send path |
-| FD-20 | Blocked by FD-18/FD-19 and hardware | Operational HFP full-duplex CVSD |
+| FD-18 | Implemented (`hfp_downlink.c`); host tests and one hardware run against a Linux HFP peer | A2DP-timing check, earbud validation |
+| FD-19 | Implemented for CVSD (`bt_hfp_downlink.c`); hardware run against a Linux HFP peer | Underrun threshold, codec-transition and timing tests, earbud validation |
+| FD-20 | Both directions carried at once on hardware against a Linux HFP peer | Earbuds, AUTO transitions, all playback sources |
 | FD-21 | Future and hardware pending | WBS/mSBC support |
 | FD-22 through FD-24 | Partial | Complete failure/recovery/race matrix |
 | FD-25 | In progress | Current-head host and compile-only workflows |
@@ -304,33 +304,34 @@ Do not reference any generated review, response, template, or closeout file unle
 
 ---
 
-# FD-18 and FD-19 — HFP compatibility downlink [future]
+# FD-18 and FD-19 — HFP compatibility downlink [implemented for CVSD, 2026-12-24]
 
 ## FD-18 playback voice tap
 
-- [ ] Tap canonical playback PCM without adding a second source consumer.
-- [ ] Downmix and resample with explicit bounded phase state.
-- [ ] Write to a bounded generation-bound downlink ring.
-- [ ] Disable work when HFP downlink is inactive.
-- [ ] Reset phase/ring on session or codec change.
-- [ ] Preserve source priority and A2DP timing.
-- [ ] Count overflow and reject hidden loss.
+- [x] Tap canonical playback PCM without adding a second source consumer. The tap reads through `audio_processor_read()`, which now admits one reader at a time (`READ_CONTENDED` in `HFP STATS` counts meetings); the policy runs the tap only while A2DP is not streaming.
+- [x] Downmix and resample with explicit bounded phase state.
+- [x] Write to a bounded generation-bound downlink ring (4096 bytes).
+- [x] Disable work when HFP downlink is inactive.
+- [x] Reset phase/ring on session or codec change. Every start empties the ring and the converter, including a restart inside one call. Only CVSD exists, so no codec change can occur yet.
+- [ ] Preserve source priority and A2DP timing. Source priority is preserved (the tap takes the engine's mixed output). A2DP timing after a call hands the ring back is not measured.
+- [x] Count overflow and reject hidden loss (`OVERFLOW_SAMPLES`, `SILENCE_BYTES`, `PARTIAL`, `SILENT` in `HFP STATS`).
 
 ## FD-19 outgoing PCM send path
 
-- [ ] Verify the installed ESP-IDF v5.5.1 outgoing API contract before implementation.
-- [ ] Read only from the bounded downlink ring.
-- [ ] Perform no callback-path allocation, blocking wait, or resampling.
-- [ ] Bind outgoing data to peer, generation, codec, and active audio state.
-- [ ] Count required silence and threshold repeated underrun visibly.
-- [ ] Add full/partial/empty/inactive/codec-transition/timing tests.
+- [x] Verify the installed ESP-IDF outgoing API contract before implementation. Checked against v6.1: with `CONFIG_BT_HFP_USE_EXTERNAL_CODEC` there is no outgoing callback; frames are pushed with `esp_hf_ag_audio_buff_alloc()` and `esp_hf_ag_audio_data_send()`, 120 bytes per CVSD frame, and a failed send leaves the buffer with the caller.
+- [x] Read only from the bounded downlink ring.
+- [x] Perform no callback-path allocation, blocking wait, or resampling. The incoming callback stores two integers and notifies the `hfp_dl_tx` task, which does the rest.
+- [x] Bind outgoing data to peer, generation, codec, and active audio state (session generation, CVSD-connected audio state, SCO up).
+- [ ] Count required silence and threshold repeated underrun visibly. Silence is counted; there is no threshold or event for repeated underrun yet.
+- [ ] Add full/partial/empty/inactive/codec-transition/timing tests. `test_hfp_downlink.c` covers full, partial, empty, inactive, stale generation, restart and overflow. Codec-transition and timing tests are not written.
 
 ---
 
 # FD-20 and FD-21 — Operational HFP full duplex and mSBC [future/hardware]
 
-- [ ] Implement FD-18 and FD-19 before FD-20.
-- [ ] Validate simultaneous earbud speaker downlink and microphone-to-I2S0 CVSD.
+- [x] Implement FD-18 and FD-19 before FD-20.
+- [x] Suspend A2DP from the firmware when an `HFP_FULL` call opens while A2DP is streaming, and restart it when the call ends (only if the firmware suspended it). Run on hardware 2026-12-24 with the peer holding the A2DP stream open.
+- [ ] Validate simultaneous earbud speaker downlink and microphone-to-I2S0 CVSD. Done on 2026-12-24 against a Linux HFP hands-free peer, not earbuds: board beep received at 262 Hz while the peer's 1 kHz tone reached I2S0 at 993 Hz.
 - [ ] Verify no false A2DP-streaming status.
 - [ ] Test AUTO transitions and all playback sources.
 - [ ] Enable WBS/mSBC only after CVSD acceptance.

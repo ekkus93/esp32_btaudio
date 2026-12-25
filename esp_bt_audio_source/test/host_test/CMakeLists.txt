@@ -1457,3 +1457,12 @@ add_executable(test_hfp_voice_convert test_hfp_voice_convert.c
 target_link_libraries(test_hfp_voice_convert unity util_safe_host platform_shim_host)
 target_compile_definitions(test_hfp_voice_convert PRIVATE UNIT_TEST)
 add_test(NAME test_hfp_voice_convert COMMAND $<TARGET_FILE:test_hfp_voice_convert>)
+
+# HFP downlink voice tap and frame supply (FD-18/FD-19)
+add_executable(test_hfp_downlink test_hfp_downlink.c
+    ../../components/audio_processor/hfp_downlink.c
+    ../../components/audio_processor/hfp_pcm_ring.c
+    ../../components/audio_processor/hfp_voice_convert.c)
+target_link_libraries(test_hfp_downlink unity util_safe_host platform_shim_host m)
+target_compile_definitions(test_hfp_downlink PRIVATE UNIT_TEST)
+add_test(NAME test_hfp_downlink COMMAND $<TARGET_FILE:test_hfp_downlink>)

@@ -4,6 +4,7 @@
 #include <strings.h>
 
 #include "bt_duplex_state_internal.h"
+#include "bt_hfp_downlink.h"
 #include "bt_hfp_event_contract.h"
 #include "bt_manager_internal.h"
 #include "platform_sync.h"
@@ -11,10 +12,17 @@
 typedef struct {
     bool a2dp_interrupted_during_sco;
     bt_duplex_policy_reason_t interruption_reason;
+    /* The firmware asked A2DP to suspend for an HFP_FULL call and has not
+     * yet seen it stop. */
+    bool a2dp_suspend_requested;
+    /* The firmware suspended A2DP for the call and owes it a restart. */
+    bool a2dp_resume_pending;
     bool input_valid;
     bt_duplex_policy_input_t last_input;
     bt_duplex_policy_snapshot_t snapshot;
 } bt_hfp_policy_runtime_t;
+
+#define BT_HFP_DOWNLINK_CVSD_RATE_HZ 8000U
 
 static bt_hfp_policy_runtime_t s_policy;
 
@@ -42,6 +50,7 @@ static bool same_input(const bt_duplex_policy_input_t *lhs,
            lhs->a2dp_streaming == rhs->a2dp_streaming &&
            lhs->hfp_slc_connected == rhs->hfp_slc_connected &&
            lhs->sco_connected == rhs->sco_connected &&
+           lhs->hfp_downlink_supported == rhs->hfp_downlink_supported &&
            lhs->a2dp_interrupted_during_sco ==
                rhs->a2dp_interrupted_during_sco &&
            lhs->interruption_reason == rhs->interruption_reason;
@@ -86,6 +95,7 @@ static void record_delivery_failure(const bt_duplex_snapshot_t *duplex,
 
 void bt_manager_hfp_policy_runtime_reset(void)
 {
+    bt_hfp_downlink_set_enabled(false, 0U, 0U);
     memset(&s_policy, 0, sizeof(s_policy));
     s_policy.interruption_reason = BT_DUPLEX_POLICY_REASON_REQUESTED_MODE;
     s_policy.snapshot.reason = BT_DUPLEX_POLICY_REASON_REQUESTED_MODE;
@@ -126,6 +136,8 @@ static esp_err_t refresh_from_duplex_locked(bt_duplex_snapshot_t *duplex)
 {
     if (duplex == NULL || !duplex->peer_valid ||
         duplex->session_generation == 0U) {
+        /* No session: nothing may keep sending on its behalf. */
+        bt_hfp_downlink_set_enabled(false, 0U, 0U);
         return ESP_ERR_NOT_FOUND;
     }
 
@@ -146,6 +158,8 @@ static esp_err_t refresh_from_duplex_locked(bt_duplex_snapshot_t *duplex)
         .hfp_slc_connected = duplex->hfp_profile_state ==
                              BT_HFP_PROFILE_SLC_CONNECTED,
         .sco_connected = sco_connected(duplex->hfp_audio_state),
+        .hfp_downlink_supported =
+            duplex->hfp_audio_state == BT_HFP_AUDIO_CONNECTED_CVSD,
         .a2dp_interrupted_during_sco =
             s_policy.a2dp_interrupted_during_sco,
         .interruption_reason = s_policy.interruption_reason,
@@ -158,6 +172,34 @@ static esp_err_t refresh_from_duplex_locked(bt_duplex_snapshot_t *duplex)
     bt_duplex_policy_result_t result;
     esp_err_t err = bt_duplex_policy_evaluate(&input, &result);
     if (err != ESP_OK) return err;
+
+    /* Start or stop the HFP downlink sender to match the decision. CVSD is
+     * the only codec with a send path, so the PCM rate is 8 kHz. */
+    /* Hand the playback path to the call: suspend A2DP ourselves instead of
+     * waiting for a peer that may never do it, then give it back afterwards.
+     * One request per streaming episode; the stack answers with an A2DP
+     * audio state event, which brings us back here. */
+    if (!input.a2dp_streaming) {
+        s_policy.a2dp_suspend_requested = false;
+    }
+    if (result.request_a2dp_suspend && !s_policy.a2dp_suspend_requested) {
+        s_policy.a2dp_suspend_requested = true;
+        if (bt_hfp_downlink_a2dp_media(false) == ESP_OK) {
+            s_policy.a2dp_resume_pending = true;
+        }
+    }
+    const bool call_owns_playback = result.request_hfp_downlink &&
+                                    input.sco_connected;
+    if (s_policy.a2dp_resume_pending && !call_owns_playback) {
+        s_policy.a2dp_resume_pending = false;
+        if (input.a2dp_connected && !input.a2dp_streaming) {
+            (void)bt_hfp_downlink_a2dp_media(true);
+        }
+    }
+
+    bt_hfp_downlink_set_enabled(result.run_hfp_downlink,
+                                duplex->session_generation,
+                                BT_HFP_DOWNLINK_CVSD_RATE_HZ);
 
     const bt_duplex_policy_snapshot_t previous = s_policy.snapshot;
     bt_duplex_policy_snapshot_t next = previous;

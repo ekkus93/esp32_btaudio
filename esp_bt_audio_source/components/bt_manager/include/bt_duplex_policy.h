@@ -29,6 +29,7 @@ typedef enum {
     BT_DUPLEX_POLICY_REASON_A2DP_STOPPED_DURING_SCO,
     BT_DUPLEX_POLICY_REASON_A2DP_RESUMED,
     BT_DUPLEX_POLICY_REASON_SCO_STOPPED,
+    BT_DUPLEX_POLICY_REASON_WAITING_A2DP_SUSPEND,
     BT_DUPLEX_POLICY_REASON_COUNT,
 } bt_duplex_policy_reason_t;
 
@@ -45,6 +46,10 @@ typedef struct {
     bool a2dp_streaming;
     bool hfp_slc_connected;
     bool sco_connected;
+    /* The negotiated HFP codec has a downlink send path (CVSD does; mSBC
+     * would need an encoder the firmware does not have). Only meaningful
+     * while sco_connected. */
+    bool hfp_downlink_supported;
     bool a2dp_interrupted_during_sco;
     bt_duplex_policy_reason_t interruption_reason;
 } bt_duplex_policy_input_t;
@@ -55,6 +60,13 @@ typedef struct {
     bt_duplex_policy_reason_t reason;
     bt_duplex_downlink_owner_t downlink_owner;
     bool request_hfp_downlink;
+    /* The HFP downlink sender should be running now: HFP owns the downlink,
+     * SCO is open with a supported codec, and A2DP is not streaming (the
+     * playback ring has one consumer at a time). */
+    bool run_hfp_downlink;
+    /* A2DP is still streaming and is the only thing keeping the HFP downlink
+     * from running: the firmware should suspend it. */
+    bool request_a2dp_suspend;
 } bt_duplex_policy_result_t;
 
 typedef struct {

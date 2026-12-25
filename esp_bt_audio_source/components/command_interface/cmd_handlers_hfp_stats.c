@@ -6,6 +6,12 @@
 
 #include "cmd_handlers_hfp_internal.h"
 
+#ifdef ESP_PLATFORM
+#include "bt_hfp_downlink.h"
+#include "audio_processor.h"
+#include "hfp_downlink.h"
+#endif
+
 static bool send_stats_line(const char *result, const char *format, ...)
 {
     char data[HFP_DATA_BUFFER_SIZE];
@@ -273,4 +279,59 @@ bool send_diagnostics_lines(
         "STATS_CALLBACK",
         "STATE=UNAVAILABLE,BUDGET_US=NA,LAST_US=NA,"
         "MAX_US_LIFETIME=NA,OVER_BUDGET_LIFETIME=NA");
+}
+
+/* HFP downlink (board to hands-free peer). Session counters: they restart
+ * with each downlink session and are not part of the RESETSTATS baseline.
+ * Device only; host builds have no sender. */
+bool send_downlink_lines(void)
+{
+#ifdef ESP_PLATFORM
+    bt_hfp_downlink_stats_t sender;
+    hfp_downlink_stats_t tap;
+    if (bt_hfp_downlink_get_stats(&sender) != ESP_OK) return true;
+    if (hfp_downlink_get_stats(&tap) != ESP_OK) {
+        /* The tap is created with the first downlink session. */
+        return send_stats_line("STATS_DL1", "STATE=NEVER_STARTED");
+    }
+    if (!send_stats_line(
+            "STATS_DL1",
+            "STATE=%s,GEN=%" PRIu32 ",IN_HZ=%" PRIu32 ",OUT_HZ=%" PRIu32
+            ",SESSIONS=%" PRIu64 ",START_FAIL=%" PRIu64,
+            (sender.enabled && tap.active) ? "RUNNING" : "STOPPED",
+            tap.generation, tap.input_rate_hz, tap.output_rate_hz,
+            tap.sessions_started, sender.start_failures)) {
+        return false;
+    }
+    if (!send_stats_line(
+            "STATS_DL2",
+            "SENT_FRAMES=%" PRIu64 ",SENT_BYTES=%" PRIu64
+            ",FULL=%" PRIu64 ",PARTIAL=%" PRIu64 ",SILENT=%" PRIu64
+            ",SILENCE_BYTES=%" PRIu64,
+            sender.sent_frames, sender.sent_bytes, tap.full_frames,
+            tap.partial_frames, tap.silent_frames, tap.silence_bytes)) {
+        return false;
+    }
+    if (!send_stats_line(
+            "STATS_DL3",
+            "SOURCE_PULLS=%" PRIu64 ",SOURCE_FRAMES=%" PRIu64
+            ",SOURCE_ERRORS=%" PRIu64 ",VOICE_SAMPLES=%" PRIu64
+            ",OVERFLOW_SAMPLES=%" PRIu64 ",RING_USED=%zu,RING_PEAK=%zu",
+            tap.source_pulls, tap.source_frames, tap.source_errors,
+            tap.voice_samples, tap.overflow_samples, tap.ring_used,
+            tap.ring_peak_used)) {
+        return false;
+    }
+    return send_stats_line(
+        "STATS_DL4",
+        "TICKS=%" PRIu64 ",IDLE_TICKS=%" PRIu64 ",ALLOC_FAIL=%" PRIu64
+        ",SEND_FAIL=%" PRIu64 ",FRAME_FAIL=%" PRIu64 ",STALE=%" PRIu64
+        ",TASK_MIN_FREE_STACK=%" PRIu32 ",READ_CONTENDED=%" PRIu32,
+        sender.ticks, sender.idle_ticks, sender.alloc_failures,
+        sender.send_failures, sender.frame_failures, tap.stale_operations,
+        sender.task_min_free_stack_bytes,
+        audio_processor_get_read_contention_count());
+#else
+    return true;
+#endif
 }

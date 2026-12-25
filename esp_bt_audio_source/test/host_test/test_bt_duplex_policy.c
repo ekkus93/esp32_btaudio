@@ -183,6 +183,76 @@ void test_hfp_full_reserves_hfp_downlink(void)
     TEST_ASSERT_TRUE(result.request_hfp_downlink);
 }
 
+void test_hfp_full_runs_downlink_when_supported_and_a2dp_idle(void)
+{
+    bt_duplex_policy_input_t input = ready_input(
+        BT_DUPLEX_MODE_HFP_FULL_DUPLEX);
+    input.hfp_downlink_supported = true;
+    input.a2dp_streaming = false;
+    bt_duplex_policy_result_t result;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_policy_evaluate(&input, &result));
+    TEST_ASSERT_EQUAL(BT_DUPLEX_MODE_HFP_FULL_DUPLEX, result.effective);
+    TEST_ASSERT_EQUAL(BT_DUPLEX_POLICY_SATISFIED, result.state);
+    TEST_ASSERT_EQUAL(BT_DUPLEX_POLICY_REASON_REQUESTED_MODE, result.reason);
+    TEST_ASSERT_EQUAL(BT_DUPLEX_DOWNLINK_OWNER_HFP, result.downlink_owner);
+    TEST_ASSERT_TRUE(result.run_hfp_downlink);
+    TEST_ASSERT_FALSE(result.request_a2dp_suspend);
+}
+
+void test_hfp_full_waits_for_a2dp_suspend_before_downlink(void)
+{
+    /* Both paths would read the one playback ring, so A2DP goes first. */
+    bt_duplex_policy_input_t input = ready_input(
+        BT_DUPLEX_MODE_HFP_FULL_DUPLEX);
+    input.hfp_downlink_supported = true;
+    input.a2dp_streaming = true;
+    bt_duplex_policy_result_t result;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_policy_evaluate(&input, &result));
+    TEST_ASSERT_EQUAL(BT_DUPLEX_POLICY_WAITING, result.state);
+    TEST_ASSERT_EQUAL(BT_DUPLEX_POLICY_REASON_WAITING_A2DP_SUSPEND,
+                      result.reason);
+    TEST_ASSERT_FALSE(result.run_hfp_downlink);
+    TEST_ASSERT_TRUE(result.request_a2dp_suspend);
+    TEST_ASSERT_EQUAL_STRING(
+        "WAITING_A2DP_SUSPEND",
+        bt_duplex_policy_reason_to_string(result.reason));
+}
+
+void test_downlink_never_runs_outside_a_ready_hfp_full_call(void)
+{
+    for (int mode = BT_DUPLEX_MODE_DISABLED; mode < BT_DUPLEX_MODE_COUNT;
+         ++mode) {
+        for (unsigned bits = 0U; bits < 32U; ++bits) {
+            bt_duplex_policy_input_t input = ready_input(
+                (bt_duplex_mode_t)mode);
+            input.a2dp_connected = (bits & 1U) != 0U;
+            input.a2dp_streaming = (bits & 2U) != 0U;
+            input.hfp_slc_connected = (bits & 4U) != 0U;
+            input.sco_connected = (bits & 8U) != 0U;
+            input.hfp_downlink_supported = (bits & 16U) != 0U;
+            bt_duplex_policy_result_t result;
+            TEST_ASSERT_EQUAL(ESP_OK,
+                              bt_duplex_policy_evaluate(&input, &result));
+            if (result.request_a2dp_suspend) {
+                /* Only an HFP_FULL call that A2DP alone is blocking. */
+                TEST_ASSERT_EQUAL(BT_DUPLEX_MODE_HFP_FULL_DUPLEX, mode);
+                TEST_ASSERT_TRUE(input.a2dp_streaming);
+                TEST_ASSERT_TRUE(input.sco_connected);
+                TEST_ASSERT_TRUE(input.hfp_downlink_supported);
+                TEST_ASSERT_FALSE(result.run_hfp_downlink);
+            }
+            if (result.run_hfp_downlink) {
+                TEST_ASSERT_TRUE(result.request_hfp_downlink);
+                TEST_ASSERT_TRUE(input.sco_connected);
+                TEST_ASSERT_TRUE(input.hfp_downlink_supported);
+                TEST_ASSERT_FALSE(input.a2dp_streaming);
+                TEST_ASSERT_EQUAL(BT_DUPLEX_DOWNLINK_OWNER_HFP,
+                                  result.downlink_owner);
+            }
+        }
+    }
+}
+
 void test_all_state_permutations_have_exactly_one_downlink_owner(void)
 {
     for (int mode = BT_DUPLEX_MODE_DISABLED; mode < BT_DUPLEX_MODE_COUNT;
@@ -348,6 +418,9 @@ int main(void)
     RUN_TEST(test_disabled_preserves_a2dp_owner_without_hfp_request);
     RUN_TEST(test_a2dp_mic_waits_for_each_required_resource);
     RUN_TEST(test_hfp_full_reserves_hfp_downlink);
+    RUN_TEST(test_hfp_full_runs_downlink_when_supported_and_a2dp_idle);
+    RUN_TEST(test_hfp_full_waits_for_a2dp_suspend_before_downlink);
+    RUN_TEST(test_downlink_never_runs_outside_a_ready_hfp_full_call);
     RUN_TEST(test_all_state_permutations_have_exactly_one_downlink_owner);
     RUN_TEST(test_strict_a2dp_mic_reports_incompatibility_without_mode_change);
     RUN_TEST(test_auto_remote_suspend_switches_effective_mode_once);

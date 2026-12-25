@@ -26,6 +26,18 @@
 #include "esp_psram.h"
 #endif
 
+/* The playback ring always carries 16-bit PCM: the I2S source converts its
+ * 32-bit slots before writing, and both consumers (A2DP/SBC and the HFP voice
+ * tap) read 16-bit frames. bit_depth in the audio config is the I2S capture
+ * depth, so mixing the beep with it writes 32-bit frames into a 16-bit stream
+ * (heard as a half-frequency tone buried in noise). */
+static void beep_overlay_fill_ring(uint8_t *dst, size_t bytes)
+{
+    audio_config_t ring_format = s_audio_config;
+    ring_format.bit_depth = AUDIO_BIT_DEPTH_16;
+    beep_overlay_fill(dst, bytes, &ring_format);
+}
+
 #ifndef UNIT_TEST
 /**
  * Volume commit timer callback (CODE_REVIEW8 Task D)
@@ -160,7 +172,7 @@ size_t produce_audio_chunk(uint8_t *dst, size_t dst_bytes)
      * CORRECTNESS: beep_overlay_is_active() thread-safe check before mixing */
     bool beep_active = beep_overlay_is_active();
     if (beep_active && produced > 0) {
-        beep_overlay_fill(dst, produced, &s_audio_config);
+        beep_overlay_fill_ring(dst, produced);
         
         /* Track beep overlay stats (Phase 4.2)
          * Protected by spinlock (CODE_REVIEW 2602101453, P1.2.4) */
@@ -463,7 +475,7 @@ size_t produce_audio_chunk(uint8_t *dst, size_t dst_bytes)
         }
 #endif
         if (overlay_ok) {
-            beep_overlay_fill(dst, produced, &s_audio_config);
+            beep_overlay_fill_ring(dst, produced);
             portENTER_CRITICAL(&s_audio_stats_lock);
             s_audio_stats.beep_overlay_count++;
             s_audio_stats.beep_overlay_bytes += produced;

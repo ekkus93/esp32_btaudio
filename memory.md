@@ -203,3 +203,21 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Result: loss 0.2-0.7% over 20-30 s windows well past the 7 s mark; S3 `MIC STATUS` with a 1 kHz tone now `HZ=993-997, TONE_PCT=96, DBFS=-15.5` (was HZ=911, TONE_PCT=87). Free DRAM in a call 38.7 KB, MIN_FREE 26 KB.
 - Also learned: kawa's adapter can get stuck (board connects fail with HCI 0x22/0x10, `bluetoothctl connect` gives br-connection-unknown); `bluetoothctl power off`/`on` clears it. `hcitool con|lq|afh` work without root on kawa. One S3 `MIC STATUS` showed `STATE=WAITING_FOR_CLOCK` with TIMEOUTS=13 while samples kept arriving at full rate; not investigated.
 - Checks: host sweep 1206/1206; device build clean; reconfigure leaves sdkconfig unchanged; temporary DEBUG AFH experiment code removed. Not committed.
+
+## 2026-12-25T07:02:16Z - Claude Fable 5.2 - HFP downlink (FD-18/FD-19) implemented and run on hardware
+
+- New `audio_processor/hfp_downlink.c` (voice tap: playback PCM via `audio_processor_read()` -> mono -> boxcar to 8 kHz -> 4096-byte ring -> 120-byte frames, counted silence padding) and `bt_manager/bt_hfp_downlink.c` (`hfp_dl_tx` task, woken by each incoming SCO frame, pushes with `esp_hf_ag_audio_buff_alloc`/`esp_hf_ag_audio_data_send`; IDF 6.1 external-codec mode has no outgoing callback).
+- Policy: `HFP_FULL` with CVSD SCO up is now `SATISFIED` and runs the downlink; while A2DP is still streaming it reports `WAITING|WAITING_A2DP_SUSPEND` (new reason) and does not run it. The firmware does not suspend A2DP itself; a peer that keeps A2DP started (kawa did once, after a BEEP had started A2DP before the call) leaves the downlink waiting.
+- `audio_processor_read()` now admits one reader at a time; a second reader gets silence and is counted (`READ_CONTENDED`). `HFP STATS` has new `STATS_DL1..4` lines (device only).
+- Beep fixes found while testing: the beep was mixed with the I2S capture depth (32-bit default) into the 16-bit playback ring (half-pitch tone in noise, A2DP included); now mixed as 16-bit. Its per-frame double `sin()` starved lower-priority tasks (a third of SCO frames skipped); now `sinf`. `BEEP` during a call no longer tries to start A2DP.
+- Hardware (second WROOM32 + kawa as HFP HF, S3 on mic pins): board beep received at kawa 262-263 Hz, 100% tone share, 133 frames/s, no send/alloc failures; at the same time kawa's 1 kHz tone reached the S3 at 993 Hz, 92%, uplink loss 0.7%. Free DRAM in call about 21 KB (MIN_FREE 18.8 KB). With A2DP streaming and a call together MIN_FREE fell to 3.4 KB.
+- The synth source is a 20 kHz low-level tone, not usable as a call test signal. The WROOM32 I2S input (GPIO18/19/22) is not wired to the S3, so the I2S source over the downlink is untested.
+- Checks: host sweep 1224/1224 (15 new downlink cases, 3 new policy cases), sanitizer scripts pass, device build clean, `idf.py reconfigure` leaves sdkconfig unchanged. FD-18/19/20 checklist updated in the TODO doc with what is still open (underrun threshold, codec-transition/timing tests, earbuds).
+- Not committed. Board runs this build. Kawa restored (Echo reconnected).
+
+## 2026-12-25T07:40:31Z - Claude Fable 5.2 - Firmware suspends A2DP for HFP_FULL calls
+
+- Decision (user): the firmware stops A2DP itself when a full-duplex call starts. Policy result has `request_a2dp_suspend` (true exactly when the reason is `WAITING_A2DP_SUSPEND`); `bt_hfp_manager_fd16.c` sends one `esp_a2d_media_ctrl(SUSPEND)` per streaming episode and, if it suspended, one `START` when the call no longer owns playback and A2DP is still connected.
+- Hardware: with kawa holding the A2DP stream open (a `pw-record` linked to the A2DP input keeps WirePlumber from suspending), the board logged the suspend request, the downlink started 50 ms later, the beep arrived at 262 Hz 100%, and A2DP returned to STARTED after `HFP AUDIO STOP`. MIN_FREE 17.3 KB. Without a listener kawa suspends A2DP itself at SLC connect and does not resume it afterwards; the firmware leaves that alone.
+- `HFP STATUS` shows a firmware-initiated suspend as `A2DP_AUDIO=REMOTE_SUSPENDED`.
+- Checks: host sweep 1224/1224, device build clean, sdkconfig unchanged. Not committed. Kawa restored.

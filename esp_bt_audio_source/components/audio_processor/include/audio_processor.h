@@ -186,6 +186,15 @@ esp_err_t audio_processor_get_stats(audio_stats_t* stats);
 esp_err_t audio_processor_read(uint8_t* buffer, size_t size, size_t* bytes_read);
 
 /**
+ * @brief Number of reads that found another reader inside audio_processor_read()
+ *
+ * The playback ring has one consumer at a time (the A2DP callback or the HFP
+ * voice tap). A read that meets another one returns silence and is counted
+ * here; a count that keeps rising means both consumers are running.
+ */
+uint32_t audio_processor_get_read_contention_count(void);
+
+/**
  * @brief Drain any queued audio in the ring buffer and reset transient state.
  *
  * This discards pending audio, clears residual buffers, and stops any active

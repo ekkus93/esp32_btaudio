@@ -14,6 +14,7 @@ idf_component_register(
         "audio_ringbuffer.c"
         "hfp_pcm_ring.c"
         "hfp_voice_convert.c"
+        "hfp_downlink.c"
         "hfp_i2s_output.c"
         "hfp_i2s_output_platform.c"
         "hfp_i2s_output_lifecycle.c"

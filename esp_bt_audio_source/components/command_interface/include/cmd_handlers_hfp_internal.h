@@ -32,5 +32,6 @@ bool format_checked(char *out, size_t out_size, const char *format, ...);
 /* Stats/diagnostics wire formatting (cmd_handlers_hfp_stats.c) */
 bool send_stats_lines(const bt_hfp_manager_stats_t *stats);
 bool send_diagnostics_lines(const bt_hfp_manager_diagnostics_t *diagnostics);
+bool send_downlink_lines(void);
 
 #endif /* CMD_HANDLERS_HFP_INTERNAL_H */
