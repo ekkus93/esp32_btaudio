@@ -1,5 +1,7 @@
 #include "bt_hfp_audio_control_internal.h"
 
+#include <string.h>
+
 static void record_wrong_peer_event(void)
 {
     if (control_lock() == ESP_OK) {
@@ -30,6 +32,22 @@ static void reject_unexpected_connected_event(
          * The lower link is still explicitly rejected. */
         dispatch_remote_cleanup(0U, peer_mac, true, false);
     }
+}
+
+#define REMOTE_DROP_TEXT "Remote HFP audio disconnected outside explicit stop"
+
+/* A call the peer dropped leaves health DEGRADED. The next call that comes
+ * up and is routed is the evidence that the link works again, so the flag is
+ * cleared then. Only a DEGRADED state that still carries the dropped-call
+ * text is cleared: any other problem keeps its own report. */
+static void clear_remote_drop_health(const bt_duplex_snapshot_t *duplex)
+{
+    if (duplex->health != BT_AUDIO_HEALTH_DEGRADED ||
+        strcmp(duplex->last_error_text, REMOTE_DROP_TEXT) != 0) {
+        return;
+    }
+    set_health(duplex->session_generation, duplex->peer_mac,
+               BT_AUDIO_HEALTH_OK, ESP_OK, NULL);
 }
 
 void bt_hfp_audio_control_expect_local_disconnect(void)
@@ -121,6 +139,7 @@ esp_err_t bt_hfp_audio_control_handle_event(
                 err = bt_hfp_audio_apply_duplex_state(
                     &duplex, peer_mac, sync_conn_handle,
                     preferred_frame_size);
+                if (err == ESP_OK) clear_remote_drop_health(&duplex);
             }
             if (err != ESP_OK) {
                 bt_hfp_audio_profile_stopping();
@@ -196,8 +215,7 @@ esp_err_t bt_hfp_audio_control_handle_event(
             BT_HFP_AUDIO_DISCONNECTED);
         if (!local_disconnect) {
             set_health(operation.generation, operation.peer_mac,
-                       BT_AUDIO_HEALTH_DEGRADED, ESP_FAIL,
-                       "Remote HFP audio disconnected outside explicit stop");
+                       BT_AUDIO_HEALTH_DEGRADED, ESP_FAIL, REMOTE_DROP_TEXT);
         }
         dispatch_remote_cleanup(operation.generation,
                                 operation.peer_mac, false, true);

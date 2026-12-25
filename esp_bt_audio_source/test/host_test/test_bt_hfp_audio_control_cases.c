@@ -324,6 +324,44 @@ void test_expected_local_disconnect_lapses_when_audio_connects_again(void)
     TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, duplex.health);
 }
 
+void test_next_successful_call_clears_a_dropped_call_health_flag(void)
+{
+    bt_duplex_snapshot_t duplex;
+    start_then_lose_audio(false);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, duplex.health);
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_start());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_HFP_AUDIO_CONNECTED_CVSD, duplex.hfp_audio_state);
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_OK, duplex.health);
+}
+
+void test_failed_next_call_keeps_the_dropped_call_health_flag(void)
+{
+    bt_duplex_snapshot_t duplex;
+    start_then_lose_audio(false);
+
+    /* The next start is refused by the peer: nothing proves recovery. */
+    s_connect_event = BT_HFP_AG_AUDIO_DISCONNECTED;
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, bt_hfp_audio_start());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_NOT_EQUAL(BT_AUDIO_HEALTH_OK, duplex.health);
+}
+
+void test_successful_call_does_not_clear_another_degraded_reason(void)
+{
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_health(
+        s_initial_generation, PEER, BT_AUDIO_HEALTH_DEGRADED,
+        ESP_ERR_TIMEOUT, "some other problem"));
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_start());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, duplex.health);
+    TEST_ASSERT_EQUAL_STRING("some other problem", duplex.last_error_text);
+}
+
 void test_audio_stop_handles_connecting_and_connected_states(void)
 {
     uint32_t generation = 0U;

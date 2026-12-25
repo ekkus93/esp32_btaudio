@@ -312,3 +312,9 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Hardware (temporary build with the start pre-check off, kawa CVSD-only, both since reverted): two rejected calls then an AUTO call, `HEALTH=OK` throughout, no HEALTH events. Final build re-flashed; mSBC call OK.
 - Host tests 1318/1318 (4 new audio-control cases); 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged.
 - Not changed: a genuinely dropped call still leaves `DEGRADED` until the next session begins.
+
+## 2026-12-25T20:47:57Z - Claude Fable 5.2 - Dropped-call DEGRADED flag clears on the next successful call (uncommitted)
+
+- `bt_hfp_audio_control_events.c`: when a started call is confirmed connected and its route is applied, a health state that is `DEGRADED` with the text "Remote HFP audio disconnected outside explicit stop" is set back to OK (`EVENT|HFP|HEALTH|OK|RECOVERED`). Any other DEGRADED reason is left alone, as is anything FAULTED or worse. A start that fails clears nothing.
+- Hardware (second WROOM32, kawa as HF): mSBC call up, `pactl set-card-profile bluez_card.A0_B7_65_2B_E6_5E off` on kawa closes only the audio link (SLC stays) and gives `HEALTH|DEGRADED|OPERATION_FAILED`; profile back to `audio-gateway`, `HFP AUDIO START` gives `CONNECTED_MSBC` then `HEALTH|OK|RECOVERED`. That pactl switch is a handy way to simulate a peer-dropped call.
+- Host tests 1321/1321 (3 new audio-control cases); 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Board runs this build; kawa restored.
