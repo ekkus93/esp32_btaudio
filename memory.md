@@ -347,3 +347,15 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - In a call the drain path is not used. An in-call beep capture shows ~21 quiet 2 ms blocks mid-beep; the capture from the previous commit shows 20, so that is older and separate (not investigated).
 - Rig note: after an HFP call kawa leaves A2DP `REMOTE_SUSPENDED` and its `bluez_input...2` node is gone, so a music beep after a call could not be tested without resetting the board.
 - 5 new host cases (hold, restart, new request clears a hold, restart without a beep, drain holds then restarts). Host tests 1329/1329; 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Board runs this build; kawa restored.
+
+## 2026-12-25T22:25:05Z - Claude Fable 5.2 - In-call beep dropouts are on the kawa receive side, not in the firmware (no code change)
+
+- Symptom: a 10 s `BEEP` in an mSBC call, captured on kawa (`pw-record --target bluez_input.A0_B7_65_2B_E6_5E.0`), has 0-2 gaps of 41-42 ms (sometimes 84 ms) at random points, in about half the captures.
+- Board side is clean (temporary probes in `bt_hfp_downlink.c` / `bt_hfp_audio.c`, removed): across 14 beeps every outgoing mSBC frame carried the tone (no quiet frame), no gap over 12 ms between sends, and `STATS_DL` shows `SILENT=0, PARTIAL=0, UNDERRUN_FRAMES=0, SKIPPED_FRAMES=0, SEND_FAIL=0`.
+- 42 ms is kawa's PipeWire block: `clock.force-quantum` is 2048 at 48 kHz (42.7 ms). With it set to 512 for a test the gaps became 31/32/42/74 ms, multiples of 10.7 ms. Restored to 2048.
+- kawa's own log (`wpctl set-log-level 4`, `spa.bluez5.source.sco`: "missing mSBC/LC3 packet") shows single downlink frames lost at about the same rate as the uplink (~0.7%), and each gap follows a cluster of 3-6 such losses within about a second. Sparse single losses give no gap. So the gap is kawa's receive buffer running dry after clustered packet loss; log level restored to 2.
+- Uplink for comparison (board receives): 0.75% bad frames, nearly all singles, concealed by the board; runs of 2+ are rare (one 10-frame run seen once).
+- kawa WiFi is on 5 GHz, so not its own 2.4 GHz traffic.
+- Correction to the previous entry: in-call beeps do go through `audio_processor_read` (the downlink pumps it), so the drain/hold/restart path is used in a call too; the in-call capture shows the fade-in.
+- Not done: reading the negotiated eSCO parameters (packet type, retransmission window) to see whether the ~0.7% frame loss itself can be reduced; a real headset was not tested.
+- Board reflashed with the committed build (14abcc7b); kawa restored.
