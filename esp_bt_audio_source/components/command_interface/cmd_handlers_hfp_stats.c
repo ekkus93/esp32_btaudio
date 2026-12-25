@@ -149,6 +149,9 @@ bool send_stats_lines(const bt_hfp_manager_stats_t *stats)
          stats->incoming.callback_overlap_rejections,
          stats->incoming.callback_last_us,
          stats->incoming.callback_max_us_lifetime);
+    SEND("STATS_RX5",
+         "CONCEALED_FRAMES=%" PRIu64,
+         stats->incoming.concealed_frames);
     SEND("STATS_I2S1",
          "START=%" PRIu64 ",STOP=%" PRIu64
          ",START_FAIL=%" PRIu64 ",STOP_TIMEOUT=%" PRIu64,

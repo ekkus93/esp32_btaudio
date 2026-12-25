@@ -43,6 +43,7 @@ idf_component_register(
         "bt_hfp_audio.c"
         "bt_hfp_downlink.c"
         "bt_hfp_msbc.c"
+        "bt_hfp_plc.c"
         "bt_hfp_audio_control.c"
         "bt_hfp_audio_control_i2s.c"
         "bt_hfp_audio_control_work.c"
@@ -76,3 +77,7 @@ if(CONFIG_BT_ENABLED AND NOT CONFIG_APP_NO_BLOBS)
     set_source_files_properties(bt_hfp_msbc.c PROPERTIES INCLUDE_DIRECTORIES
         "${bluedroid_dir}/external/sbc/decoder/include;${bluedroid_dir}/external/sbc/encoder/include;${bluedroid_dir}/common/include;${bluedroid_dir}/stack/include;${bluedroid_dir}/config/include;${bt_dir}/common/include;${bt_dir}/common/osi/include")
 endif()
+
+# bt_hfp_plc.c runs its search inside the Bluetooth audio callback, which has
+# a 2 ms budget. The project default (-Og) leaves its loops unoptimised.
+set_source_files_properties(bt_hfp_plc.c PROPERTIES COMPILE_OPTIONS "-O2")

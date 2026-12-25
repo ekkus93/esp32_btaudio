@@ -147,7 +147,8 @@ static void map_incoming(bt_hfp_manager_incoming_stats_t *out,
     COPY(stale_handle_frames); COPY(stale_handle_bytes); COPY(bad_frames);
     COPY(bad_bytes); COPY(unsupported_codec_frames);
     COPY(unsupported_codec_bytes); COPY(ring_rejected_frames);
-    COPY(ring_rejected_bytes); COPY(callback_over_budget);
+    COPY(ring_rejected_bytes); COPY(concealed_frames);
+    COPY(callback_over_budget);
     COPY(callback_overlap_rejections); COPY(callback_last_us);
 #undef COPY
     out->callback_max_us_lifetime = in->callback_max_us;
@@ -268,6 +269,7 @@ static bool counters_regressed(const bt_hfp_manager_stats_t *current,
         REG(incoming, unsupported_codec_bytes) ||
         REG(incoming, ring_rejected_frames) ||
         REG(incoming, ring_rejected_bytes) ||
+        REG(incoming, concealed_frames) ||
         REG(incoming, callback_over_budget) ||
         REG(incoming, callback_overlap_rejections) ||
         REG(incoming, callback_max_us_lifetime) ||
@@ -330,7 +332,8 @@ static void subtract_baseline(bt_hfp_manager_stats_t *current,
     SUB(incoming, stale_handle_bytes); SUB(incoming, bad_frames);
     SUB(incoming, bad_bytes); SUB(incoming, unsupported_codec_frames);
     SUB(incoming, unsupported_codec_bytes); SUB(incoming, ring_rejected_frames);
-    SUB(incoming, ring_rejected_bytes); SUB(incoming, callback_over_budget);
+    SUB(incoming, ring_rejected_bytes); SUB(incoming, concealed_frames);
+    SUB(incoming, callback_over_budget);
     SUB(incoming, callback_overlap_rejections);
 
     SUB(i2s, start_calls); SUB(i2s, stop_calls); SUB(i2s, start_failures);

@@ -75,6 +75,8 @@ typedef struct {
     uint64_t unsupported_codec_bytes;
     uint64_t ring_rejected_frames;
     uint64_t ring_rejected_bytes;
+    /* Lost mSBC frames replaced by concealment audio (bt_hfp_plc). */
+    uint64_t concealed_frames;
     uint64_t callback_over_budget;
     uint32_t callback_overlap_rejections;
     uint32_t callback_last_us;

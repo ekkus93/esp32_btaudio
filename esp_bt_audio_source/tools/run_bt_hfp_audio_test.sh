@@ -48,6 +48,7 @@ common_flags=(
         "${module_object}" \
         "${project_dir}/components/platform_shim/platform_sync_host.c" \
         "${project_dir}/components/bt_manager/bt_hfp_msbc.c" \
+        "${project_dir}/components/bt_manager/bt_hfp_plc.c" \
         "${test_dir}/mocks/bt_hfp_audio_i2s_stub.c" \
         "${test_dir}/test_bt_hfp_audio_cases.c" \
         "${test_dir}/test_bt_hfp_audio_concurrency.c" \

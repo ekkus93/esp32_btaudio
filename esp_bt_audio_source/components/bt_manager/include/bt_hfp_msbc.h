@@ -49,6 +49,11 @@ bool bt_hfp_msbc_decode(const uint8_t *frame, size_t frame_bytes,
 
 /* Encode exactly BT_HFP_MSBC_FRAME_SAMPLES samples into
  * BT_HFP_MSBC_FRAME_BYTES bytes. Never blocks or allocates. */
+/* Run the all-zero mSBC frame through the decoder. Used in place of a lost
+ * frame: it keeps the decoder's filter state moving and gives the tail the
+ * concealment (bt_hfp_plc) blends from. */
+bool bt_hfp_msbc_decode_zero_frame(int16_t *pcm_out);
+
 bool bt_hfp_msbc_encode(const int16_t *pcm, uint8_t *frame_out);
 
 #ifdef __cplusplus

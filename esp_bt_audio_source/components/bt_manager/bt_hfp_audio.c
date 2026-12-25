@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "bt_hfp_msbc.h"
+#include "bt_hfp_plc.h"
 #include "bt_hfp_downlink.h"
 #include "hfp_i2s_output.h"
 #include "platform_sync.h"
@@ -66,6 +67,7 @@ typedef struct {
     bt_hfp_audio_counter64_t unsupported_codec_bytes;
     bt_hfp_audio_counter64_t ring_rejected_frames;
     bt_hfp_audio_counter64_t ring_rejected_bytes;
+    bt_hfp_audio_counter64_t concealed_frames;
 #ifdef UNIT_TEST
     bt_hfp_audio_platform_ops_t test_ops;
     bool test_ops_set;
@@ -91,6 +93,10 @@ static bt_hfp_audio_counter64_t s_callback_over_budget_lifetime = {
  * no allocation, wait, log, I2S call, or retry loop occurs on rejection. */
 static atomic_flag s_callback_gate = ATOMIC_FLAG_INIT;
 static atomic_uint s_callback_overlap_rejections = 0U;
+
+/* Concealment state for the mSBC uplink. Touched only inside the callback
+ * gate, and reset at activation while the gate is closed to new audio. */
+static bt_hfp_plc_t s_msbc_plc;
 
 static void counter64_init(bt_hfp_audio_counter64_t *counter)
 {
@@ -162,6 +168,7 @@ static void counters_init(void)
     INIT_COUNTER(unsupported_codec_bytes);
     INIT_COUNTER(ring_rejected_frames);
     INIT_COUNTER(ring_rejected_bytes);
+    INIT_COUNTER(concealed_frames);
 #undef INIT_COUNTER
 }
 
@@ -388,6 +395,7 @@ esp_err_t bt_hfp_audio_apply_duplex_state(
     if (codec == BT_HFP_CODEC_MSBC) {
         /* The gate is closed (profile_stopping above), so no callback is
          * decoding while the filter state is cleared. */
+        bt_hfp_plc_reset(&s_msbc_plc);
         err = bt_hfp_msbc_decoder_reset();
         if (err != ESP_OK) {
             counter64_add(&s_audio.activation_failures, 1U);
@@ -473,6 +481,36 @@ static void record_drop(bt_hfp_audio_counter64_t *frame_counter,
     counter64_add(&s_audio.dropped_bytes, bytes);
 }
 
+/* A callback that brought no usable mSBC frame is still 7.5 ms of the call.
+ * Fill it with concealment audio so the mic output does not gap. The session
+ * is re-checked here because this is reached from the early reject paths too;
+ * for any other codec, handle or state it does nothing. */
+static void conceal_msbc_gap(uint16_t sync_conn_handle)
+{
+    if (!atomic_load_explicit(&s_audio.accepting_incoming,
+                              memory_order_acquire)) {
+        return;
+    }
+    uint32_t generation = atomic_load_explicit(&s_audio.generation,
+                                               memory_order_acquire);
+    if (generation == 0U ||
+        sync_conn_handle != atomic_load_explicit(&s_audio.sync_conn_handle,
+                                                 memory_order_acquire) ||
+        atomic_load_explicit(&s_audio.codec, memory_order_acquire) !=
+            (unsigned)BT_HFP_CODEC_MSBC) {
+        return;
+    }
+
+    /* The decoder's answer to the zero frame doubles as the output buffer. */
+    int16_t pcm[BT_HFP_MSBC_FRAME_SAMPLES];
+    if (!bt_hfp_msbc_decode_zero_frame(pcm)) memset(pcm, 0, sizeof(pcm));
+    if (!bt_hfp_plc_bad_frame(&s_msbc_plc, pcm, pcm)) return;
+    if (hfp_i2s_output_push_pcm16k(pcm, BT_HFP_MSBC_FRAME_SAMPLES,
+                                   generation)) {
+        counter64_add(&s_audio.concealed_frames, 1U);
+    }
+}
+
 static void process_incoming(uint16_t sync_conn_handle,
                              const uint8_t *data,
                              size_t data_len,
@@ -486,6 +524,7 @@ static void process_incoming(uint16_t sync_conn_handle,
     if (data == NULL || data_len == 0U || data_len > buffer_capacity ||
         data_len > HFP_I2S_CVSD_MAX_INPUT_SAMPLES * sizeof(int16_t)) {
         record_drop(&s_audio.invalid_frames, &s_audio.invalid_bytes, data_len);
+        conceal_msbc_gap(sync_conn_handle);
         goto out;
     }
 
@@ -525,10 +564,12 @@ static void process_incoming(uint16_t sync_conn_handle,
             : (!bad_frame && (data_len < BT_HFP_MSBC_FRAME_BYTES ||
                               data_len > BT_HFP_MSBC_RX_MAX_BYTES))) {
         record_drop(&s_audio.invalid_frames, &s_audio.invalid_bytes, data_len);
+        conceal_msbc_gap(sync_conn_handle);
         goto out;
     }
     if (bad_frame) {
         record_drop(&s_audio.bad_frames, &s_audio.bad_bytes, data_len);
+        conceal_msbc_gap(sync_conn_handle);
         goto out;
     }
 
@@ -546,8 +587,10 @@ static void process_incoming(uint16_t sync_conn_handle,
             !bt_hfp_msbc_decode(frame, BT_HFP_MSBC_FRAME_BYTES, pcm)) {
             /* The baseband passed it, the decoder did not: corrupt payload. */
             record_drop(&s_audio.bad_frames, &s_audio.bad_bytes, data_len);
+            conceal_msbc_gap(sync_conn_handle);
             goto out;
         }
+        bt_hfp_plc_good_frame(&s_msbc_plc, pcm, pcm);
         queued = hfp_i2s_output_push_pcm16k(pcm, BT_HFP_MSBC_FRAME_SAMPLES,
                                             generation);
     }
@@ -677,6 +720,7 @@ esp_err_t bt_hfp_audio_get_snapshot(bt_hfp_audio_snapshot_t *out)
     READ_COUNTER(unsupported_codec_bytes);
     READ_COUNTER(ring_rejected_frames);
     READ_COUNTER(ring_rejected_bytes);
+    READ_COUNTER(concealed_frames);
 #undef READ_COUNTER
     if (!counter64_read(&s_callback_over_budget_lifetime,
                         &out->callback_over_budget)) {

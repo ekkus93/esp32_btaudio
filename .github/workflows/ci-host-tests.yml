@@ -72,6 +72,9 @@ jobs:
       - name: Run HFP I2S output sanitizer tests
         run: bash esp_bt_audio_source/tools/run_hfp_i2s_output_test.sh
 
+      - name: Run HFP mSBC loss concealment sanitizer tests
+        run: bash esp_bt_audio_source/tools/run_bt_hfp_plc_test.sh
+
       - name: Run HFP incoming audio sanitizer tests
         run: bash esp_bt_audio_source/tools/run_bt_hfp_audio_test.sh
 

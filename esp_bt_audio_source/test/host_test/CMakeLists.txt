@@ -1291,6 +1291,7 @@ add_executable(test_bt_hfp_audio test_bt_hfp_audio.c
     test_bt_hfp_audio_lifetime.c
     ../../components/bt_manager/bt_hfp_audio.c
     ../../components/bt_manager/bt_hfp_msbc.c
+    ../../components/bt_manager/bt_hfp_plc.c
     mocks/bt_hfp_audio_i2s_stub.c)
 target_link_libraries(test_bt_hfp_audio unity util_safe_host platform_shim_host)
 target_compile_definitions(test_bt_hfp_audio PRIVATE UNIT_TEST)
@@ -1458,6 +1459,13 @@ add_executable(test_hfp_voice_convert test_hfp_voice_convert.c
 target_link_libraries(test_hfp_voice_convert unity util_safe_host platform_shim_host)
 target_compile_definitions(test_hfp_voice_convert PRIVATE UNIT_TEST)
 add_test(NAME test_hfp_voice_convert COMMAND $<TARGET_FILE:test_hfp_voice_convert>)
+
+# mSBC packet-loss concealment (FD-21)
+add_executable(test_bt_hfp_plc test_bt_hfp_plc.c
+    ../../components/bt_manager/bt_hfp_plc.c)
+target_link_libraries(test_bt_hfp_plc unity m)
+target_compile_definitions(test_bt_hfp_plc PRIVATE UNIT_TEST)
+add_test(NAME test_bt_hfp_plc COMMAND $<TARGET_FILE:test_bt_hfp_plc>)
 
 # HFP downlink voice tap and frame supply (FD-18/FD-19)
 add_executable(test_hfp_downlink test_hfp_downlink.c
