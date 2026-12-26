@@ -41,6 +41,8 @@ typedef enum {
     ESP_BT_GAP_PIN_REQ_EVT,                          /*!< PIN code request */
     ESP_BT_GAP_CFM_REQ_EVT,                          /*!< SSP confirmation request */
     ESP_BT_GAP_AUTH_CMPL_EVT,                        /*!< Authentication complete */
+    ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT,               /*!< ACL connection complete */
+    ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT,            /*!< ACL disconnection complete */
     ESP_BT_GAP_EVT_MAX,
 } esp_bt_gap_cb_event_t;
 
@@ -51,8 +53,18 @@ typedef struct {
     int len;
 } esp_bt_gap_dev_prop_t;
 
-typedef struct {
+typedef union {
     uint8_t dummy;
+    struct {
+        esp_bt_status_t stat;
+        uint16_t handle;
+        esp_bd_addr_t bda;
+    } acl_conn_cmpl_stat;
+    struct {
+        esp_bt_status_t reason;
+        uint16_t handle;
+        esp_bd_addr_t bda;
+    } acl_disconn_cmpl_stat;
 } esp_bt_gap_cb_param_t;
 
 /* Forward declaration of callback type */

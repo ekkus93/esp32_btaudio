@@ -166,6 +166,11 @@ void bt_events_handle_a2dp_connection(const esp_a2d_cb_param_t *param) {
 
         esp_bd_addr_t tmp_addr = {0};
         safe_memcpy(tmp_addr, sizeof(tmp_addr), param->conn_stat.remote_bda, sizeof(tmp_addr));
+        /* No stream without the profile, with or without a stop event. If
+         * the ACL stays up (HFP may still use it) it may sniff again once
+         * nothing else needs it awake. */
+        bt_link_set_sniff_allowed(tmp_addr, BT_LINK_ACTIVE_FOR_A2DP_AUDIO,
+                                  true, "A2DP closed");
         bt_connection_state_cb(param->conn_stat.state, tmp_addr);
         bt_pairing_handle_connection_failed(tmp_addr);
     }

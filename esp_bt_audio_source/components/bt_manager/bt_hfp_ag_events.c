@@ -390,6 +390,13 @@ static void production_event_callback(esp_hf_cb_event_t event,
         bda_to_string(param->conn_stat.remote_bda, peer);
         if (param->conn_stat.state == ESP_HF_CONNECTION_STATE_SLC_CONNECTED) {
             bt_link_request_central_role(param->conn_stat.remote_bda, "HFP SLC");
+        } else if (param->conn_stat.state ==
+                   ESP_HF_CONNECTION_STATE_DISCONNECTED) {
+            /* No call audio without the profile, whether or not an audio
+             * disconnect was reported first. */
+            bt_link_set_sniff_allowed(param->conn_stat.remote_bda,
+                                      BT_LINK_ACTIVE_FOR_HFP_AUDIO, true,
+                                      "HFP closed");
         }
         note_connection_for_codec(param->conn_stat.state);
         bt_hfp_ag_handle_connection_state(

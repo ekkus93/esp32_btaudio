@@ -93,6 +93,7 @@ set(BT_MANAGER_CORE_SOURCES
     ../../components/bt_manager/bt_scan.c
     ../../components/bt_manager/bt_connection.c
     ../../components/bt_manager/bt_events_gap.c
+    ../../components/bt_manager/bt_link_sniff.c
     ../../components/bt_manager/bt_events_a2dp.c
     ../../components/bt_manager/bt_events_a2dp_binding.c
     ../../components/bt_manager/bt_events_a2dp_data.c
@@ -908,6 +909,22 @@ target_compile_definitions(test_bt_reconnect_routing PRIVATE UNIT_TEST CONFIG_BT
 target_link_libraries(test_bt_reconnect_routing unity util_safe_host platform_shim_host)
 add_test(NAME test_bt_reconnect_routing COMMAND $<TARGET_FILE:test_bt_reconnect_routing>)
 
+# PR #5 review R5: sniff-policy reasons belong to one ACL. Real reason
+# tracking (bt_link_sniff.c) behind the production A2DP and GAP callbacks,
+# with a spy where the Bluedroid link policy call would be.
+add_executable(test_bt_link_sniff
+    test_bt_link_sniff.c
+    ${BT_MANAGER_CORE_SOURCES}
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/fake_log.c)
+target_include_directories(test_bt_link_sniff PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager
+)
+target_compile_definitions(test_bt_link_sniff PRIVATE UNIT_TEST CONFIG_BT_MOCK_TESTING=1)
+target_link_libraries(test_bt_link_sniff unity util_safe_host platform_shim_host)
+add_test(NAME test_bt_link_sniff COMMAND $<TARGET_FILE:test_bt_link_sniff>)
+
 add_executable(test_bt_streaming_manager
     test_bt_streaming_manager.c
     ../../components/bt_manager/bt_streaming_manager.c
@@ -1075,6 +1092,7 @@ add_executable(test_autoconnect
     ../../components/bt_manager/bt_pairing_store.c
     ../../components/bt_manager/bt_scan.c
     ../../components/bt_manager/bt_events_gap.c
+    ../../components/bt_manager/bt_link_sniff.c
     ../../components/bt_manager/bt_events_a2dp.c
     ../../components/bt_manager/bt_events_a2dp_binding.c
     ../../components/bt_manager/bt_events_a2dp_data.c
@@ -1142,6 +1160,7 @@ set(A2DP_STABILIZATION_MANAGER_SOURCES
     ../../components/bt_manager/bt_scan.c
     ../../components/bt_manager/bt_connection.c
     ../../components/bt_manager/bt_events_gap.c
+    ../../components/bt_manager/bt_link_sniff.c
     ../../components/bt_manager/bt_events_a2dp.c
     ../../components/bt_manager/bt_events_a2dp_binding.c
     ../../components/bt_manager/bt_events_a2dp_data.c
@@ -1300,6 +1319,7 @@ add_executable(test_bt_hfp_ag test_bt_hfp_ag.c
     test_bt_hfp_ag_fd10_cases.c
     ../../components/bt_manager/bt_hfp_ag_lifecycle.c
     ../../components/bt_manager/bt_hfp_ag_events.c
+    ../../components/bt_manager/bt_link_sniff.c
     ../../components/bt_manager/bt_hfp_manager_fd16.c
     ../../components/bt_manager/bt_duplex_policy.c
     ../../components/bt_manager/bt_duplex_state_core.c

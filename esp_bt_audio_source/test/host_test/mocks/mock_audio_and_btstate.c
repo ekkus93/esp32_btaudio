@@ -379,6 +379,16 @@ __attribute__((weak)) void bt_hfp_ag_force_cleanup_after_stack_shutdown(void) {
 __attribute__((weak)) void bt_duplex_state_deinit(void) {
 }
 
+/* bt_events_gap.c routes ACL events here; weak, so a test that links the real
+ * bt_connection_manager.c gets the real ones. */
+__attribute__((weak)) void bt_connection_manager_note_acl_connected(const uint8_t bda[6]) {
+    (void)bda;
+}
+
+__attribute__((weak)) void bt_connection_manager_note_acl_disconnected(const uint8_t bda[6]) {
+    (void)bda;
+}
+
 /* Capture forwarded callbacks from bt_manager when host builds supply them.
  * Weak, so a test that links the real bt_connection_manager.c gets the real
  * handlers behind the production event routing. */

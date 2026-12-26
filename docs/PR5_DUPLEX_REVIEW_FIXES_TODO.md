@@ -58,10 +58,12 @@ Evidence (host only; hardware check still open below): new `audio_processor_read
 
 [ACL lifecycle rules](PR5_DUPLEX_REVIEW_FIXES_SPEC.md#r5)
 
-- [ ] Introduce a host spy for Bluedroid policy calls that exercises the real reason tracking in `bt_link_role.c`.
-- [ ] Drive STARTED → abrupt ACL loss → same-MAC reconnect → STARTED without a SUSPEND. Assert two sniff-disable calls across the two ACLs.
-- [ ] Route matching ACL teardown from `bt_events_gap.c` to the policy cache. Clear the relevant reason when only A2DP or HFP disconnects and the ACL remains live.
-- [ ] Test duplicate STARTED, both orders of overlapping A2DP/HFP stops, unrelated ACL loss and a stale terminal event. Verify sniff is enabled only after the final active reason clears on a live link.
+- [x] Introduce a host spy for Bluedroid policy calls that exercises the real reason tracking in `bt_link_role.c`.
+- [x] Drive STARTED → abrupt ACL loss → same-MAC reconnect → STARTED without a SUSPEND. Assert two sniff-disable calls across the two ACLs.
+- [x] Route matching ACL teardown from `bt_events_gap.c` to the policy cache. Clear the relevant reason when only A2DP or HFP disconnects and the ACL remains live.
+- [x] Test duplicate STARTED, both orders of overlapping A2DP/HFP stops, unrelated ACL loss and a stale terminal event. Verify sniff is enabled only after the final active reason clears on a live link.
+
+Evidence (host only; hardware check still open below): the reason tracking moved out of `bt_link_role.c`, which only builds with the real stack, into `bt_link_sniff.c`, which every build compiles; `bt_link_role.c` keeps the one Bluedroid policy call. The remembered reasons now belong to one ACL: `bt_events_gap.c` voids them on ACL up and ACL down for the matching address (its ACL routing is now compiled for the host too). A2DP and HFP profile disconnects give their reason back, so a profile that closes on a live ACL no longer leaves sniff blocked. A stop for a link that is not the tracked one is ignored; before, it replaced the tracked link and left its policy blocked. `test_bt_link_sniff.c` (14 cases) puts a spy where the policy call is and drives the production A2DP and GAP callbacks: STARTED, ACL loss with no SUSPEND, same-MAC reconnect, STARTED gives two sniff-disable calls; duplicate STARTED gives one; both orders of overlapping stops enable sniff only after the last reason; unrelated ACL events, another device's stop, a failed ACL attempt and late stops change nothing. With the ACL reset removed, 3 cases fail, the reviewed one among them. Host suite 107/107, sanitizer scripts pass, production and Unity images build, `sdkconfig` unchanged. Limit: the HFP event callback exists only in device builds, so the HFP reason enters the test through the same tracker call that callback makes, not through the callback. The R3 gap noted above is closed by this change: `test_bt_reconnect_routing.c` now also sends an ACL event through the GAP callback into the real connection manager.
 
 ## R6 — Bound retries without losing takeover opportunities · Medium
 

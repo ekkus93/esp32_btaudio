@@ -1,5 +1,27 @@
 #include "bt_events_gap.h"
 
+#include "bt_link_role.h"
+#include "bt_manager.h"
+
+/* ACL links coming and going. Compiled for host tests too, so the routing
+ * they exercise is the routing the device runs. */
+static void handle_acl_event(esp_bt_gap_cb_event_t event,
+                             esp_bt_gap_cb_param_t *param)
+{
+    if (param == NULL) return;
+    if (event == ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT) {
+        if (param->acl_conn_cmpl_stat.stat != ESP_BT_STATUS_SUCCESS) return;
+        /* A new link: nothing remembered for an earlier one applies. */
+        bt_link_note_acl_changed(param->acl_conn_cmpl_stat.bda);
+        bt_connection_manager_note_acl_connected(
+            param->acl_conn_cmpl_stat.bda);
+    } else if (event == ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT) {
+        bt_link_note_acl_changed(param->acl_disconn_cmpl_stat.bda);
+        bt_connection_manager_note_acl_disconnected(
+            param->acl_disconn_cmpl_stat.bda);
+    }
+}
+
 #ifdef ESP_PLATFORM
 #include "esp_log.h"
 #include "bt_pairing_store.h"
@@ -49,15 +71,8 @@ void bt_events_gap_callback(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *
         }
 
         case ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT:
-            if (param->acl_conn_cmpl_stat.stat == ESP_BT_STATUS_SUCCESS) {
-                bt_connection_manager_note_acl_connected(
-                    param->acl_conn_cmpl_stat.bda);
-            }
-            break;
-
         case ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT:
-            bt_connection_manager_note_acl_disconnected(
-                param->acl_disconn_cmpl_stat.bda);
+            handle_acl_event(event, param);
             break;
 
         default:
@@ -67,11 +82,12 @@ void bt_events_gap_callback(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *
 
 #elif defined(UNIT_TEST)
 
-// Stub implementation for unit tests - just accepts events without crashing
+// Unit tests: only the ACL routing above; the rest needs the stack
 void bt_events_gap_callback(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *param) {
-    (void)event;
-    (void)param;
-    // No-op for unit tests
+    if (event == ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT ||
+        event == ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT) {
+        handle_acl_event(event, param);
+    }
 }
 
 #endif // ESP_PLATFORM

@@ -498,3 +498,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Moved, behaviour unchanged, to make them host-testable: alert-to-health mapping -> `bt_hfp_downlink_alert.c`; STATS_DL5 text -> `hfp_downlink_format_underrun_stats()`.
 - New `test_hfp_downlink_starvation` (17 cases, real read path + rings + converter + duplex state). Old behaviour reproduced: 10/17 fail with the pump on the padded read. Host 106/106, ASan/UBSan clean on the new test, both images build, sdkconfig unchanged. Not yet run on hardware.
 - Side effect to watch on hardware: with playback starved, the peer now gets explicit silent frames flagged as underruns (same audio as before, different counters), and HFP health goes DEGRADED after 150 ms of it.
+
+## 2026-12-26T07:44:59Z - Claude Fable 5.2 - PR #5 review fixes: R5 (sniff policy reasons scoped to one ACL)
+
+- Sniff-block reasons were cached by MAC in device-only `bt_link_role.c`; a streaming link lost without SUSPEND left the cache set, so the same headset's next STARTED skipped the policy call on its new ACL.
+- New `bt_link_sniff.c` (all builds) owns the reasons; `bt_link_role.c` keeps only `bt_link_policy_set_sniff()` (the Bluedroid call). `bt_link_note_acl_changed()` is called from `bt_events_gap.c` on ACL up/down. A2DP DISCONNECTED and HFP SLC DISCONNECTED give their reason back.
+- Also fixed on the way: an "allowed" for a different address used to replace the tracked peer, leaving the streaming link's policy blocked for good.
+- `bt_events_gap.c` ACL routing is now host-compiled (host GAP mock gained the two ACL events; weak ACL mocks in `mock_audio_and_btstate.c`). `test_bt_link_sniff` (14) and one more routing case. `test/host_test/a2dp_binding_lifecycle/CMakeLists.txt` has its own source list and needed the new file.
+- Host 107/107, sanitizer scripts pass, both images build, sdkconfig unchanged. Not yet run on hardware. New on-device behaviour to confirm: a sniff-enable policy call when A2DP closes while the ACL stays up.

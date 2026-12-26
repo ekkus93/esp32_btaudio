@@ -8,6 +8,7 @@
 #include "bt_manager.h"
 #include "bt_manager_internal.h"
 #include "bt_events_a2dp.h"
+#include "bt_events_gap.h"
 #include "bt_reconnect_ops.h"
 #include "mock_a2dp.h"
 #include "mock_avrc.h"
@@ -152,11 +153,32 @@ void test_explicit_disconnect_through_the_command_path_is_final(void)
     TEST_ASSERT_FALSE(fake_reconnect_timer_armed());
 }
 
+/* The GAP callback's ACL routing is compiled for the host since R5, so the
+ * path a second device takes into the manager is the production one. */
+void test_another_devices_acl_through_the_gap_callback_ends_the_wait(void)
+{
+    static const uint8_t OTHER[6] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE);
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE);
+    TEST_ASSERT_TRUE(fake_reconnect_timer_armed());
+
+    esp_bt_gap_cb_param_t param;
+    memset(&param, 0, sizeof(param));
+    param.acl_conn_cmpl_stat.stat = ESP_BT_STATUS_SUCCESS;
+    memcpy(param.acl_conn_cmpl_stat.bda, OTHER, 6U);
+    bt_events_gap_callback(ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT, &param);
+    (void)fake_reconnect_settle();
+
+    TEST_ASSERT_FALSE(fake_reconnect_timer_armed());
+    TEST_ASSERT_EQUAL_size_t(0U, fake_reconnect_opens_to(HEADSET_MAC));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_loss_through_the_production_handler_starts_a_bounded_round);
     RUN_TEST(test_reconnection_through_the_production_handler_resets_the_round);
     RUN_TEST(test_explicit_disconnect_through_the_command_path_is_final);
+    RUN_TEST(test_another_devices_acl_through_the_gap_callback_ends_the_wait);
     return UNITY_END();
 }
