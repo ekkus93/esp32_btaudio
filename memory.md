@@ -543,3 +543,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - The lint gate also covered `tools/rat/host.py` (46 findings; missed at first because a log grep did not match its path). Fixed in c96a8d56, same-syntax-tree check as the other two.
 - At c96a8d56 the pull_request runs pass: BT host tests (lint gate, Python tests, full ctest, sanitizers), device build with the Unity image step, S3 job. "BBGW I2S Source CI" still fails in setup (Python 3.9 not on the runner image); untouched.
 - TODO: CI item ticked. Only R2 (physical headset) remains open.
+
+## 2026-12-26T09:07:36Z - Claude Fable 5.2 - HFP profile no longer stuck after an SLC timeout
+
+- Cause (from serial_hw1 capture): HFP CONNECT, SLC watchdog fired at 10 s (state TIMED_OUT), ACL dropped 0.75 s later. `bt_hfp_connection_handle_event` treated every event after TIMED_OUT as stale and `begin_operation` refuses while TIMED_OUT, so the profile stayed CONNECTING and HFP CONNECT / HFP AUDIO START answered ESP_ERR_INVALID_STATE until reboot.
+- Fix in `bt_hfp_connection.c`: only a generation mismatch is stale. After a timeout the stack's report for the same peer and session is applied; DISCONNECTED or SLC_CONNECTED closes the operation (REJECTED/CONFIRMED). A progress report (CONNECTING) leaves it TIMED_OUT and still refusing.
+- Tests: 4 new cases in test_bt_hfp_connection.c (14 total; 3 fail on old code). ctest 107/107, run_bt_hfp_connection_test.sh passes, device + Unity builds clean, sdkconfig unchanged.
+- Hardware: flashed; 4 HFP disconnect/connect cycles with kawa fine. The >10 s SLC connect could not be reproduced (7 tries, Echo connected to kawa), so the timed-out path is not hardware-verified, and it is unproven that Bluedroid emits an HFP event in that case. No ACL-down hook was added for that.
+- Kawa opens the SLC itself about 3 s after A2DP connects when it has one stored.

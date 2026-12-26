@@ -585,8 +585,7 @@ esp_err_t bt_hfp_connection_handle_event(
 
     bt_duplex_snapshot_t duplex;
     if (bt_duplex_get_snapshot(&duplex) != ESP_OK ||
-        operation.generation != duplex.session_generation ||
-        operation.state == BT_HFP_OPERATION_TIMED_OUT) {
+        operation.generation != duplex.session_generation) {
         if (connection_lock() == ESP_OK) {
             s_connection.snapshot.stale_operation_events++;
             (void)connection_unlock(ESP_OK);
@@ -596,6 +595,12 @@ esp_err_t bt_hfp_connection_handle_event(
         return ESP_OK;
     }
 
+    /* A timed-out operation only means the answer was late. The stack is
+     * still the authority on the profile: its report for this peer and
+     * session is applied, and a settled state closes the operation so the
+     * next request is accepted. Discarding these reports left the profile
+     * at CONNECTING, and every later request refused, until a reboot. */
+    bool timed_out = operation.state == BT_HFP_OPERATION_TIMED_OUT;
     bool complete = false;
     bool rejected = false;
     if (operation.type == BT_HFP_OPERATION_CONNECT) {
@@ -603,6 +608,7 @@ esp_err_t bt_hfp_connection_handle_event(
         rejected = state == BT_HFP_AG_CONNECTION_DISCONNECTED;
     } else {
         complete = state == BT_HFP_AG_CONNECTION_DISCONNECTED;
+        rejected = timed_out && state == BT_HFP_AG_CONNECTION_SLC_CONNECTED;
     }
 
     if (complete || rejected) {
