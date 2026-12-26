@@ -155,12 +155,15 @@ bt_err_t bt_stop_audio(void) {
      * but fragmentation or internal-heap scarcity causes later allocations
      * (inside the BT stack/codec) to fail. */
     {
-        /* Measured on a WROOM-32 (no PSRAM) with HFP AG enabled, IDF 6.1:
-         * about 62 KiB is free after boot and 50-56 KiB with A2DP connected,
-         * and starting the stream costs about 20 KiB. The earlier 64 KiB /
-         * 32 KiB limits predate HFP and could never be met, so streaming
-         * never started. These limits leave about 12 KiB after the start. */
-        const size_t DRAM_THRESHOLD = 32 * 1024; /* require >32KiB total free */
+        /* Measured on a WROOM-32 (no PSRAM) with HFP AG and mSBC, IDF 6.1:
+         * about 41 KiB of DRAM is free after boot, about 38 KiB with a peer
+         * connected, and about 27 KiB once the stream runs, so the start
+         * costs about 10 KiB. A 32 KiB limit sat only 6 KiB under the usual
+         * figure: a few KiB still held for a link that was going away
+         * refused the start after a headset switch (32,604 bytes free).
+         * 24 KiB leaves about 14 KiB after the start. While streaming, the
+         * heap is protected by the reserve in the A2DP data callback. */
+        const size_t DRAM_THRESHOLD = 24 * 1024; /* require >24KiB total free */
         const size_t LARGEST_REQUIRED = 16 * 1024; /* require a 16KiB contiguous block */
         const size_t INTERNAL_REQUIRED = 8 * 1024; /* prefer >=8KiB internal-capable */
 

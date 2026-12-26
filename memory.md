@@ -561,3 +561,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Not changed: `bt_start_audio` low-memory gate (32 KiB free required; idle-connected free is ~38 KB) and START reporting success while the stream stays stopped after a refused auto-start.
 - Other numbers: static DRAM 83.5 KB (.bss 59.6, .data 23.9; libbt 33.4 KB, audio_processor 13.7 KB, bt_manager 10 KB); MEM's INTERNAL minus DRAM (~30 KB) is IRAM-only heap that byte-addressed allocations cannot use.
 - Tools: `$SP/mempoll.py` (poll MEM / report lows between events), `$SP/heaprun`. Resolving an address from an older flashed build: build that commit in a `git worktree` and run addr2line on its ELF (text addresses matched).
+
+## 2026-12-26T10:12:10Z - Claude Fable 5.2 - A2DP start gate lowered from 32 KiB to 24 KiB
+
+- `bt_start_audio` (bt_manager_ops.c) now requires > 24 KiB free DRAM (was 32 KiB); the 16 KiB largest-block and 8 KiB internal checks are unchanged. User decision. Comment updated with current figures: ~41 KiB free after boot, ~38 KiB connected, ~27 KiB streaming.
+- Device-only code, no host test. Device + Unity builds clean, sdkconfig unchanged. On hardware: auto-start after connect works; no "low memory" refusal in two boots.
+- Not shown: the original failure (start refused after a takeover at 32,604 free). In the one takeover run on this build arisu did not accept the board's connection, so no start was attempted there.
+- This boot's MIN_FREE was 7,972 with the feed hold engaged twice: the 12 KiB reserve is checked after the packet's own buffer is taken and other stack allocations still land on top, so the floor is lower than 12 KiB.
