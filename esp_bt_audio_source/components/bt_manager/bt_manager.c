@@ -1,5 +1,6 @@
 #include "bt_hfp_downlink.h"
 #include "bt_manager.h"
+#include "bt_link_role.h"
 #include "bt_manager_internal.h"
 #include "platform_memory.h"
 /* CODE_REVIEW8 P2: Need bt_manager_status_t but skip duplicate bt_device_t */
@@ -357,6 +358,7 @@ MAYBE_WEAK bt_err_t bt_manager_init(const bt_manager_init_t* config) {
         goto fail;
     }
     bluedroid_enabled = true;
+    bt_link_keep_central_role();
 
     ret = esp_bt_gap_set_device_name(config->device_name);
     if (ret != ESP_OK) {

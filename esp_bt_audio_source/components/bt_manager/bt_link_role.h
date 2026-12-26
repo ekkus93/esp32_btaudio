@@ -74,6 +74,9 @@ void bt_link_drop_forgotten_acl(const uint8_t *remote_bda);
  * this device is currently the peripheral. No-op when already central or when
  * there is no link. tag names the caller in the log line. */
 void bt_link_request_central_role(const uint8_t *remote_bda, const char *tag);
+/* Take the central role on every link from its start; see bt_link_role.c.
+ * Once, after the stack is enabled. */
+void bt_link_keep_central_role(void);
 
 /* The one place that touches Bluedroid's link policy (bt_link_role.c). */
 void bt_link_policy_set_sniff(const uint8_t *remote_bda, bool allowed);
@@ -84,6 +87,7 @@ static inline void bt_link_request_central_role(const uint8_t *remote_bda,
     (void)remote_bda;
     (void)tag;
 }
+static inline void bt_link_keep_central_role(void) {}
 static inline void bt_link_drop_forgotten_acl(const uint8_t *remote_bda)
 {
     (void)remote_bda;

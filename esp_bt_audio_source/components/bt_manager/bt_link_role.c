@@ -71,6 +71,44 @@ void bt_link_request_central_role(const uint8_t *remote_bda, const char *tag)
              tag != NULL ? tag : "?", (unsigned)status);
 }
 
+/* Stack-internal: the role Bluedroid takes and what it lets a peer do. */
+extern uint8_t L2CA_SetDesireRole(uint8_t new_role);
+extern void bta_sys_clear_default_policy(uint8_t id, uint8_t policy);
+#define BT_LINK_L2CAP_DISALLOW_SWITCH 0x40U   /* L2CAP_ROLE_DISALLOW_SWITCH */
+#define BT_LINK_POLICY_ROLE_SWITCH 0x01U      /* HCI_ENABLE_MASTER_SLAVE_SWITCH */
+#define BT_LINK_POLICY_OWNER 5U               /* BTA_ID_AG: AV restores its own bit */
+
+/* Be the ACL central from the start of every link, so that no role switch
+ * has to be asked for afterwards.
+ *
+ * Asking afterwards is what lost links: a BlueZ computer took the central
+ * role on every link, left the request to switch back unanswered, and the
+ * controller dropped the link when the 30 s LMP timeout ran out (reason
+ * 0x24), 30 s after every first connection since boot. The five reconnect
+ * attempts that followed then failed as well.
+ *
+ * Three settings, made once when the stack is up:
+ *  - links this device opens do not offer the peer a role switch;
+ *  - links a peer opens are accepted as central (the switch is part of the
+ *    connection setup, which that computer does answer);
+ *  - role switch is off in the default link policy, so a peer cannot take
+ *    the role later.
+ *
+ * With the last one the controller also refuses this device's own switch
+ * command ("command disallowed"), so bt_link_request_central_role() above
+ * no longer opens an LMP request. It stays for the one case left, a peer
+ * that refuses the switch while connecting in: the refusal is immediate and
+ * the link stays up with this device as peripheral.
+ *
+ * Call once, after esp_bluedroid_enable(). */
+void bt_link_keep_central_role(void)
+{
+    (void)L2CA_SetDesireRole(BT_LINK_L2CAP_DISALLOW_SWITCH);
+    (void)L2CA_SetDesireRole(BT_LINK_ROLE_CENTRAL);
+    bta_sys_clear_default_policy(BT_LINK_POLICY_OWNER,
+                                 BT_LINK_POLICY_ROLE_SWITCH);
+}
+
 /* More stack-internal calls: ESP-IDF 6.1 has no public way to ask whether an
  * ACL exists or to disconnect one by handle. */
 extern uint8_t BTM_IsAclConnectionUp(uint8_t *remote_bda, uint8_t transport);

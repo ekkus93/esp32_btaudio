@@ -646,3 +646,14 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Hardware: 5 plain boots connected on the first open. With kawa's adapter off at boot, open 1 failed after 5.1 s and attempt 2/5 connected after the adapter came back. Three `collide1` trials: the board's first page won every time, so a real both-fail collision was not reproduced with this build.
 - Seen again, older than this change (same pattern in `serial_a2dp_stuck.log`): after a board-initiated connect kawa takes the central role, the role request stays unanswered, "A2DP start was not accepted (status 1)" at +15 s, link lost at +30 s (rsn 0x24), and then all five 2.56 s reconnect pages to kawa fail, leaving the board disconnected. A manual `CONNECT` then works and streams. Not fixed.
 - Rig: kawa's adapter was power-cycled four times (Echo dropped and came back). Board ends on this build, streaming to kawa after a manual CONNECT + START.
+
+## 2026-12-26T19:04:57Z - Claude Fable 5.2 - Board is ACL central from link start; 30 s first-link drop to kawa gone
+
+- Cause of the once-per-boot drop: kawa took the central role, the board's `BTM_SwitchRole` request went unanswered, controller dropped the link at the 30 s LMP timeout (rsn 0x24).
+- Fix: `bt_link_keep_central_role()` (`bt_link_role.c`), called in `bt_manager.c` right after `esp_bluedroid_enable()`: `L2CA_SetDesireRole(DISALLOW_SWITCH)`, `L2CA_SetDesireRole(MASTER)`, `bta_sys_clear_default_policy(BTA_ID_AG, role switch)`. All stack-internal symbols.
+- Hardware: 8 of 9 boot connects central on the first open and streaming at +48 s; kawa-opened connects central and streaming (fresh link once, hdl 0x80, role 0; twice over an ACL that was still up). No rsn 0x24 loss.
+- Boot 3 of 9 failed: own link up, dropped 0.4 s later with rsn 0x05, kawa connected in and left (0x13), remaining opens st 0x04. Manual CONNECT worked. Boot 8 showed an extra kawa-opened link dropped with rsn 0x05 while the board's link stayed. Not explained.
+- Side effect: with role switch off in the default policy the controller answers the board's own switch command with "command disallowed" (seen once, opcode 0x080b), so `bt_link_request_central_role` is now inert. One "Cmd Disallowed" for opcode 0x0c37 right after an accepted-as-central link came up.
+- Not tested: a call (HFP) with this build, any real headset. ctest 109/109, device + Unity builds clean, sdkconfig unchanged.
+- The user asked whether their "LG 1117" headset is visible: a 12 s scan from kawa showed no LG/HBS/Tone device; not in kawa's or the board's paired list.
+- Rig: board on this build streaming to kawa, HFP mode DISABLED, LAST_MAC was cleared once for a test and is set again by the later connects (boot auto-connect works).
