@@ -600,3 +600,13 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - The earlier "under 10% arrived as peripheral" result did not recur. The cause of the 4% periods was not found.
 - Found, not role related: one call takes MEM LARGEST from 21,504 to 12,800 bytes and it stays there after the call and after a disconnect (free DRAM recovers to about 27 KB). `bt_start_audio` needs a 16 KiB largest block, so music does not restart after a call: auto-start returns ESP_ERR_NO_MEM, and A2DP stayed REMOTE_SUSPENDED/STOPPED until a RESET. A manual `START` once answered "skipping start due to low memory" and once `OK|START|STARTED` with nothing started (the known open item). What keeps the block split was not looked into.
 - Rig: board reset, mode DISABLED, streaming to kawa; Echo connected to kawa.
+
+## 2026-12-26T12:39:18Z - Claude Fable 5.2 - Music restarts after a call
+
+- Cause 1: `bt_start_audio` required a 16 KiB largest free block; one call leaves it at 12.8-13.8 KiB until reboot. Now requires 2 x 4112 bytes (two media packet buffers). DRAM 24 KiB and internal 8 KiB limits unchanged.
+- Cause 2: a refused or failed start left `bt_ctx.audio_playing` set, so the next START reported started and did nothing. Cleared now (`start_not_made` in `bt_manager_ops.c`, device-only code, checked on hardware).
+- Cause 3: kawa suspends A2DP itself when call audio starts connecting, sometimes before the board's suspend; the handoff then owed no restart. `handoff_step_locked` (`bt_hfp_manager_fd16.c`) now treats a peer stop during HFP_FULL call setup (HFP audio CONNECTING) as the call's suspend, and holds the restart while SCO is connecting. A peer stop during an established call with no suspend outstanding stays a pause (existing test kept). Four new cases in `test_bt_duplex_policy` (32 total), two failed before.
+- ctest 108/108; duplex policy and duplex state sanitizer scripts pass; device and Unity builds clean, sdkconfig unchanged.
+- Hardware (kawa, Echo connected): four HFP_FULL calls in a row, music resumed by itself after each; both suspend orders seen. Manual START after a call worked with LARGEST=13,312. Lowest free heap since boot 5,136 during a call start over a running stream; no allocation failure.
+- What keeps the largest block split after the first call was not identified.
+- Rig: board on this build, mode DISABLED, streaming to kawa; Echo connected.

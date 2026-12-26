@@ -19,7 +19,11 @@
  * ever outstanding. */
 typedef enum {
     /* Nothing asked and nothing owed. A stream that is paused in this state
-     * was paused by the user or the peer, and is never started from here. */
+     * was paused by the user or the peer, and is never started from here.
+     * One exception leaves this state without a command: a peer that stops
+     * the stream while an HFP_FULL call's audio is coming up did it for the
+     * call (BlueZ does, before our suspend can go out), and that
+     * stream is owed a start like one we suspended. */
     A2DP_HANDOFF_IDLE = 0,
     /* Suspend submitted; the stream still reports streaming. */
     A2DP_HANDOFF_SUSPEND_SENT,
@@ -43,6 +47,8 @@ typedef struct {
     uint8_t suspend_tries;
     /* Start requests submitted for the stream we suspended. */
     uint8_t start_tries;
+    /* The stream was streaming at the previous handoff step. */
+    bool was_streaming;
     bool input_valid;
     bt_duplex_policy_input_t last_input;
     bt_duplex_policy_snapshot_t snapshot;
@@ -103,18 +109,26 @@ static void handoff_start_failed(const char *what)
  * request is retried on the next event and never waits for a state change
  * that will not come. */
 static bool handoff_step_locked(const bt_duplex_policy_input_t *input,
-                                const bt_duplex_policy_result_t *result)
+                                const bt_duplex_policy_result_t *result,
+                                bool sco_connecting)
 {
     if (!input->a2dp_connected) {
         /* The binding is gone; so is anything owed to its stream. */
         s_policy.handoff = A2DP_HANDOFF_IDLE;
         s_policy.suspend_tries = 0U;
         s_policy.start_tries = 0U;
+        s_policy.was_streaming = false;
         return result->run_hfp_downlink;
     }
 
-    const bool call_owns_playback = result->request_hfp_downlink &&
-                                    input->sco_connected;
+    /* The call has the playback path from the moment its audio starts to
+     * connect: a start sent while SCO is still coming up would only be
+     * suspended again a moment later. */
+    const bool call_owns_playback =
+        result->request_hfp_downlink &&
+        (input->sco_connected || sco_connecting);
+    const bool stopped_now = s_policy.was_streaming && !input->a2dp_streaming;
+    s_policy.was_streaming = input->a2dp_streaming;
     if (!input->a2dp_streaming) s_policy.suspend_tries = 0U;
 
     /* Settle what the observed state completes. */
@@ -127,6 +141,16 @@ static bool handoff_step_locked(const bt_duplex_policy_input_t *input,
                input->a2dp_streaming) {
         /* Started again, by us or by the peer: nothing is owed any more. */
         s_policy.handoff = A2DP_HANDOFF_IDLE;
+    } else if (s_policy.handoff == A2DP_HANDOFF_IDLE && stopped_now &&
+               input->requested == BT_DUPLEX_MODE_HFP_FULL_DUPLEX &&
+               result->request_hfp_downlink && sco_connecting) {
+        /* The peer stopped the stream for the call before we asked. Only
+         * during call setup: once SCO is up our own suspend is on its way,
+         * and a stop with none outstanding is somebody's pause. */
+        s_policy.handoff = A2DP_HANDOFF_SUSPENDED;
+        s_policy.start_tries = 0U;
+        ESP_LOGI(POLICY_TAG,
+                 "A2DP handoff: stream stopped by the peer for the call");
     }
 
     if (s_policy.handoff == A2DP_HANDOFF_SUSPENDED && !call_owns_playback) {
@@ -270,6 +294,7 @@ static esp_err_t refresh_from_duplex_locked(bt_duplex_snapshot_t *duplex)
          * owed to a stream that no longer has one. */
         set_reader_locked(false, 0U, 0U);
         s_policy.handoff = A2DP_HANDOFF_IDLE;
+        s_policy.was_streaming = false;
         s_policy.suspend_tries = 0U;
         s_policy.start_tries = 0U;
         return ESP_ERR_NOT_FOUND;
@@ -307,7 +332,9 @@ static esp_err_t refresh_from_duplex_locked(bt_duplex_snapshot_t *duplex)
      * the call's codec: 8 kHz for CVSD, 16 kHz for mSBC. Both run before the
      * unchanged-input shortcut below: the handoff also moves on the stack's
      * answers, which change no input. */
-    const bool run_reader = handoff_step_locked(&input, &result);
+    const bool run_reader = handoff_step_locked(
+        &input, &result,
+        duplex->hfp_audio_state == BT_HFP_AUDIO_CONNECTING);
     set_reader_locked(
         run_reader, duplex->session_generation,
         duplex->hfp_audio_state == BT_HFP_AUDIO_CONNECTED_MSBC

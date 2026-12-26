@@ -114,6 +114,18 @@ bt_err_t bt_stop_audio(void) {
     return ESP_OK;
 }
 
+#ifdef ESP_PLATFORM
+/* bt_start_audio() marks the stream as playing before it asks the stack. When
+ * the start is then not made, the mark has to go again: left set, the next
+ * start request found "already playing", did nothing and reported success. */
+static void start_not_made(void)
+{
+    if (bt_ctx_lock(PLATFORM_WAIT_FOREVER) != ESP_OK) return;
+    bt_ctx.audio_playing = false;
+    bt_ctx_unlock();
+}
+#endif
+
 // Start audio streaming
  bt_err_t bt_start_audio(void) {
     esp_err_t err = bt_ctx_lock(PLATFORM_WAIT_FOREVER);
@@ -164,7 +176,15 @@ bt_err_t bt_stop_audio(void) {
          * 24 KiB leaves about 14 KiB after the start. While streaming, the
          * heap is protected by the reserve in the A2DP data callback. */
         const size_t DRAM_THRESHOLD = 24 * 1024; /* require >24KiB total free */
-        const size_t LARGEST_REQUIRED = 16 * 1024; /* require a 16KiB contiguous block */
+        /* The largest single allocation of a running stream is the stack's
+         * media packet buffer (BTC_MEDIA_AA_BUF_SIZE, 4112 bytes); nothing in
+         * the start needs more in one piece. Room for two is asked for. A
+         * 16 KiB block was required before, which no stream needs and which
+         * the heap no longer has once a call has been made: the first call
+         * leaves the largest free block at 12.8 to 13.8 KiB for good (21.5
+         * KiB before it) while total free DRAM returns to about 27 KiB. Every
+         * start after a call was refused until reboot. */
+        const size_t LARGEST_REQUIRED = 2 * 4112;
         const size_t INTERNAL_REQUIRED = 8 * 1024; /* prefer >=8KiB internal-capable */
 
         size_t free_dram = heap_caps_get_free_size(MALLOC_CAP_DEFAULT);
@@ -173,6 +193,7 @@ bt_err_t bt_stop_audio(void) {
 
         if (free_dram <= DRAM_THRESHOLD || largest < LARGEST_REQUIRED || internal_free < INTERNAL_REQUIRED) {
             ESP_LOGW(TAG, "bt_start_audio: skipping start due to low memory: free_dram=%zu largest=%zu internal_free=%zu; not starting A2DP", free_dram, largest, internal_free);  // NOLINT(bugprone-branch-clone)
+            start_not_made();
             return ESP_ERR_NO_MEM;
         }
     }
@@ -180,6 +201,7 @@ bt_err_t bt_stop_audio(void) {
     // Start audio stream
     if (esp_a2d_media_ctrl(ESP_A2D_MEDIA_CTRL_START) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to start audio stream");  // NOLINT(bugprone-branch-clone)
+        start_not_made();
         return ESP_FAIL;
     }
 

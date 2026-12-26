@@ -590,6 +590,92 @@ void test_handoff_leaves_an_independently_paused_stream_paused(void)
     TEST_ASSERT_FALSE(reader_running());
 }
 
+static void sco_state(uint32_t generation, bt_hfp_audio_state_t state)
+{
+    bt_duplex_snapshot_t snapshot;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&snapshot));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_hfp_audio_state(
+        generation, PEER, state));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_policy_note_hfp_audio_transition(
+        generation, PEER, snapshot.hfp_audio_state, state));
+}
+
+/* Seen with a BlueZ peer: it suspends the stream itself as soon as the call
+ * audio is being set up, before this side has asked. That stop belongs to
+ * the call as much as our own suspend would, so the stream is owed a start
+ * when the call ends. */
+void test_handoff_peer_suspend_while_call_connects_is_restored(void)
+{
+    uint32_t generation = begin_session(BT_DUPLEX_MODE_HFP_FULL_DUPLEX);
+    start_a2dp(generation);
+    connect_hfp(generation);
+    sco_state(generation, BT_HFP_AUDIO_CONNECTING);
+    TEST_ASSERT_EQUAL_STRING("", s_media.order);
+
+    a2dp_audio(generation, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    TEST_ASSERT_EQUAL_STRING("", s_media.order);   /* not while it connects */
+
+    sco_state(generation, BT_HFP_AUDIO_CONNECTED_MSBC);
+    TEST_ASSERT_TRUE(reader_running());
+    TEST_ASSERT_EQUAL_STRING("", s_media.order);
+
+    disconnect_sco(generation);
+    TEST_ASSERT_EQUAL_STRING("S", s_media.order);
+    TEST_ASSERT_FALSE(reader_running());
+
+    media_ack(BT_A2DP_MEDIA_CMD_START, true);
+    a2dp_audio(generation, BT_A2DP_AUDIO_STARTED);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_policy_refresh());
+    TEST_ASSERT_EQUAL_STRING("S", s_media.order);
+    TEST_ASSERT_EQUAL_UINT64(0U, handoff_failures());
+}
+
+/* The call audio never comes up: the stream the peer stopped for it is
+ * started again. */
+void test_handoff_peer_suspend_then_failed_call_setup_is_restored(void)
+{
+    uint32_t generation = begin_session(BT_DUPLEX_MODE_HFP_FULL_DUPLEX);
+    start_a2dp(generation);
+    connect_hfp(generation);
+    sco_state(generation, BT_HFP_AUDIO_CONNECTING);
+    a2dp_audio(generation, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    TEST_ASSERT_EQUAL_STRING("", s_media.order);
+
+    sco_state(generation, BT_HFP_AUDIO_DISCONNECTED);
+    TEST_ASSERT_EQUAL_STRING("S", s_media.order);
+}
+
+/* A peer stop with no call audio on the way is the peer's own pause. */
+void test_handoff_peer_suspend_without_a_call_is_left_alone(void)
+{
+    uint32_t generation = begin_session(BT_DUPLEX_MODE_HFP_FULL_DUPLEX);
+    start_a2dp(generation);
+    connect_hfp(generation);
+    a2dp_audio(generation, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_policy_refresh());
+    TEST_ASSERT_EQUAL_STRING("", s_media.order);
+
+    connect_sco(generation);
+    disconnect_sco(generation);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_policy_refresh());
+    TEST_ASSERT_EQUAL_STRING("", s_media.order);
+}
+
+/* Outside HFP_FULL the call does not take the playback path, so a peer stop
+ * during call setup is not the call's doing. */
+void test_handoff_peer_suspend_while_mic_only_call_connects_is_left_alone(void)
+{
+    uint32_t generation = begin_session(BT_DUPLEX_MODE_A2DP_PLUS_HFP_MIC);
+    start_a2dp(generation);
+    connect_hfp(generation);
+    sco_state(generation, BT_HFP_AUDIO_CONNECTING);
+    a2dp_audio(generation, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    sco_state(generation, BT_HFP_AUDIO_CONNECTED_CVSD);
+    disconnect_sco(generation);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_policy_refresh());
+    TEST_ASSERT_EQUAL_STRING("", s_media.order);
+}
+
 void test_handoff_peer_restart_during_the_call_settles_the_debt(void)
 {
     uint32_t generation = call_on_streaming_headset();
@@ -798,6 +884,10 @@ int main(void)
     RUN_TEST(test_handoff_suspend_before_sco_close_restarts_once);
     RUN_TEST(test_handoff_mode_change_while_suspend_is_pending);
     RUN_TEST(test_handoff_leaves_an_independently_paused_stream_paused);
+    RUN_TEST(test_handoff_peer_suspend_while_call_connects_is_restored);
+    RUN_TEST(test_handoff_peer_suspend_then_failed_call_setup_is_restored);
+    RUN_TEST(test_handoff_peer_suspend_without_a_call_is_left_alone);
+    RUN_TEST(test_handoff_peer_suspend_while_mic_only_call_connects_is_left_alone);
     RUN_TEST(test_handoff_peer_restart_during_the_call_settles_the_debt);
     RUN_TEST(test_handoff_binding_loss_discards_the_restart);
     RUN_TEST(test_handoff_pending_suspend_dies_with_the_binding);
