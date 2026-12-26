@@ -4,23 +4,24 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Build
 
-Standard ESP-IDF CMake + `idf.py`, no PlatformIO. Target ESP-IDF v5.5.1.
+Standard ESP-IDF CMake + `idf.py`, no PlatformIO. Target ESP-IDF v6.1.
 
 ```bash
-. $HOME/esp/v5.5.1/esp-idf/export.sh
+. $HOME/.espressif/tools/activate_idf_v6.1.sh
 idf.py build
 idf.py -p /dev/ttyUSB0 flash monitor
 ```
 
 ## Python Environment
 
-The repo root has a uv-managed `.venv` for Python tooling:
+The repo root has a uv-managed `.venv` for Python tooling. From the repo root (not this directory):
 
 ```bash
 . .venv/bin/activate
-python tools/run_unity.py ...
-python tools/run_all_tests.py ...
+python tools/run_all_tests.py ...   # root tools/; there is no esp_bt_audio_source/tools/run_all_tests.py
 ```
+
+`esp_bt_audio_source/tools/run_unity.py` **flashes** a device test project and captures Unity output (`--port` required; `--project-root` defaults to cwd, so pass it or run from the test project dir). `run_all_tests.py` invokes it for device suites. Confirm before running it directly.
 
 ## Architecture: main.c must stay a clean bootstrap
 

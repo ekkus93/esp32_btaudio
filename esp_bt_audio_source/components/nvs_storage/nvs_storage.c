@@ -278,6 +278,48 @@ esp_err_t nvs_storage_set_audio_autostart(uint8_t autostart)
     return err;
 }
 
+esp_err_t nvs_storage_get_hfp_codec_pref(uint8_t* pref)
+{
+    if (!pref) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    /* "Never stored" is one answer for the caller, whether the key or the
+     * whole namespace is missing (a board that has never saved anything). */
+    platform_storage_handle_t h;
+    esp_err_t err = nvs_storage_open(NVS_NAMESPACE, PLATFORM_STORAGE_READONLY, &h);
+    if (err != ESP_OK) {
+        return err == PLATFORM_ERR_STORAGE_NOT_FOUND ? ESP_ERR_NOT_FOUND : err;
+    }
+    int32_t int32_value = 0;
+    err = nvs_storage_get_i32(h, "hfp_codec", &int32_value);
+    if (err == PLATFORM_ERR_STORAGE_NOT_FOUND) {
+        err = ESP_ERR_NOT_FOUND;
+    } else if (err == ESP_OK) {
+        if (int32_value < 0 || int32_value > UINT8_MAX) {
+            err = ESP_ERR_INVALID_STATE;
+        } else {
+            *pref = (uint8_t)int32_value;
+        }
+    }
+    nvs_storage_close(h);
+    return err;
+}
+
+esp_err_t nvs_storage_set_hfp_codec_pref(uint8_t pref)
+{
+    platform_storage_handle_t h;
+    esp_err_t err = nvs_storage_open(NVS_NAMESPACE, PLATFORM_STORAGE_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_storage_set_i32(h, "hfp_codec", (int32_t)pref);
+    if (err == ESP_OK) {
+        err = nvs_storage_commit(h);
+    }
+    nvs_storage_close(h);
+    return err;
+}
+
 esp_err_t nvs_storage_get_last_connected_mac(char* buf, size_t buf_len)
 {
     if (!buf || buf_len == 0) {

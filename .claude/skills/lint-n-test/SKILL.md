@@ -57,7 +57,7 @@ The full sweep flashes test images to the ESP32 on /dev/ttyUSB0. **Ask the user 
   python tools/run_all_tests.py --no-device --no-standalone
   ```
 
-Authoritative result: `esp_bt_audio_source/tmp/run_all_tests_summary.json`.
+Authoritative result: `tmp/run_all_tests_summary.json` (repo root, not `esp_bt_audio_source/tmp/`).
 
 ## Report
 

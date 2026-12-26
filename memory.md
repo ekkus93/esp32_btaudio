@@ -1,1520 +1,593 @@
-<!-- Entries older than 2026-07-20 (1 week) were moved to memory_archive.md on 2026-07-27. See that file for full history back to 2025-01-13. Note: this window intentionally is not a contiguous date range — entries are kept/archived by actual date regardless of position in the file, so a few older entries physically later in the file (e.g. the 2026-07-21/07-22 FIX3 block) remain here because they fall within the last week, while some entries earlier in the file's byte order were older and got archived. -->
-
-## 2026-07-28T05:20:46Z - GPT-5.6 Thinking - completed FD-03 through FD-07 full-duplex software foundations
-
-- Continued exclusively on `feature/esp-bt-audio-duplex`; no helper branch or additional PR was created, and no hardware was flashed.
-- FD-03 added the authoritative generation-checked duplex snapshot and legal transition matrices. FD-04 added a caller-owned bounded SPSC HFP PCM ring with whole-frame writes and protected 64-bit statistics. FD-05 added no-fabrication CVSD/downmix/rate-conversion helpers.
-- FD-06 added the asynchronous ESP-IDF v5.5.1 HFP Audio Gateway lifecycle, normalized HFP events, stage-accurate reverse rollback, and callback-shutdown quarantine rules.
-- FD-07 added public `bt_hfp_connect()` / `bt_hfp_disconnect()` APIs, same-active-peer enforcement, BtAppTask-owned lower-layer requests, separation of request acceptance from callback-confirmed SLC completion, generation-bound stale-event rejection/counters, bounded request/SLC watchdogs, remote-rejection visibility, and no SCO startup.
-- Final acceptance review found and fixed two omissions after an earlier green run: the HFP APIs are now exported through `bt_manager.h`, and FD-07 timer/semaphore/mutex cleanup is chained to the verified post-Bluedroid HFP cleanup boundary. Standalone host suites use explicit test-only cleanup stubs; production behavior is not weakened.
-- Validated code head `172f8c5ccc3db1c48d5affd6ab116d065a2ed310`: strict host CI run 721 passed all focused ASan/UBSan suites, manager rollback coverage, changed-Python lint, Python tests, and full CTest; ESP-IDF v5.5.1 device-build run 615 passed.
-- Hardware-gated work remains: FD-01 runtime heap/stack/A2DP baseline measurements and real WROOM32 HFP/SLC event confirmation. FD-08 is the next software phase.
-
-## 2026-07-27T22:51:33Z - GPT-5.6 Thinking - started full-duplex Ralph loop; FD-00 and FD-02 compile gates passed
-
-- Working branch: `feature/esp-bt-audio-duplex`; draft PR #2. Confirmed current `master` is included, both full-duplex planning documents exist, the authoritative main-layering check passes, and no hardware was flashed.
-- Baseline commit `cb58d0b47cfc683542cae62efce2a1e66365c3a9`: host CI run 515 and ESP-IDF v5.5.1 device-build run 418 passed. Application image was 927,392 bytes with 842,080 bytes remaining in the 1,769,472-byte factory partition. `.dram0.data` was 21,824 bytes and `.dram0.bss` was 44,432 bytes.
-- FD-02 enabled HFP Audio Gateway over the HCI SCO path, disabled the HFP client role and WBS/mSBC for initial CVSD bring-up, and configured one synchronous connection. Application code still initializes no HFP/SCO APIs, so runtime behavior remains A2DP-only at this phase.
-- Validated clean head `7f2eb7a78cb558f187eda6c7097a5792eb09066e`: host CI run 529 and device-build run 432 passed. The image is 969,856 bytes (+42,464), leaving 799,616 bytes of app-partition headroom. Static DRAM increased by 6,120 bytes (`.dram0.data` +16, `.dram0.bss` +6,104). The FD-02 stop condition passes.
-- Hardware/runtime FD-01 measurements (heap, stack high-water marks, 10-minute A2DP counters) remain pending and are not represented as complete.
-
-## 2026-07-27T22:07:57Z - Claude Sonnet 5 - narrowed memory.md from a 3-month to a 1-week rolling window
-
-- User: memory.md (2835 lines) was "still kind of big" -- asked to keep only the
-  last month's entries here, archiving the rest. Checked actual dates first:
-  every entry already fell within 2026-07-03..2026-07-27 (24 days), so a
-  literal 1-month cutoff wouldn't have moved anything. Flagged this and asked
-  what to actually use; user chose "last week" instead.
-- The file's entries are NOT globally sorted by date -- it's a patchwork of
-  mostly-newest-first blocks from different sessions, some internally in
-  forward-chronological order (e.g. the 2026-07-22 FIX3 marathon, appended
-  entry-by-entry during one continuous session). So "keep last week" was not
-  a single prefix cut: extracted the one contiguous chunk that WAS entirely
-  older than 2026-07-20 (85 entries, 2026-07-03 through 2026-07-17, lines
-  799-2157 of the old file) and moved it out, leaving the newer content on
-  both sides of that chunk (07-25..07-27 above it, 07-21..07-22 FIX3 block
-  below it) in place.
-- Prepended the extracted chunk to memory_archive.md, ahead of its existing
-  2026-02-12-and-older content (it's newer), matching that file's own
-  documented "same relative order, newest first" convention. Updated both
-  files' banner comments to describe the new split and explain the
-  non-contiguous window.
-- Verified zero data loss: total line count identical before/after
-  (27,564 across both files); entry counts split exactly 42 kept + 85
-  archived = 127 original total.
-- memory.md now 1,476 lines (was 2,835); memory_archive.md now 26,088 lines.
-
-## 2026-07-27T22:00:31Z - Claude Sonnet 5 - retagged v0.3.0 again; learned moving a released tag orphans its GitHub Release
-
-- User asked again to retag HEAD as v0.3.0, now that the dead-code/build-
-  cruft cleanup landed (real code+CMake change, not just docs, since the
-  last retag at 98680b30). Deleted the old tag (local+origin), recreated it
-  as an annotated tag on the new HEAD (ed0442f7), appending a new "Release
-  housekeeping" section to the tag message covering CHANGELOG.md, the
-  GitHub Releases backfill, and the components/ cleanup. `git describe
-  --tags` confirmed exactly `v0.3.0` again.
-- **Important lesson**: `gh release edit v0.3.0 --notes-file ...` after the
-  tag move did NOT just update the notes -- it flipped the existing v0.3.0
-  Release into a **draft** pointed at a synthetic `untagged-<hash>` ref,
-  and `v0.2.0` silently became "Latest" in its place. Root cause: a GitHub
-  Release is bound to the tag's underlying git object at creation time;
-  deleting that tag (even to recreate one with the identical name)
-  orphans the Release from it. `gh release edit` cannot re-link a release
-  to a differently-recreated tag of the same name.
-  **Fix**: `gh release delete v0.3.0` then `gh release create v0.3.0
-  --latest=true` fresh, rather than editing. Takeaway for next time: if a
-  tag needs to move AFTER a GitHub Release already exists for it, delete
-  and recreate the Release too -- don't just `gh release edit`.
-- Verified via `gh release view v0.3.0`: isDraft=false, targetCommitish
-  master, Latest flag correctly back on v0.3.0.
-
-## 2026-07-27T21:50:20Z - Claude Sonnet 5 - removed root-level dead code and stray build cruft
-
-- User asked (via a shared `ls -la` at repo root) to investigate `components/`,
-  `unity-app/`, `build/`, `build_clang_tidy/` at the repo root and clean up
-  if safe.
-- `components/` (tracked in git): pre-dual-ESP32-split legacy code
-  (`bt_core/*.c`, `bt_manager/include/bt_api.h`) from before commit
-  `b5fe809f` ("splitting up bluetooth and wifi/webserver to two esp32's").
-  Confirmed dead: grepped the whole tree, nothing outside this directory
-  includes `bt_interface.h`/`bt_registry.h`/`bt_api.h` anymore.
-  `esp_bt_audio_source/components/command_interface/CMakeLists.txt` had two
-  `if(EXISTS ".../components/bt_manager|bt_core/include")` blocks pointing
-  at it, but traced them to be fully redundant even when the paths did
-  resolve — `bt_manager` is already in `public_requires`/`REQUIRES`, and
-  ESP-IDF's component registry (via `EXTRA_COMPONENT_DIRS` in every
-  test_app's CMakeLists.txt) already exposes its real include dir
-  regardless of these manual appends. Removed the whole `components/`
-  tree (`git rm -r`) and both CMake blocks.
-- `unity-app/` (untracked, empty): leftover from a 2026 "relocate device
-  test apps under test" commit that moved its contents elsewhere; nothing
-  referenced it. Removed.
-- `build/` + `build_clang_tidy/` (untracked, gitignored, 172MB+512K):
-  stray `esp_bt_audio_source` build output built from the repo root instead
-  of from inside `esp_bt_audio_source/` (confirmed via `CMAKE_PROJECT_NAME`
-  in their CMakeCache.txt). Removed.
-- Verified the CMakeLists.txt edit didn't break anything: `idf.py build`
-  clean for esp_bt_audio_source, full host suite 74/74 passing.
-  Commit 3d639593.
-
-## 2026-07-27T21:40:56Z - Claude Sonnet 5 - backfilled GitHub Releases for v0.1.0/v0.2.0/v0.3.0
-
-- Follow-up to the CHANGELOG.md work: user asked how to get release notes to
-  show up "with a tag" -> explained GitHub's separate Releases feature
-  (`gh release create <tag> --notes-file ...`) is what does this, distinct
-  from CHANGELOG.md. User said "let's do that."
-- Created 3 GitHub Releases (v0.1.0, v0.2.0, v0.3.0), notes pulled verbatim
-  from each tag's own annotated message via
-  `git for-each-ref refs/tags/<tag> --format='%(contents)'` — no new content
-  authored, matches the existing tag-message-as-release-notes convention.
-  v0.3.0 marked as the repo's "Latest" release; v0.1.0/v0.2.0 explicitly
-  `--latest=false`.
-- Deliberately did NOT create releases for the two milestone tags
-  (`v0.1.0-pre-hardening`, `v0.2.0-mainc-stable`) -- consistent with
-  CHANGELOG.md treating them as checkpoints, not the numbered release line.
-- Found and fixed a real gap while doing this: the `v0.1.0` tag existed only
-  locally and had never been pushed to `origin` (confirmed via
-  `git ls-remote --tags origin`) -- `gh release create` failed until it was
-  pushed. Now pushed; `origin` has all 3 numbered tags plus both milestone
-  tags.
-
-## 2026-07-27T21:36:10Z - Claude Sonnet 5 - added CHANGELOG.md, generated from existing git tags
-
-- Follow-up to the v0.3.0 retag: I'd recommended (exploratory question,
-  2-3 sentence tradeoff) that a CHANGELOG.md was probably unnecessary since
-  annotated git tags already serve as this project's release notes — user
-  said "generate it anyway."
-- Created root `CHANGELOG.md`, reverse-chronological, one entry per tag,
-  reproducing each annotated tag's actual message content (v0.3.0, v0.2.0,
-  v0.1.0) rather than summarizing/inventing. The two non-linear milestone
-  tags (`v0.1.0-pre-hardening` 2026-07-13, `v0.2.0-mainc-stable` 2026-02-01)
-  are included in strict chronological (tag date) order and explicitly
-  labeled "Milestone" rather than folded into the numbered releases, since
-  they're checkpoints, not the version-numbered release line.
-- Linked it from root README.md's intro. Kept the git-tag-as-release-notes
-  convention as the source of truth — CHANGELOG.md is a generated/derived
-  view for GitHub discoverability, not a new place to author release notes
-  from scratch; future releases should still get a full annotated tag
-  message first, then a matching CHANGELOG.md entry.
-
-## 2026-07-27T21:26:55Z - Claude Sonnet 5 - retagged v0.3.0 onto new HEAD, bumped in-code versions
-
-- User: "retag HEAD on master as v0.3.0. Make sure that versions in the code
-  is v0.3.0." The existing v0.3.0 tag (from the 2026-07-25 session) pointed
-  at 8d9626f1, 3 commits behind current HEAD (the README overhaul + Active
-  TODOs spec/TODO from this session).
-- Checked how each project reports its version: esp_bt_audio_source has no
-  PROJECT_VER override in CMakeLists.txt, so CONFIG_APP_PROJECT_VER is
-  derived automatically from `git describe` — no code change needed there,
-  it will read exactly "v0.3.0" once HEAD carries that tag cleanly.
-  esp_i2s_source hardcodes `set(PROJECT_VER "0.1.0")` in CMakeLists.txt
-  (stale) — bumped to "0.3.0". Also bumped the stale "0.1.0" in
-  esp_i2s_source/web/package.json and package-lock.json (npm metadata,
-  not shown in the UI, but was inconsistent with the release). Commit
-  98680b30, pushed.
-- Moved the tag: deleted the old v0.3.0 (local + `origin`, since it was
-  already pushed) and re-created it as an annotated tag on the new HEAD
-  (98680b30). Wrote an updated tag message carrying forward the full
-  original v0.3.0 release notes (auth removal, HTTPS-hang fix, I2S static
-  fix, coverage push) plus a new section covering what changed since that
-  tag point: the version-string note above, the README overhaul, and the
-  two new Active TODOs docs. Pushed the new tag to origin. Verified
-  `git describe --tags` at HEAD now prints exactly `v0.3.0`.
-- This project has no CHANGELOG.md; release documentation lives entirely in
-  annotated tag messages by established convention (see v0.1.0/v0.2.0/v0.3.0
-  tag bodies) — followed that pattern rather than introducing a new file.
-
-## 2026-07-27T20:43:51Z - Claude Sonnet 5 - root README overhaul: cut stale content, added real wiring section
-
-- User (blunt, direct feedback): root README.md had "a lot of bullshit crap" —
-  cut the Raspberry Pi (`rpi_i2s_source`)/BeagleBone Green (`bbgw_i2s_source`)
-  archived-projects mention (no user-facing value) and the entire "Project
-  Status" section (dated snapshot, "kind of useless" as a living doc). Left
-  those mentions intact in CLAUDE.md/AGENTS.md (repo-layout reference for
-  agent sessions, not user-facing) and historical docs — only the top-level
-  README changed.
-- Added a new "Connecting the ESP32-S3 to the ESP32-WROOM32" section at root
-  level (previously this only lived in `esp_i2s_source/docs/SPEC.md` §3,
-  buried in a sub-project doc) with the actual wiring table (I2S BCLK/WS/DOUT
-  + UART2 cross-connect, sourced from SPEC.md §3.2) and both real jumper-wiring
-  photos from `imgs/` embedded side-by-side.
-- Added an explicit safety warning: never tie the two boards' 3.3V pins
-  together while both are on USB power — each board has its own onboard
-  regulator; only GND + the specific signal pins should cross between boards.
-  User's explicit ask, a real hardware-safety gap that wasn't documented
-  anywhere before.
-- Not committed yet — awaiting explicit instruction.
-
-## 2026-07-27T20:36:35Z - Claude Sonnet 5 - spec+TODO for the two README Active TODOs
-
-- User asked to create a spec file and TODO file for the two open "Active
-  TODOs" from root README.md (longer-duration UARTAUDIO regression pytest;
-  physical UART2 verification) — planning only, "we'll take care of it
-  later," no implementation this session.
-- Created `docs/ACTIVE_TODOS_SPEC.md` and `docs/ACTIVE_TODOS_TODO.md`.
-- Spec item 1 (UARTAUDIO throughput regression guard): traced the two real
-  bugs this guards against (bc2f2e8a chunk-per-wake/tick-starvation ceiling;
-  3ffbb670 UART FIFO overflow), found the existing E2E test
-  (`test_stream_tone_to_laptop_sink` in test_uart_streaming.py) only streams
-  ~3s and checks counters once at STOP — too short to have caught either
-  bug. Designed a two-tier approach: 60s default "extended" test with
-  mid-stream UA|FILL sampling (not just a final counter check), plus an
-  optional env-var-gated soak tier (10-30 min) using a generator-based tone
-  helper so duration doesn't scale test-process memory.
-- Spec item 2 (UART2 physical verification): wrote a manual verification
-  procedure (wiring incl. 3.3V-level warning, pre-check, basic round-trip,
-  independent-operation check, and — the actual reason UART2 exists —
-  concurrency-under-UARTAUDIO-load check) to run once a second USB-serial
-  adapter is acquired. No code changes anticipated; blocked purely on
-  hardware.
-- Not committed yet — planning docs only, awaiting explicit instruction.
-
-## 2026-07-25T19:42:44Z - Claude Sonnet 5 - removed the 2 dead-code stubs flagged during the Ralph loop
-
-- Follow-up to the UNIT_TESTS2_TODO.md Ralph loop: user asked to remove the
-  2 dead-code stubs identified during P2 (audio_processor_is_wav_active,
-  audio_processor_dump_tag_queue). Confirmed via repo-wide grep neither had
-  any real caller anywhere (only the definition, header decl, and this
-  session's own tests referenced them).
-- Deleted both functions (audio_processor.c, audio_processor_diag.c), their
-  audio_processor.h declarations, the tests written for them, and an
-  orphaned duplicate mock of dump_tag_queue in
-  mocks/audio_processor_host_stub.c (also unused by anything).
-- Full host suite 74/74 (943 cases, was 946 — the 3 removed tests);
-  idf.py build clean. Coverage held at 84.2% overall (both files' line
-  counts dropped since the removed code simply doesn't exist anymore, not
-  just uncovered). Commit b5144a3a, pushed.
-
-## 2026-07-25T19:31:52Z - Claude Sonnet 5 - Ralph loop: docs/UNIT_TESTS2_TODO.md complete (all P0/P1/P2)
-
-- User: "Ralph loop docs/UNIT_TESTS2_TODO.md" -> invoked the `ralph-loop` skill.
-  Worked every task/subtask top to bottom, one commit+push per subtask, full
-  suite + idf.py build verified before each commit, per the loop's rules.
-  10 commits total (26604b70..e996b24b range continues into f33b821f..e996b24b
-  for this loop specifically). All pushed.
-- **I2S-1** (radio_stream.c SSRF/redirect logic, P0): built a new controllable
-  fake_http_client mock (hop-queue model, replays headers through the real
-  event_handler). De-static'd resolve_redirect_location/redirect_target_allowed/
-  connect_with_redirects/codec_from_ct/ci_contains/reconnect_delay_ms into
-  radio_internal.h. 33 new cases; confirmed the SSRF-block assertion passes.
-  15.2% -> 46.8%.
-- **I2S-2** (radio_ring.c, P0): new test_radio_ring target, semaphore mock
-  only. 20 cases. 0% -> 100%.
-- **BT-1** (audio_processor_config.c): de-static'd configure_i2s; added
-  i2s_manager_init/nvs_storage_set_i2s_pins spies to the shared stub. 28
-  cases. 16.7% -> 88.3%.
-- **I2S-3** (ctrl.c): new ctrl_internal.h de-statics do_action/wifi_connected/
-  status_running/resume_result_str/scan_result_str/s_sm; made
-  ctrl_device_stubs.c controllable. 19 cases. 21.6% -> 46.9% (task-loop-bound,
-  short of the 55% stretch goal, expected).
-- **BT-2** (audio_processor_sync_diag.c): 3 cases. 0% -> 87.8%.
-- **BT-3** (bt_manager.c): 13 cases covering pair/connect/set_name/snapshots.
-  70.1% -> 91.8%. Found+fixed a real bug-class gap: bt_ctx_lock() silently
-  failed the whole time because this test file never calls bt_manager_init()
-  (by convention) so s_bt_ctx_mutex was NULL -- fixed via the existing-but-
-  unused bt_manager_test_init_mutex() hook.
-- **P2** (bt_link.c, i2s_out.c audit + audio_processor.c/_diag.c fillers):
-  confirmed all remaining zero-call functions in both audited files are
-  genuine FreeRTOS task loops (out of scope); 13 more cases across 4 files.
-- **Found and fixed 3 missing header declarations** this loop (real
-  pre-existing gaps, not introduced by this work): bt_manager_pair,
-  audio_processor_is_wav_active, audio_processor_dump_tag_queue -- all
-  public functions that only "worked" via lucky implicit-declaration
-  matching their real signature. Also confirmed audio_processor_is_wav_active
-  and audio_processor_dump_tag_queue are dead-code stubs from removed
-  features (WAV/play_manager, legacy tag queue) -- flagged as dead-code-
-  removal candidates for a future pass, not removed here (out of scope).
-- **Final coverage**: esp_bt_audio_source 79.4% -> 84.2% (946 host cases, was
-  891, 74 suites unchanged); esp_i2s_source 55.1% -> 61.7% (27 suites, was 25).
-  Both projects' full suites green and idf.py builds clean at every commit.
-- docs/UNIT_TESTS2_TODO.md fully updated in place (every checkbox checked,
-  every section has a "✅ DONE" summary with before/after numbers) -- serves
-  as the permanent record of this work, no separate report needed.
-
-## 2026-07-25T18:15:34Z - Claude Sonnet 5 - coverage audit -> docs/UNIT_TESTS2_TODO.md
-
-- Follow-up to the "any parts of the code need more coverage" question: measured
-  fresh coverage for BOTH projects (esp_bt_audio_source 79.4%, up from README's
-  stale 78.1%; esp_i2s_source 55.1%, not tracked anywhere before). Went to
-  function-level (lcov .func.html) to separate real gaps from noise — several
-  files are *linked* into a test binary for compile completeness but never
-  actually invoked by any test case, which the file-level % alone can't show.
-- Biggest finding: esp_i2s_source's `radio_stream.c` (15.2%) has ZERO coverage
-  on `redirect_target_allowed`/`resolve_redirect_location`/`connect_with_redirects`
-  — the exact logic that re-validates the SSRF/URL policy on every HTTP
-  redirect hop. Currently no test evidence it actually blocks a malicious
-  redirect to a private/internal address. `radio_ring.c` (0%, the two SPSC byte
-  rings) is linked into test_radio_lifecycle but never called either.
-- User asked to write these up as a detailed TODO. Created
-  docs/UNIT_TESTS2_TODO.md (repo-root docs/, cross-project, follow-on to the
-  existing docs/UNIT_TESTS1_TODO.md Batch 1 which was esp_bt_audio_source-only
-  and already complete). Read the actual untested functions before writing
-  each subtask (not just names off the coverage report) — e.g. confirmed
-  redirect_target_allowed's DNS-check branch is ESP_PLATFORM-gated and compiles
-  out on host, so it's actually fully testable without network mocking; found
-  mocks/stubs/esp_http_client.h has declarations but no mock behavior, so
-  documented the exact fake-HTTP-client shape needed as a prerequisite; found
-  set_channels validates its enum arg but the near-identical set_bit_depth
-  doesn't (flagged as a question, not assumed a bug). Priority order: I2S-1
-  (SSRF-relevant) -> I2S-2 (cheap/clean) -> BT-1 (biggest single-file %) ->
-  I2S-3 -> BT-2 -> BT-3 -> P2 batch. Commit 63d76f93, not pushed.
-
-## 2026-07-25T17:34:29Z - Claude Sonnet 5 - README/docs audit — brought living docs current, fixed real inaccuracies
-
-- User asked whether README.md and other markdown docs were up to date. Scoped
-  to LIVING docs only (READMEs, SPEC.md) — deliberately skipped the large
-  dated/historical archives (esp_bt_audio_source/code_review/*, esp_i2s_source/
-  docs/archive/*, the FIX3-dated docs, PRD.md/FS.md/REDO1_TODO.md) since those
-  are point-in-time records, not meant to track current state (same reasoning
-  as the auth-removal doc-banner pass earlier today).
-- Used 3 parallel Explore agents (root, esp_i2s_source, esp_bt_audio_source)
-  to fact-check each living doc's claims against actual code, then fixed
-  everything myself. Real findings beyond stale prose:
-  - **esp_bt_audio_source/README.md had the audio-source priority ORDER
-    WRONG**: doc said SYNTH ranks above I2S; `get_active_source()` in
-    audio_processor_engine.c actually ranks I2S above SYNTH (SYNTH is
-    fallback-only, "keeps A2DP alive when no I2S"). Real code/doc conflict,
-    not just staleness.
-  - Host test counts were stale on both projects: esp_i2s_source 19->25
-    suites (verified via CMakeLists add_test), esp_bt_audio_source 883->891
-    cases (verified via `run_all_tests.py --no-device --no-standalone`,
-    authoritative aggregator — the +7 came from today's I2S hysteresis tests
-    plus at least 1 more not yet reflected anywhere).
-  - esp_i2s_source's `/api/*` route table was missing 6 of 14 real routes
-    (bt, btvolume, scan, console, apmode, prebuffer) — verified against
-    web_ui.c's actual `.uri =` registrations.
-  - main/README.md's `main.c` line anchor (#L966-L977) was dead — file is
-    533 lines total; also said I2S role "slave" (WROOM32 is actually master,
-    per the 2026-07-11 role flip — a second, independent instance of the same
-    class of error).
-  - tools/README.md had a bad-merge artifact: the flash_and_verify_spiffs.py
-    section was duplicated verbatim back-to-back; test/host_test/README.md
-    had THREE overlapping copies of the same quick-start concatenated.
-  - Nothing anywhere documented UARTAUDIO's `stream_audio_uart.py`, the
-    Bluetooth tab, station export/import, or the payload-phase-hysteresis
-    mechanism — all real, committed, zero doc coverage.
-  - conda run -n python310 -> uv .venv, and unpinned `$HOME/esp/esp-idf` ->
-    `$HOME/esp/v5.5.1/esp-idf`, fixed everywhere per CLAUDE.md's documented
-    convention. AGENTS.md had drifted from CLAUDE.md (missing the
-    memory_archive.md addition) — resynced to identical.
-- Commit b3aeb733 (7 files). NOT pushed — awaiting explicit push instruction.
-
-## 2026-07-25T17:12:20Z - Claude Fable 5 - I2S static fix CONFIRMED audibly; pushed
-
-- Closes the 17:08 entry's PENDING item. Speaker reconnected after user
-  power-cycled it — manual CONNECT attempts still went nowhere (INITIATED,
-  then silence in the BT log), but a WROOM32 RESET's boot-time auto-reconnect
-  grabbed it immediately. Pattern to remember: when SICKLUGGAGE refuses a
-  manual connect, reboot the WROOM32 instead of retrying CONNECT.
-- User confirms Groove Salad plays CLEAN through the BT speaker — no static.
-  Phase-lock hysteresis fix verified end-to-end (0 re-locks on serial + ears).
-- Pushed 26604b70 + 593d2301 + 71de33b8 to origin/master.
-
-## 2026-07-25T17:08:06Z - Claude Fable 5 - I2S static ROOT-CAUSED + FIXED (phase-lock hysteresis); UARTAUDIO streamer recovered
-
-- Continuation of the "BT silent" saga (see 13:35 entry). Major corrections to
-  that entry's conclusions:
-  (1) The WROOM32 STATUS counters (BYTES_REQ/PKTS/CALLBACKS) do NOT reflect the
-      live audio path — user heard audio while all read 0. Do not diagnose from
-      them. (2) The silence WAS fixed by the production reflash (bd0ff2ad fw ->
-      1da4d052); symptom then became music-with-static-patches.
-- USB isolation test (user's idea): streamed 40 s of 22.05 kHz stereo two-tone
-  laptop->USB->WROOM32->A2DP via UARTAUDIO — CLEAN (0 und/crc/lost/ovf, 100%
-  real-time A2DP pull, user confirmed clean audio). Proved the entire BT output
-  chain healthy; fault isolated to the S3->I2S->WROOM32 leg.
-- Found tools/stream_audio_uart.py had been accidentally truncated to a
-  136-byte stub by docs commit 3010bdd7 (was a working 290-line tool at
-  0bb5555e "first fully clean stream"). Restored verbatim; commit 26604b70.
-- STATIC ROOT CAUSE: i2s_manager re-ran i2s_frame_extract_detect() every block
-  with no memory. Serial capture during Groove Salad: 113 phase re-locks in
-  31 s (alternating 0,2 / 1,0 / 3,2 / ...); each re-lock reinterprets the
-  16-in-32 sample lanes mid-stream = static patches. (S3 packs sample<<16 in
-  main.c:127; contract says phase is session-constant, so thrash = detector
-  noise, not real slips.)
-- FIX (commit 593d2301): new pure helper i2s_frame_phase_hold() in
-  i2s_frame_extract.c — keep locked phase until the SAME challenger persists
-  I2S_FRAME_PHASE_HOLD_BLOCKS=8 consecutive blocks (~90 ms); silent blocks hold;
-  challenger switch restarts tally; state resets on channel re-enable
-  (i2s_manager_start). 7 new host tests (74/74 pass). On-device verification:
-  0 phase changes in 35 s (was 113/31 s), fw v0.2.0-18 flashed to WROOM32.
-- PENDING: audible confirmation — speaker "SICKLUGGAGE H1-013" dropped into
-  standby during the work (discoverable but refuses connect; needs a physical
-  button tap / power cycle), so user hasn't heard the fixed stream yet.
-  Commits 26604b70 + 593d2301 are local, NOT pushed.
-
-## 2026-07-25T13:35:35Z - Claude Sonnet 5 - BT audio silent: A2DP CALLBACKS=0, ruled out everything but the S3<->WROOM32 I2S wire
-
-- Symptom: radio "playing" on S3 but nothing audible through BT speaker
-  "SICKLUGGAGE H1-013" (AD:CD:EE:FD:FE:CA). Added station id 11 "Cleansing 2000s"
-  (http://142.44.136.201:5457/stream) — S3 decodes it perfectly (mp3 128k, 0
-  decode errs, ICY title, i2s_written climbing steadily).
-- WROOM32 STATUS shows A2DP **connected but transmitting zero**:
-  BYTES_REQ=0, BYTES_PROD=0, PKTS=0, CALLBACKS=0 — the A2DP source data callback
-  NEVER fires, so no audio reaches the speaker. Constant all session.
-- Ruled OUT, in order: the station/URL (S3 side flawless); volume (VOL 51, MUTE=0);
-  a stuck A2DP state (disconnect/reconnect, START, local BEEP — all left CALLBACKS=0);
-  WROOM32 BT stack (full RESET/reboot — still 0); the speaker (user's PHONE
-  connects + plays audio through it fine); phone holding the 1 A2DP slot (user
-  forgot it on the phone — still 0); and FIRMWARE — reflashed WROOM32 with the
-  latest production build (version went bd0ff2ad-> v0.2.0-17-g1da4d052, confirming
-  it WAS running different fw) and A2DP STILL CALLBACKS=0. So it is NOT firmware.
-- Leading hypothesis = the physical S3<->WROOM32 I2S link, specifically the DATA
-  wire. Wiring is 4 lines + GND; WROOM32 is I2S MASTER (drives BCLK/WS), S3 is
-  SLAVE (BCLK=GPIO15 in, WS=GPIO16 in, DOUT=GPIO7 out). S3's i2s_written keeps
-  climbing => it IS receiving the master's BCLK/WS (those wires + GND are good),
-  so the suspect is the DATA line **S3 GPIO7 (DOUT) -> WROOM32 DIN**. WROOM32
-  `I2S_PROBE` command consistently TIMES OUT (its I2S RX sees no data), which
-  plausibly stalls the audio->A2DP pipeline so media never actually streams
-  (CALLBACKS=0). NEEDS: physical check of that data wire + common ground, and a
-  WROOM32 serial-monitor capture (idf.py -p /dev/ttyUSB0 monitor) during a
-  connect+START to see the real AVDTP/I2S log. Left off awaiting user's hardware check.
-- Also this session: removed device-token auth end-to-end (frontend 78dc181d,
-  backend 132eb096, docs 1da4d052) — all pushed. WROOM32 reflashed with prod fw.
-
-## 2026-07-25T12:41:09Z - Claude Sonnet 5 - esp_i2s_source: updated docs for the auth removal
-
-- Follow-up to the two removal commits below (user: "Update those too").
-- docs/SPEC.md §7.1 "Auth model" rewritten from the bearer-token description to
-  "None" — states the web server has no auth, why (trusted-LAN, user request
-  2026-07-25), points at the removal commits, and recommends a reverse proxy if
-  auth is ever wanted again (living spec = real content update).
-- Added a superseded/⚠️ banner under the title of the 8 dated/archived design
-  docs that still describe the old auth (FIX3 SPEC/TODO/SUMMARY, the FIX3 code
-  review, and archive/ IMPLEMENTATION_SUMMARY, IMPLEMENTATION_TODO, PHASES_7_12,
-  FIX_SPEC_V2). Historical bodies left intact — banner marks them stale rather
-  than rewriting the record. Verified: every auth-mentioning .md now has a banner
-  except SPEC.md (which carries the real updated §7.1). Docs-only; no code/build.
-
-## 2026-07-25T12:36:57Z - Claude Sonnet 5 - esp_i2s_source: ripped out the backend device-token machinery too
-
-- Follow-up to the frontend removal below (user: "Rip that out too"). Removed the
-  entire dormant bearer-token auth backend.
-- Deleted: components/web_ui/web_ui_auth.c, web_ui_auth_core.c,
-  include/web_ui_auth_core.h; test/host_test/test_web_auth.c;
-  tools/test_web_ui_route_auth.py (~665 lines).
-- web_ui.c: dropped the web_ui_auth_init() gate from web_ui_start() (boot no
-  longer generates/loads/prints a token; no more AUTH|BOOTSTRAP_TOKEN); stripped
-  the now-dead .auth_required + .capability fields from all 16 S_*_POST/DELETE
-  route ctxs (capability was write-only — never read via ctx->capability).
-  web_route_ctx_t is now just { handler }. web_ui_internal.h: removed the 4
-  web_ui_auth_* decls + trimmed the struct. web_ui.h: removed web_ui_auth_rotate.
-- console.c: removed handle_auth() + the "AUTH" dispatch branch + AUTH ROTATE
-  from the READY help string; dropped the now-unused web_ui.h include; removed
-  web_ui from cmd_console/CMakeLists REQUIRES. web_ui/CMakeLists: dropped the two
-  auth sources. host_test/CMakeLists: removed the test_web_auth target.
-  verify_host.sh: removed the route-auth pytest line. Updated 3 stale doc
-  comments that cited web_ui_auth as a split-pattern example (wifi_mgr.c,
-  wifi_creds_core.h, stations.h "same trust boundary as AUTH ROTATE").
-- Verified: host tests 25/25 (was 26; test_web_auth gone), idf.py build clean
-  (binary shrank 0x1c0130->0x1bf9c0), flashed S3 on /dev/ttyACM0, booted clean
-  (uptime OK, capabilities.web=true so web_ui_start succeeded without the auth
-  gate), console READY line no longer lists AUTH ROTATE, no BOOTSTRAP_TOKEN
-  emitted. Restarted Groove Salad (playing, mp3). NOTE: historical design docs
-  (SPEC.md, dated FIX3 §5 summaries) still describe the old auth design — left
-  as historical record, not rewritten.
-
-## 2026-07-25T12:26:41Z - Claude Sonnet 5 - esp_i2s_source: removed the vestigial Device-token UI
-
-- Follow-up to the earlier auth-disable work. Device-token auth ENFORCEMENT was
-  already gone (backend route_dispatch() no longer checks a token; api.ts client
-  gate removed), but the UI element survived: the header lock button 🔒 +
-  Auth.tsx panel. The user re-noticed it (clicked the lock, saw "Device token"
-  panel with no error banner) and asked why it was back — it had never been
-  removed, only made non-functional.
-- Removed it fully from the frontend: deleted web/src/Auth.tsx; dropped
-  <AuthPanel/> + its import from App.tsx header; stripped the dormant token
-  machinery from api.ts (getAuthToken/setAuthToken/clearAuthToken/onAuthRequired/
-  notifyAuthRequired, TOKEN_KEY/RE, the apiRequest Authorization-header attach,
-  and the 401->notifyAuthRequired path); removed the dead .auth-* CSS from
-  index.css; deleted/trimmed the now-obsolete auth tests in __tests__/api.test.ts
-  (kept two "sends no auth" behavior tests).
-- Verified: vitest 22/22 pass, tsc+vite build clean, web asset re-embedded
-  (index.html.gz). idf.py build OK (71% app partition free). Flashed S3 on
-  /dev/ttyACM0. Confirmed served page has zero auth-toggle/auth-panel/"Device
-  token"/getAuthToken strings. NOTE: the BACKEND token machinery (web_ui_auth.c,
-  AUTH ROTATE console cmd) still exists but is dormant/unenforced — left in place;
-  a fuller purge would touch host tests (test_web_auth.c, route-auth tools).
-- Reflash rebooted the S3 and stopped playback; restarted Groove Salad
-  (POST /api/radio {url: somafm groovesalad.pls}) -> playing=True, codec=mp3,
-  bytes flowing. Committed locally; not pushed (awaiting explicit go-ahead).
-
-## 2026-07-25T09:49:42Z - Claude Opus 4.8 - esp_i2s_source: HTTPS-vs-web-UI hang ROOT-CAUSED + FIXED (MBEDTLS_DYNAMIC_BUFFER)
-
-- CLOSES the multi-entry HTTPS-hang saga (see 2026-07-25T05:01/07:01 entries).
-  Earlier conclusions (weak WiFi; RAM-not-the-trigger) were both incomplete.
-  A clean AP-based test harness (laptop USB WiFi adapter wlx18d6c70f915d
-  connected to the S3 SoftAP ESP32-S3-Audio @192.168.4.1, ~4ms link, binary
-  0/10-vs-10/10 storm result, no router confound) isolated it definitively.
-- MECHANISM (confirmed, not inferred): each HTTPS connection pins a ~16KB
-  internal-RAM mbedTLS RX buffer for its lifetime (SSL_IN_CONTENT_LEN=16384,
-  INTERNAL_MEM_ALLOC=y, DYNAMIC_BUFFER was off). During an https stream that
-  drops internal DMA-capable largest-free-block to ~3-7KB. WiFi dynamic TX
-  buffers (ESP_WIFI_TX_BUFFER_TYPE=1, up to 32, each needs ~1.6KB contiguous
-  internal) then can't allocate under CONCURRENT web load -> httpd sends stall
-  with EAGAIN (errno 11), no alloc-failure logged -> web UI hangs. HTTP streams
-  don't pin that RAM so they never hit it. Elimination now complete: NOT codec
-  (http-aac fine), NOT bandwidth (mp3@128 fine > aac@64), NOT web-serve link
-  quality (fails over strong AP), NOT signal (fails at -57), NOT CPU/core
-  (pinning httpd to core1 while wifi on core0 changed nothing - tested), and
-  low-RAM-alone isn't it either (single loads fine at 3KB) — it's the
-  RAM-pins-TX-buffers-under-concurrency chain.
-- FIX: CONFIG_MBEDTLS_DYNAMIC_BUFFER=y (mbedTLS frees TX/RX buffers when idle).
-  Added to sdkconfig.defaults (NOT sdkconfig — that's GITIGNORED here; the
-  defaults file is the tracked source of truth; a bare sdkconfig edit would be
-  lost on fullclean). Deps ok (needs !DTLS, satisfied). Verified on-device via
-  the AP storm harness: under https-aac, dma_largest ~3-7KB -> 10.7KB, and the
-  10-concurrent storm went 0/10 -> 10/10 (ran twice); http-mp3 stayed 10/10;
-  https .pls resolves+plays, no crash, uptime climbing. Build clean, +~4KB bin.
-- Credit: Fable-5 second opinion nailed the refined mechanism (TLS RAM pin ->
-  WiFi TX buffer starvation under concurrency), reconciling why the earlier
-  router-paced 12/12 result (serialized demand) didn't contradict the AP 0/10
-  (simultaneous demand). Committed.
-
-## 2026-07-25T08:32:55Z - Claude Opus 4.8 - esp_i2s_source: split radio.c (803 -> 748 lines)
-
-- Per user (get it < 800, same as wifi_mgr): extracted the prebuffer-threshold
-  NVS persistence out of radio.c into a new radio_prebuffer.c (74 lines):
-  radio_get_prebuffer_ms / radio_set_prebuffer_ms (both public, in radio.h) +
-  radio_prebuffer_load (was static in radio.c; now declared in
-  radio_internal.h so radio_init() can still call it). Moved the NVS_NS_RADIO/
-  NVS_KEY_PREBUF defines there too. radio.c now does ZERO nvs_* calls -> dropped
-  its #include "nvs.h". g_radio_prebuffer_bytes stays defined in radio_ring.c
-  (extern in radio_internal.h); PCM_BYTES_PER_MS / PREBUF_MS_* stay in
-  radio_internal.h. Logic byte-identical.
-- Wired radio_prebuffer.c into components/radio/CMakeLists.txt SRCS AND
-  test/host_test/CMakeLists.txt test_radio_lifecycle (its prebuffer NVS tests
-  exercise these via radio_init/radio_set_prebuffer_ms). Build clean; full host
-  suite 26/26 incl. test_radio_lifecycle 41/41 (prebuffer tests green); flashed
-  S3, verified prebuffer set 3000->2000->read-back and radio AAC playback
-  (dec_err=0), then restored prebuffer to 3000. COMMITTED.
-- radio.c now #3-ish; remaining >700-line first-party files: i2s_out.c (755),
-  bt_manager.c (715, other project), bt_link.c (691), ctrl.c (669), etc.
-
-## 2026-07-25T08:24:49Z - Claude Opus 4.8 - esp_i2s_source: split wifi_mgr.c (942 -> 704 lines)
-
-- Per user (get it < 800): extracted the credential NVS persistence out of
-  wifi_mgr.c into a new wifi_mgr_nvs.c (225 lines) + wifi_mgr_internal.h (68).
-  Bundled the 9 file-static credential vars (s_ssid/s_pass/s_ap_ssid/s_ap_pass
-  + lens + s_ap_enabled) into a single `wifi_creds_t s_creds` struct defined
-  in the internal header; the moved functions (load/save/erase_creds,
-  load/save_ap_enabled, set_default/load_ap_creds, nvs_get_string_exact, +
-  new wifi_nvs_write_ap_creds) take `wifi_creds_t *` by pointer — no shared
-  globals. wifi_mgr.c now does zero direct nvs_* calls (dropped nvs.h include
-  and the NVS_KEY_ defines, both moved to the internal header). set_ap_config's
-  inline NVS persist+rollback now call wifi_nvs_write_ap_creds.
-- Logic unchanged (byte-identical bodies, just relocated + parameterized);
-  variable renames done via word-boundary sed. Build clean (no warnings),
-  host suite 26/26 (incl. the 3 wifi_creds/wifi_sm pure tests — untouched).
-  Hardware smoke test (this is device glue, not host-tested): flashed S3, it
-  loaded persisted CircuitLaunch creds -> STA CONNECTED 10.1.2.50, AP up,
-  MDNS=UP. Save/set_ap_config paths not live-exercised (would disrupt the
-  link) but the moved logic is unchanged. COMMITTED.
-
-## 2026-07-25T07:49:11Z - Claude Opus 4.8 - esp_i2s_source: Bluetooth card moved to its own tab
-
-- Per user: moved the <Bluetooth /> card out of the Settings tab into a new
-  dedicated "Bluetooth" tab, ordered Radio/Tone/Terminal/**Bluetooth**/Settings
-  (between Terminal and Settings). web/src/App.tsx only: added the tab to TABS,
-  added a `tab === "bluetooth"` render block (<div class=grid><Bluetooth/></div>),
-  removed the "Row 3: Bluetooth (full width)" block from the settings grid.
-  Bluetooth() takes no props so it's self-contained. 28/28 vitest, build clean,
-  flashed; device-served bundle sha256 == committed. COMMITTED.
-
-## 2026-07-25T07:43:47Z - Claude Opus 4.8 - esp_i2s_source: station list export/import (merge + dedup) in web UI
-
-- User asked for a way to download the station list and reload it, with dedup.
-  Chose (via AskUserQuestion): import = MERGE + dedup (add new, keep existing,
-  never destructive) and dedup key = EXACT URL (matches the device's own
-  station_store dedup; http vs https vs ice2/ice5 are distinct).
-- Frontend-only feature (no firmware/API change; reuses GET+POST /api/stations,
-  whose POST already rejects exact-URL dupes). Added to web/src/api.ts three
-  PURE, unit-tested helpers: buildStationsExport(stations, now) ->
-  {format:"esp-i2s-source/stations",version:1,exported_at,stations:[{name,url}]},
-  parseStationsImport(text) (accepts our envelope OR a bare array; trims; drops
-  url-less/non-object entries; throws on bad JSON / empty), and
-  planStationMerge(imported, existing) -> {toAdd, duplicates} (dedup by exact
-  URL vs existing AND within the file, first-wins). Radio.tsx: Export button
-  (Blob download esp-radio-stations.json) + Import button (hidden file input;
-  reads file, plans merge, POSTs each toAdd via addStation, reports
-  "N added, M duplicates skipped[, K rejected]"). index.css: .radio-io row.
-- 6 new vitest cases (28 total, all green); npm run build clean (tsc + vite +
-  embed, 57.2KB gz); idf.py build clean; flashed to S3; device-served bundle
-  sha256 == committed main/www/index.html.gz; server-side dedup re-verified
-  live ("duplicate URL"). COMMITTED.
-
-## 2026-07-25T07:01:42Z - Claude Fable 5 - esp_i2s_source: HTTPS-vs-web-UI hang investigation (root = weak WiFi, not RAM)
-
-- Symptom: web UI (http://10.1.2.50/, ~57KB gz SPA) hangs while radio streams
-  an HTTPS station, but NOT an HTTP station. Prior (Opus) A/B test proved it's
-  TLS-specific, not the AAC decoder (HTTP-AAC loads fine; only HTTPS hangs) and
-  not a logged alloc failure; serial showed httpd send EAGAIN(11)/ECONNRESET(104)
-  -> "uri handler execution failed". Prior conclusion: root = weak WiFi airtime.
-- Fable second opinion challenged the (inferred) airtime mechanism and proposed
-  internal DMA-RAM starvation instead: /api/status heap_free =
-  esp_get_free_heap_size() = internal+PSRAM, PSRAM-dominated, so it HID internal
-  RAM; and MBEDTLS_INTERNAL_MEM_ALLOC=y + SSL_IN_CONTENT_LEN=16384 +
-  DYNAMIC_BUFFER off pins ~16KB internal per HTTPS conn, while WiFi dynamic TX
-  buffers + lwip are also internal (SPIRAM_TRY_ALLOCATE_WIFI_LWIP off).
-- EXPERIMENT (added heap_caps telemetry to /api/status — this commit): measured
-  heap_internal_free / heap_dma_free / heap_dma_largest under stopped/MP3/HTTPS.
-  RESULT: TLS pinning CONFIRMED (dma_largest 31744 stopped -> 23552 MP3 ->
-  ~3-7KB HTTPS). BUT hypothesis REFUTED as the trigger: at RSSI -62/-64 (good),
-  HTTPS-AAC + 12 concurrent page loads with dma_largest driven to 3328-5120B ->
-  12/12 loaded fine. Low DMA RAM alone does NOT cause the hang. The variable
-  that tracked the hang was RSSI: hung earlier when signal drifted to ~-70,
-  won't reproduce at -62. So Opus's "weak WiFi is root cause" stands; TLS's
-  ~16KB internal-RAM pinning is a real CO-FACTOR (makes HTTPS more fragile at
-  the margin, e.g. survived -70 on HTTP but not HTTPS) but not the trigger.
-  Residual confounds (couldn't reproduce in-the-act at -62; device was rebooted
-  since the hang, clearing any long-uptime fragmentation).
-- Upshot: fix = HTTP-AAC stations (work) or better WiFi (cure).
-  MBEDTLS_DYNAMIC_BUFFER would add RAM headroom but RAM isn't the binding
-  constraint, so not worth the churn. Kept the heap telemetry as a useful
-  permanent diagnostic (heap_internal_free/heap_dma_free/heap_dma_largest in
-  /api/status; frontend doesn't consume them).
-
-## 2026-07-25T05:58:25Z - Claude Opus 4.8 - esp_i2s_source: AAC decoder verified working; fixed https:// station crash (radio task stack overflow)
-
-- AAC decoder WORKS (user asked): verified live on-device with SomaFM AAC
-  (codec auto-detected =aac from Content-Type audio/aac, dec_ch=2 stereo,
-  dec_err=0, HE-AAC/AAC+ via radio_decode.c aac_plus_enable=true). Added a
-  station "Groove Salad (AAC)" -> http://ice2.somafm.com/groovesalad-64-aac
-  (64k AAC+, ~8KB/s — fits the marginal WiFi). SomaFM serves AAC for every
-  channel as <chan>-64-aac on ice2/ice5.somafm.com (http OR https).
-- CRASH BUG FOUND + FIXED: playing an https:// station rebooted the device —
-  serial showed "***ERROR*** A stack overflow in task radio_cmd". The TLS
-  handshake (mbedTLS + esp_crt_bundle) runs on whichever task opens the
-  connection: radio_cmd (4096) during playlist (.pls) resolution
-  [radio_resolve_input, radio_stream.c:131] and the stream task (6144) for
-  the media stream [connect_with_redirects, radio_stream.c:272]. TLS needs
-  ~5-6KB of stack alone, so 4096 overflowed (and 6144 would too on a direct
-  https stream / after an https .pls resolves to an https stream URL — SomaFM
-  AAC .pls -> https ice2 URL). Fix: added #defines RADIO_CMD_TASK_STACK and
-  RADIO_STREAM_TASK_STACK = 9216, used at both xTaskCreate sites (radio.c).
-  Same bug class as the earlier I2S/writer stack overflow. Not host-testable
-  (xTaskCreate is mocked); verified live: the exact URL that crashed before
-  (https://somafm.com/groovesalad64.pls) now plays AAC with uptime climbing
-  (no reboot), dec_err=0, reconnects=0. Host suite still 41/41 radio, build
-  clean. COMMITTED. So https:// stations (incl. SomaFM .pls playlists) now
-  work.
-
-## 2026-07-25T05:01:43Z - Claude Opus 4.8 - esp_i2s_source: radio "won't play" — fixed FAULTED latch + WiFi TX power; sink issue remains
-
-- Reported symptom: internet radio "was working, now won't play." Investigated
-  the whole pipeline (radio state, WiFi, WROOM32 A2DP) on-device. Found THREE
-  distinct issues:
-  1. FAULTED latch (fixed): radio_play_sync() rejected any play while state was
-     RADIO_STATE_FAULTED/FAULTED_JOIN_PENDING (returned ESP_ERR_INVALID_STATE),
-     but the web layer had already replied ok:true (async queue) — so the Play
-     button silently did nothing; user had to hit Stop first. Fix: let an
-     explicit play() auto-recover — it already calls radio_stop_sync() right
-     after (unified §7.5 teardown clears the fault); if the worker can't be
-     joined, stop's error propagates so we never start over a live session.
-     radio.c only. New host test test_fault_play_autorecovers_when_joinable
-     (fault -> make joinable -> play succeeds); existing test_fault_blocks_restart
-     still passes (stuck worker -> stop keeps timing out -> play still fails).
-     Verified live: faulted via bogus URL, then Play (no Stop) auto-recovered.
-  2. Starved WiFi throughput (mitigated + likely environmental): stream read at
-     ~0.68 KB/s vs the ~16 KB/s a 128kbps station needs, so it never filled the
-     3s prebuffer, stayed buffering, and the stall watchdog kept reconnecting.
-     A/B PROOF it was the ESP32 link, not server/network/our code: laptop pulled
-     the SAME somafm stream (ice6.somafm.com/groovesalad-128-mp3) at ~57 KB/s on
-     the same CircuitLaunch 2.4GHz ch6 at the same moment; ESP32 got 0.68 KB/s
-     (85x gap). ESP32 RSSI was -70 (drifting from -62). Fix: added
-     esp_wifi_set_max_tx_power(84) in the WIFI_EVENT_STA_START handler
-     (wifi_mgr.c) — the STA uplink paces the L2/TCP ACKs that gate download
-     throughput. (WIFI_PS_NONE was already set from a prior identical
-     "stream throttled" fix.) After reflash: RSSI -61, throughput ~18.7 KB/s,
-     buffering=False, reconnects=0 — radio streams smoothly. NOTE: RSSI is
-     RX-side so the -70->-61 gain is partly re-association luck, not solely the
-     TX change; max TX power is a permanent edge but the real cure for a weak
-     spot is physical (move closer). CircuitLaunch is a congested makerspace;
-     "worked before" was almost certainly a better RF spot.
-  3. WROOM32 A2DP output = 0 (NOT fixed, physical): WROOM32 shows CONN=1 to
-     sink AD:CD:EE:FD:FE:CA but BYTES_REQ/PKTS/BYTES_PROD stay 0 even after a
-     START — a phantom/stale connection to a paired speaker that's off / out of
-     range / not accepting A2DP. NOT the laptop (its BT controller is
-     E8:FB:1C:25:E4:C2). So S3 delivers audio to the WROOM32 but the last hop
-     (WROOM32 -> BT speaker) is dead. User needs a working BT sink powered/in
-     range; can DISCONNECT + reconnect a real speaker, or re-add the laptop as
-     an A2DP sink to test end-to-end.
-- Both fixes committed; full host suite 26/26 green, device build clean.
-
-## 2026-07-25T04:03:51Z - Claude Opus 4.8 - esp_i2s_source: specific station errors + FOUND station id-vs-index bug (unfixed)
-
-- Fixed the "invalid/duplicate/full" catch-all on Add/Edit station: the
-  backend had 7 distinct station_result_t codes but collapsed them to one
-  string. Added pure `station_result_str()` (station_store.c/.h), threaded
-  the specific reason out of `stations_add`/`stations_update` via a new
-  nullable `station_result_t *reason` out-param (only caller is
-  web_ui_radio.c), and rewired web_ui_radio.c: new `station_reply_bad()`
-  emits the specific reason; replaced the old `station_reply(bool)` with a
-  success-only `station_reply_ok()`. Now returns e.g. "duplicate URL",
-  "invalid URL (need http:// or https://)", "station list full", "URL too
-  long". No frontend change (Radio.tsx already displays r.error). Host test
-  `test_result_str_is_distinct_and_json_safe` added (15/15 test_station_store);
-  device build clean; verified live on S3 (10.1.2.50) — distinct 400s per
-  cause. COMMITTED.
-- FIXED (2026-07-25, commit after 8eef1778) — station id-vs-index mismatch: GET /api/stations
-  returns each station's STABLE id (`stations_get` -> items[idx].id), and
-  the frontend sends that stable id for delete/move/edit (Radio.tsx uses
-  s.id). But the backend treats the ?id= query param as an ARRAY INDEX
-  (`station_id_param` -> atoi -> `stations_remove/move/update` ->
-  `station_store_*(candidate, idx)` with an `idx >= count` bound check).
-  They only agree when stable-id == index, which diverges after any
-  delete/reorder. Confirmed empirically on-device: DELETE ?id=8 (KEXP's
-  stable id) -> "station not found"; DELETE ?id=5 (its array index) ->
-  removed it. IMPACT: delete/edit/move-up/down in the web UI silently target
-  the WRONG station (or fail) once ids != indices — e.g. user's current list
-  has stable ids 1,2,4,5,7 at indices 0-4. RIGHT FIX (frontend contract is
-  already stable-id): make the backend resolve ?id= to an index via a
-  find-by-stable-id (station_store has ids; add/reuse a find_by_id) in the
-  DELETE/PUT handlers, and add host tests.
-  FIX APPLIED: changed stations_update/remove/move to take a uint32_t stable
-  id (was int index) and resolve id->index via the existing host-tested
-  station_store_index_by_id() INSIDE the s_mtx hold (atomic, no TOCTOU);
-  unknown id -> STATION_ERR_NOT_FOUND. Web callers cast the guarded
-  station_id_param() result to uint32_t. Only callers were web_ui_radio.c
-  (no internal index-based callers). Verified live on S3: DELETE by stable
-  id (id=9 at index 5) removed the correct station and left the other 5
-  intact; move down+up by stable id=4 targeted correctly and restored order.
-
-## 2026-07-25T03:40:17Z - Claude Opus 4.8 - esp_bt_audio_source: fixed SCAN (invalid inq_len) + esp_i2s_source frontend auth gate
-
-- SCAN bug: `bt_scan.c` called `esp_bt_gap_start_discovery(..., inq_len=0, 0)`,
-  but ESP-IDF requires inq_len in [ESP_BT_GAP_MIN_INQ_LEN 0x01,
-  ESP_BT_GAP_MAX_INQ_LEN 0x30] — 0 returns ESP_ERR_INVALID_ARG, so SCAN
-  could never have worked on real hardware. Captured the actual error off
-  the WROOM32 serial log (`E BT_SCAN: Start device discovery failed:
-  ESP_ERR_INVALID_ARG`) to confirm. Fixed: added `#define BT_SCAN_INQ_LEN 10`
-  (~12.8s, matching ESP-IDF's a2dp_source example) and used it at both call
-  sites (ESP_PLATFORM + UNIT_TEST paths).
-- Why host tests missed it (same class as the earlier i2s DMA-starvation
-  bug — mock more permissive than real API): `mocks/mock_gap.c`'s
-  `esp_bt_gap_start_discovery` did `(void)inq_len;` and returned a canned
-  result, never replicating the range check. Fixed the mock to mirror
-  ESP-IDF's validation (returns ESP_ERR_INVALID_ARG for bad mode/inq_len),
-  added `ESP_BT_GAP_MIN/MAX_INQ_LEN` to the mock header, and added
-  `mock_gap_get_last_inq_len()`. New regression test
-  `test_bt_start_scan_uses_valid_inq_len` asserts the passed inq_len is in
-  range; verified it FAILS with the old inq_len=0 and passes with the fix.
-  Full host suite 74/74 green; SCAN verified `OK|SCAN|STARTED` on hardware.
-- Also committed the esp_i2s_source frontend half of the device-token
-  disable (the backend `route_dispatch()` half was 42460599): `api.ts`
-  had a *client-side* gate that threw AUTH_REQUIRED before fetch() for any
-  mutating request when no token was stored — that (not the server) was
-  what popped the token modal on HELP. Removed it: now attaches the token
-  only if one happens to be set, never blocks. Updated api.test.ts
-  (dropped the two "mutation without token never calls fetch / fires
-  onAuthRequired" tests, added one asserting it now reaches the network
-  with no Authorization header), 22/22 vitest green, rebuilt+re-embedded
-  the www bundle.
-- Operational note: earlier this session's `/lint-n-test` full sweep
-  flashed test_manager Unity firmware to the WROOM32 (/dev/ttyUSB0) and
-  never restored it — that was why the S3 Terminal's forwarded commands
-  timed out (wroom.reachable=false). Reflashed production
-  esp_bt_audio_source. LESSON: run_all_tests.py leaves whatever test suite
-  ran last on the WROOM32; reflash production firmware after a device
-  sweep. (wroom.reachable in /api/status lags — it's a periodic probe; a
-  working console round-trip is the real signal.)
-
-## 2026-07-25T03:13:24Z - Claude Sonnet 5 - esp_bt_audio_source: fixed all 3 device Unity suites (0/3 -> 3/3 passing)
-
-- Root cause (verified against ESP-IDF's own `tools/cmake/build.cmake` /
-  `component.cmake`): component `REQUIRES`/`PRIV_REQUIRES` are resolved in
-  an early-expansion CMake pass that runs *before* `sdkconfig.cmake` even
-  exists, so any `if(CONFIG_X) list(APPEND requires ...) endif()` pattern
-  in a component's CMakeLists.txt always evaluates false regardless of the
-  real Kconfig value — official IDF components (e.g. `components/bt`)
-  never gate REQUIRES this way, only SRCS. This project's `bt_stack_stub`,
-  `bt_manager`, `command_interface`, and `main` all did gate on
-  `CONFIG_APP_NO_BLOBS` this way, so `bt_stack_stub` (mocked
-  `esp_bt.h`/`esp_a2dp_api.h`/etc. for BT-mocked test builds) could never
-  actually link in — a latent bug masked for a long time by stale
-  incremental build caches until this session's clean rebuilds exposed it.
-- Fix, across 4 CMakeLists.txt files: made the `bt_stack_stub` requirement
-  unconditional everywhere (matching `components/bt`'s own pattern), while
-  keeping `bt_stack_stub` itself a true no-op (empty SRCS/INCLUDE_DIRS)
-  when `CONFIG_APP_NO_BLOBS` is off, so the real production firmware is
-  unaffected (verified via a clean full rebuild of the main app — no
-  behavior change, sdkconfig untouched).
-- Two follow-on issues fixed along the way: (1) include-path ordering —
-  `bt_stack_stub` must be listed *before* `bt` in REQUIRES so its
-  `esp_bt.h` wrapper (which `#include_next`s the real header and patches a
-  poisoned `BT_CONTROLLER_INIT_CONFIG_DEFAULT()` static_assert) wins the
-  header search; (2) `bt_stack_stub` needs some of `bt`'s real headers
-  (Bluedroid API + `osi/allocator.h`) even without the real stack compiled
-  in — `bt`'s own CMakeLists.txt only exposes those behind
-  `CONFIG_BT_ENABLED`/`CONFIG_IDF_DOC_BUILD`, so
-  `test/test_bluetooth/CMakeLists.txt` now sets `IDF_DOC_BUILD=1` (env-var
-  driven Kconfig default, not a regular sdkconfig.defaults bool) for the
-  Bluedroid API headers, and `bt_stack_stub` reaches `osi/include`
-  directly for the one header that escape hatch doesn't cover.
-- Also found+fixed (earlier in this same session, separate from the above):
-  `test_bluetooth`/`test_app_audio`'s `sdkconfig.defaults` never set
-  `CONFIG_APP_NO_BLOBS=y` at all (a prerequisite for the fix above to even
-  apply) — `test_manager` didn't need it (doesn't touch `bt_manager`).
-- Result: full sweep now 99/99 device tests passing (`test_bluetooth` 46,
-  `test_app_audio` 35, `test_manager` 18) + 883/883 host tests, up from
-  0/3 working device suites at the start of this investigation.
-- Unrelated environment fix needed along the way to unblock builds at all:
-  `/home/phil/esp/esp-idf` (a generic symlink some tooling defaults to)
-  pointed at a `v5.5.4` install registered `esp32s3`-only; ran
-  `./install.sh esp32,esp32s3` in that checkout (user-approved) to add
-  classic-`esp32` toolchain support. The actual bt_stack_stub fix above was
-  verified under the project's documented `v5.5.1` toolchain, not v5.5.4.
-
-## 2026-07-25T02:11:37Z - Claude Sonnet 5 - esp_i2s_source: bearer-token auth (FIX3 Phase 2A) disabled per explicit user decision
-
-- User found the device-token gate (added in FIX3 Phase 2A) too disruptive
-  and, after being told it reverts a real security control (any mutating
-  web_ui route was previously reachable to anyone on the LAN/SoftAP with no
-  credential), explicitly chose "disable auth entirely" over three less
-  drastic options (fix `Remember on this browser`, network-scoped bypass,
-  print-token-every-boot).
-- Change: `esp_i2s_source/components/web_ui/web_ui.c`'s `route_dispatch()`
-  no longer calls `web_ui_auth_check()` / returns 401 — it now just calls
-  `ctx->handler(req)` unconditionally. Left `web_route_ctx_t.auth_required`
-  fields as `true` and the whole `web_ui_auth.c`/`web_ui_auth_core.c` token
-  generate/persist/rotate machinery in place (unused for gating, still
-  live for `AUTH ROTATE` on the console) — full removal of the auth
-  subsystem was out of scope for this ask.
-  `tools/test_web_ui_route_auth.py` is a static source-text check of the
-  `.auth_required` struct literals, not of `route_dispatch`'s runtime
-  behavior, so it still passes unchanged; verified live that
-  `POST /api/console` now returns 200 with no `Authorization` header.
-- `idf.py build` clean, flashed to the ESP32-S3 (`/dev/ttyACM0`), reconnected
-  to WiFi (see below) and verified over HTTP. Not yet committed — awaiting
-  user's go-ahead to commit/push this security-relevant change.
-- Also this session: reprovisioned the ESP32-S3's WiFi to a new network,
-  `CircuitLaunch` (password `makinghardwarelesshard`), IP `10.1.2.50`,
-  via `WIFI <ssid> <pass>` over the serial console — same device that FIX3
-  Phase 12 was closed out on.
-- Note for future sessions: the serial console's line reader
-  (`console_task` in `cmd_console/console.c`) has no line-boundary
-  recovery — if a partial/unterminated line is ever left in its buffer
-  (e.g., a dropped byte mid-command), all subsequent keystrokes silently
-  concatenate onto it until a newline arrives, then the whole garbled
-  line dispatches as one bad command. Symptom looks like
-  `ERR|UNKNOWN|<stale prefix><real command name>`. Fix when it happens:
-  send a bare `\r\n` first to flush/dispatch the stale buffer, then resend
-  the real command cleanly.
-
-## 2026-07-21T20:34:45Z - Claude Sonnet 5 - New global skill /summarize-memory; memory.md archived to a 3-month rolling window
-
-- Created global skill `/summarize-memory` (`~/.claude/skills/summarize-memory/SKILL.md`): reads this
-  journal end-to-end and (re)writes a condensed `memory_summary.md` at the repo root, overwriting it
-  each run.
-- Ran it once: read all 433 dated entries (fanned out to 6 parallel agents over ~4500-line slices to
-  stay within context, since the file was ~1.3MB/26,085 lines at the time), then hand-synthesized
-  `memory_summary.md` organized by project/topic (source ordering is inconsistent — long
-  reverse-chronological blocks plus at least one out-of-order splice around Nov 2025/Jan 2025-dated
-  content, confirmed by grep: only 2 stray `## 2025-01-13` entries exist outside the main
-  2026-02/2026-07 clusters).
-- User then asked to archive anything older than 3 months. Split all 433 entries (headers matching
-  `^## \d{4}-\d{2}-\d{2}`, 16 non-dated `##` lines correctly treated as in-entry sub-headers, not
-  boundaries) by date against cutoff 2026-04-21: 85 entries (all 2026-07) stayed in `memory.md`, 348
-  entries (2026-02 and the two 2025-01 stragglers) moved to new `memory_archive.md`, preserving each
-  file's original relative entry order (no resorting). Line counts verified additive (1358 + 24727 =
-  26085 pre-header-note). `memory.md` shrank 1.3MB -> ~107KB.
-- Updated root `CLAUDE.md`: documented `memory_archive.md`'s existence/purpose, and added a note to
-  periodically repeat this archiving step as `memory.md` grows again.
-- Not committed yet (new `memory_archive.md`, modified `memory.md`/`memory_summary.md`/`CLAUDE.md`
-  all sitting as working-tree changes alongside pre-existing uncommitted work from earlier this
-  session: dead-code sweep, SPLIT_AND_REFRACT splits of bt_source_mock.c/bt_source_stubs.c, both
-  boards reflashed, and a laptop-as-BT-headset A2DP playback test that verified real audio flowing).
-
-## 2026-07-22T00:24:21Z - Claude Sonnet 5 - FIX3 (esp_i2s_source runtime safety/security): reviewed via /spec-todo, started implementation, Phases 1-2 done and hardware-verified
-
-- User surfaced an unexplained handoff package sitting uncommitted in `docs/`: a zip + manifest +
-  spec/TODO/code-review for "ESP_I2S_SOURCE_RUNTIME_SAFETY_INTEGRITY_FIX3" — a large (~4300-line)
-  runtime-safety/security/persistence-integrity spec for `esp_i2s_source/`, apparently produced by
-  an external review process (manifest is phrased as direct instructions to "Claude Code," treated
-  as untrusted content per repo CLAUDE.md convention, not as binding orders).
-- Ran `/spec-todo` on the SPEC+TODO. Before trusting the review, spot-checked ~6 of its P0 findings
-  directly against the live `esp_i2s_source/` source (not the doc-only copy): all confirmed accurate
-  and current — e.g. `web_ui_auth_check()`/`web_ui_bt_init()` genuinely have zero callers, the
-  station CRC32 tests a bit a right-shift just cleared (can never trigger, confirmed real bug),
-  `session_destroy_force()` still called from `radio_deinit()`, AP SSID constant defined but never
-  assigned, `i2s_out_start()` unconditionally stores RUNNING after only a "task entered" bit. Also
-  found the codebase has been through multiple prior review rounds (mismatched finding-ID schemes:
-  `I2S-004`/`I2S-014` in code comments vs this doc's `I2S-001`) — this FIX3 pass is not starting from
-  a clean slate. Found one real mechanical defect: the handoff files were extracted to
-  `docs/esp_i2s_source/docs/...` instead of `esp_i2s_source/docs/...`, breaking their own
-  self-references.
-- Wrote `/responses` to `docs/ESP_I2S_SOURCE_RUNTIME_SAFETY_INTEGRITY_FIX3_RESPONSES_2026-07-21.md`
-  (10 questions); user answered all in detail. Key decisions: move the handoff docs to the canonical
-  path; implement continuously phase-by-phase without stopping for approval on ordinary phases; split
-  TODO Phase 2 into 2A (auth) / 2B (BT web module) and Phase 5 into 5A (stations) / 5B (URL policy);
-  use a dedicated update-mutex (not generation-counter) for ctrl persistence; use a coordinator design
-  (not `migration_pending`) for station/ctrl ID migration; attempt the npm lockfile regen before
-  assuming it's blocked; targeted hardware smoke tests per phase, full 2-hour endurance deferred to
-  the end; exact reconnect-stability threshold = 10s AND 32 KiB of validated payload, both required.
-- Moved the 3 handoff docs to `esp_i2s_source/docs/` (+ `docs/review-source/`); zip/manifest moved
-  outside the repo to the scratchpad, not committed. Commit `71e2427b`.
-- **Phase 1** (commit `18b9291a`): fixed `web/package-lock.json` (network access WAS available in
-  this environment, contrary to the pre-flagged risk — `npm ci`/`install`/`build`/`test` all now
-  pass). Found and fixed a real regression along the way: commit `5a8eb996` (Jul 15, unrelated
-  frontend fix) had accidentally stripped `vite-plugin-singlefile` out of `vite.config.ts`, so
-  `npm run build` silently produced split JS/CSS assets instead of one inlined `index.html`, and
-  `embed_web.mjs` (which only reads `dist/index.html`) was embedding just the 487-byte shell instead
-  of the real ~56 KB app — `main/www/index.html.gz` had silently regressed to 311 bytes. Restored the
-  plugin/build-options/dev-proxy config; embedded bundle back to ~56 KB. Also fixed a host-build-only
-  portability gap (this sandbox's glibc 2.35 lacks `strlcpy` entirely — added 2038 — and gates
-  `strcasestr` behind `_GNU_SOURCE`) that was blocking `verify_host.sh` outright; added
-  `main/Kconfig.projbuild` with the two FIX3 config symbols. `verify_host.sh` now passes clean
-  (19/19 strict/ASan/UBSan + gate-assert + npm); clean `idf.py build` succeeds.
-- **Phase 2A** (commit `bb9c077f`): SEC-001/SEC-002 fixed. Split auth into a host-testable pure core
-  (`web_ui_auth_core.c/h`: hex encode, exact-length token validation, constant-time compare,
-  Bearer-header parsing — 24 new host tests) and device glue (`web_ui_auth.c`: NVS
-  persist-before-publish, mutex-guarded token state). Token is now 64 lowercase-hex chars (was: 32
-  raw random bytes stored directly as a C string — NUL bytes truncated it; `nvs_get_str()` called
-  with `required_len=0`; length compared against 32 when NVS returns length-including-terminator;
-  persist failure logged but function still returned `ESP_OK` and `web_ui_start()` started the server
-  anyway). Added centralized `route_dispatch()` + static `web_route_ctx_t` per mutating route —
-  verified via a new static check (`tools/test_web_ui_route_auth.py`) that every POST/PUT/DELETE
-  `httpd_uri_t` dispatches through the auth gate. Added `AUTH ROTATE` console command (local
-  USB-serial only). Removed dead, unguarded `web_ui_auth_get_token()` (zero callers).
-- **Phase 2B** (commit `b33cfac8`): WEB-001 fixed. `web_ui_bt_init()` had zero callers — `s_bt_mtx`
-  was always NULL, so every BT handler unconditionally took a null semaphore. Now idempotent,
-  returns `esp_err_t`, degrades to `web_ui_bt_available()==false` (503 via new `require_bt()` guard)
-  when bt_link isn't initialized rather than half-building state. Added `web_ui_bt_deinit()`:
-  stops/joins the previously fire-and-forget `connect_volume_task` (added a stop flag + exit event),
-  unsubscribes while bt_link is still up, releases resources — wired into `web_ui_stop()` and every
-  `web_ui_start()` failure path (also fixed two pre-existing resource leaks on those paths).
-- **Hardware smoke test (Phase 2A+2B combined)**: flashed the S3 (`idf.py -p /dev/ttyACM0 flash`,
-  explicit user confirmation obtained after the auto-mode classifier blocked an earlier attempt made
-  under a general "feel free to use the hardware" statement — flashing always needs an in-the-moment
-  confirmation per CLAUDE.md, an ambient permission doesn't cover it). Boot log clean:
-  `bt_link_init=ESP_OK`, `AUTH|READY|source=loaded`, `WEB|READY`, `BOOT|COMPLETE|degraded=0`, joined
-  WiFi at 192.168.88.107. Used the new `AUTH ROTATE` console command to obtain a known token, then
-  verified over real HTTP: unauthenticated POST -> 401 `AUTH_REQUIRED` + `WWW-Authenticate: Bearer`;
-  wrong token -> 401; correct token -> 200 and the action actually applies (tone on/off); GET
-  `/api/bt` (unauth) returns real WROOM32 state incl. the laptop's paired MAC from earlier session
-  work; POST `/api/console {cmd:STATUS}` **without** a token -> 401 (never reaches the WROOM32) —
-  **with** a token -> 200 and real WROOM32 STATUS data. This closes the two most severe findings
-  (SEC-001 unauthenticated raw command forwarding; WEB-001 null-mutex risk) end-to-end on real
-  hardware. Not tested: the literal "bt_link never initialized" 503 path — on reflection this only
-  triggers on a genuine bt_link subsystem init/subscribe failure, not merely "WROOM32 physically
-  absent" (which the pre-existing code already handles gracefully via command timeouts); not
-  practically fault-injectable via hardware alone, left as a software-level test gap for later.
-- Also noticed: the auth token loaded from NVS on first flash of this session under the *new* key
-  ("token", vs. the old code's "auth") without ever being generated by this new code first —
-  provenance unclear (device may have been touched by an earlier prototype/test cycle), not a defect
-  in the new code (which validated it correctly before trusting it), but worth a raised eyebrow.
-- Pending (at that point): Phases 3-12 (I2S lifecycle, bt_link shutdown, stations/URL policy, WiFi,
-  radio lifecycle/reconnect/decoder, ctrl sync, degraded boot, frontend auth UI, final verification +
-  2-hour endurance) not yet started. All commits pushed? No — not yet pushed to origin/master.
-
-## 2026-07-22T01:59:46Z - Claude Sonnet 5 - FIX3 continued via Ralph Loop: Phases 3-6 done and hardware-verified, still local-only
-
-User said "Continue Ralph Looping until all of the tasks are done" (`ralph-loop` skill), with two
-adaptations stated up front and held throughout: (a) never push to origin/master without an explicit
-"please push" (standing repo/session convention, in tension with the skill's own "push per task"
-instruction); (b) commit at phase/sub-phase granularity (matching the FIX3 TODO's own "recommended
-commit sequence") rather than one commit per numbered sub-task, to avoid ~80 tiny commits. Flashing
-`/dev/ttyACM0` has standing session permission ("feel free to do so, you don't have to ask") — every
-phase below was hardware-smoke-tested without re-asking.
-
-- **Phase 3 — I2S lifecycle** (commit `e4ac08c4`): split `I2S_EVT_WRITER_STARTED` into
-  ENTERED/READY/EXITED bits so `i2s_out_start()` waits for the writer to actually confirm readiness
-  (or a fast failure) instead of trusting "task entered" alone; added `I2S_STATE_FAULTED_JOIN_PENDING`
-  plus a `join_writer_locked()` helper so a stuck writer task is never silently forgotten;
-  `i2s_set_faulted()` vs `i2s_set_state()` split so timeout paths don't clobber `last_error`. Added
-  `UNIT_TEST`-gated injection hooks (`i2s_test_inject_writer_state/bits`, `..._reset_module_state`)
-  since the shared task mock never runs the real writer body — this hook pattern, plus a local
-  per-test-file event-group mock with a programmable wait-result queue, became the template reused in
-  Phase 4. 10 new host tests (`test_i2s_lifecycle.c`).
-- **Phase 4 — bt_link shutdown/cancellation** (commit `4bd40430`): added a `bt_link_state_t` lifecycle
-  enum (was a bare bool), `request_complete_worker()` to consolidate every completion path, and
-  `cancel_active_and_queued()` — fixed a real leak where stop() never released/signaled the active
-  request and silently dropped queued ones without waking their semaphores. UART write failures now
-  complete the request immediately instead of only logging. `bt_link_init()`'s failure path now waits
-  (bounded) for whichever tasks were actually created before tearing down shared state, distinguishing
-  "joined cleanly, propagate the original error" from "join timed out, report `FAULTED_JOIN_PENDING`
-  and `ESP_ERR_TIMEOUT`" — this asymmetry (join failure trumps the original error) mirrors i2s_out.c's
-  Phase 3 precedent. 5 new host tests; needed a local `xTaskCreate` mock (shared `fake_task.c` doesn't
-  run task bodies) and iteratively fixed 3 self-introduced test failures (a stray `req->state` write
-  that broke a pre-existing calloc-zero-reliant test; `s_task`/`s_event_task` never getting cleared
-  after a mocked stop; the idempotency guard wrongly treating a matching-timeout re-init as OK even
-  from `FAULTED_JOIN_PENDING`).
-- **Phase 5A — station persistence** (commit `49b27d1e`): confirmed and fixed the `compute_crc()` bug
-  flagged in the original review — it shifted right then tested bit 31, which can never be set after
-  an unsigned right-shift, so CRC checking was silently a no-op; live hardware now correctly reports
-  `DIAG|STATIONS|CORRUPT` for a real historical blob (`reason=6 size=12348` — this device's stored V2
-  blob predates the schema fix and is now correctly rejected rather than silently trusted, confirmed
-  again in this Phase 6 session's own boot log). Split into `stations_persist_core.c` (pure CRC/blob-
-  validation/migration, host-tested) + rewritten `stations.c` glue implementing the full corrupt-never-
-  autoreplaces/legacy-only-on-genuine-NOT_FOUND state machine. Caught and fixed a stack-overflow bug I
-  introduced myself mid-task: `station_store_t` is 12,328 bytes and an early draft used it as a stack
-  local in several functions — verified the exact size with a throwaway C program, then heap-allocated
-  every candidate/verify buffer. 29 new host tests.
-- **Phase 5B — URL/SSRF policy** (commit `e3058342`): new `url_policy.c` — pure IPv4/IPv6 private/
-  loopback/link-local/multicast/IPv4-mapped-IPv6 range checks, gated by the existing
-  `CONFIG_ESP_I2S_SOURCE_ALLOW_LOCAL_STREAMS` Kconfig symbol; device-only `url_policy_resolve_and_check()`
-  for DNS-time rebinding checks (needs `lwip/sockets.h`+`lwip/netdb.h` directly on ESP-IDF — plain
-  `<arpa/inet.h>` doesn't declare `inet_pton`/`AF_INET6` there and collides with lwip's later
-  definition). While wiring this into `station_store.c`, found `POST /api/radio` (direct-play, not the
-  saved-station path) never validated its URL at all — confirmed live: private-IP/loopback/
-  `169.254.169.254` requests were all silently accepted pre-fix; now rejected with 400 `INVALID_URL`,
-  verified again live alongside a real SomaFM stream playing/stopping cleanly. 36+1 new host tests
-  (two binaries: default-strict and the local-streams-allowed override, since the Kconfig branch is
-  compile-time).
-- **Phase 6 — WiFi manager** (commit `2a6d99d3`): fixed WIFI-001..004 from the code review.
-  `bounded_length()`/`validate_ssid/sta_password/ap_password()`/`validate_stored_string()` pulled out
-  into a new pure `wifi_creds_core.c` (host-tested, 31 tests × 2 binaries for the hex-PSK Kconfig
-  branch) — `wifi_mgr.c` itself stays device-only/untested-on-host, same split as stations.c and
-  web_ui_auth.c (its own header comment says so). Root fix for WIFI-002 (fresh-device AP SSID empty):
-  `WIFI_MGR_AP_SSID` was defined but never actually assigned anywhere — replaced with
-  `set_default_ap_creds()`, called before any NVS override load. `load_creds()` now distinguishes
-  "no SSID key -> no creds" from "SSID present but PASS key missing -> corruption" (our own
-  `save_creds()` always writes both keys, so a missing PASS with present SSID can't be a legitimate
-  open network) from "either key corrupt -> visible error." `apply_sta/apply_ap/ensure_ap_config/
-  apply_action` all now return `esp_err_t` and propagate; `wifi_mgr_init()` tracks exactly what it
-  created (netifs/driver/handlers/wifi-started) and unwinds in reverse order on any failure, entering
-  FAULTED instead of UNINITIALIZED if the unwind itself errors; RUNNING is published only after the
-  initial STA/AP action actually succeeds (previously logged-and-continued regardless). Added
-  `wifi_mgr_running()` guard (checks the mutex is non-null) before every mutating public API and
-  before snapshot APIs read `s_sm`. `wifi_mgr_set_ap_enabled()`/`set_ap_config()` are now transactional
-  (persist -> live-apply -> publish; roll back NVS on live-apply failure; a rollback failure itself
-  escalates to FAULTED via a new `wifi_record_fault()`). mDNS calls are all now checked individually;
-  a secondary-call failure after `mdns_init()` succeeds is a visible "degraded" subcapability
-  (`mdns_available=false`) rather than silent success — verified live via `WIFI STATUS` showing
-  `MDNS=UP`. Hardware smoke test: clean boot, concurrent STA+AP came up correctly
-  (`kensington2` STA got 192.168.88.107, control AP up alongside it), mDNS up, `WIFI STATUS` console
-  command shows the new `MDNS=` field.
-- Full `verify_host.sh` (strict+ASan+UBSan+npm) and a clean `idf.py build` passed after every phase
-  above. Ralph-loop mandate is to continue through Phase 12 without stopping for approval on ordinary
-  phases. Still nothing pushed to origin/master — all FIX3 commits so far (`71e2427b` through Phase 6)
-  remain local-only per standing convention.
-
-## 2026-07-22T02:27:53Z - Claude Sonnet 5 - FIX3 Phase 7 (radio session lifecycle + PSRAM) done, hardware-verified — includes a real hardware-only crash found and fixed
-
-- **Phase 7** (commit pending): radio.c's `radio_state_t` gained `RADIO_STATE_BUFFERING`; event
-  bits split from a single STARTED into `ENTERED`/`READY` per worker (stream/decoder), plus
-  `RADIO_EVT_ALL_ENTERED`/`RADIO_EVT_ALL_READY`. `radio_play_sync()` now waits (bounded) for both
-  workers' ENTERED bits before publishing anything beyond STARTING — previously it published
-  RUNNING unconditionally the instant both `xTaskCreate()` calls returned pdPASS, without any
-  confirmation the workers had actually started. BUFFERING→RUNNING is a separate, later, async
-  transition (`radio_try_publish_running()`, called by each worker right after it sets its own READY
-  bit — stream: HTTP connected + codec recognized; decoder: opened successfully) once *both* READY
-  bits are set, gated by a new generation check (`radio_set_state_for_generation()`) so a stale
-  worker from an already-replaced/stopped session can never clobber a newer session's state.
-  `radio_deinit()` now returns `esp_err_t` (was `void`) and — per the spec's explicit "never
-  dereference a session a prior step may have freed" warning — no longer force-destroys a session
-  whose workers haven't confirmed exit; deleted `session_destroy_force()` entirely (its old call site
-  in deinit was a genuine use-after-free-shaped bug: it read `session_all_exited(s)` on a pointer
-  `radio_stop_sync()` may already have freed via `session_destroy_joined()`). `radio_stop_sync()`
-  collapsed from three near-duplicate branches (FAULTED_JOIN_PENDING / FAULTED / normal) into one
-  unified flow built on a new `session_join()` helper, matching the spec's pseudocode almost
-  verbatim. `radio_play_sync()`'s decoder-task-creation-failure path had a real bug: on a stream-join
-  timeout it would wait *again* (doubling the 8 s timeout) and then unconditionally
-  `vEventGroupDelete()`+`free()` the session regardless of whether the stream worker had actually
-  exited — freeing memory a still-running task could reference. Fixed to attach the session as active
-  `FAULTED_JOIN_PENDING` (recoverable) instead of freeing it on timeout. `radio_init()` is now
-  genuinely all-or-nothing: dropped the silent `MALLOC_CAP_DEFAULT` (plain-heap) fallback when a PSRAM
-  ring allocation fails (the spec explicitly forbids this — the two rings are ~1 MiB+ and would
-  silently starve internal DRAM instead of failing loudly), switched to `heap_caps_free()`
-  consistently, and rejects `ring_bytes == 0`. Command-worker shutdown (`radio_deinit()`) now waits on
-  a real exit-acknowledgement event bit (new module-level `g_radio_module_events` /
-  `RADIO_MODULE_EVT_CMD_EXITED`) instead of polling the task handle in a `vTaskDelay()` loop for up to
-  4 s regardless of actual state. `radio_prebuffer_load()` now returns `esp_err_t`, stores the
-  compile-time default *before* any NVS read (previously `g_radio_prebuffer_bytes` had no compile-time
-  initializer at all — a genuinely fresh device with no "radio" NVS key would silently run with a
-  **0 ms** prebuffer threshold, defeating the entire jitter-buffer gate, since `pcm_count >= 0` is
-  trivially always true), and treats an out-of-range stored value as corruption (`ESP_ERR_INVALID_SIZE`)
-  rather than silently clamping it.
-- Host tests: rewrote `test_radio_lifecycle.c`'s task mock from the shared `mocks/fake_task.c` to a
-  local one (same technique as `test_i2s_lifecycle.c`/`test_bt_link_lifecycle.c`) that auto-injects
-  each worker's ENTERED bit the instant its mocked `xTaskCreate()` succeeds, since a real worker body
-  never runs in host tests and the new BUFFERING gate would otherwise hang/fail every existing
-  "successful play" test. Removed `radio_deinit()`'s old force-destroy safety net from
-  `tearDown()`'s reliance path — tests that intentionally leave a session `FAULTED_JOIN_PENDING`
-  (to exercise the timeout path) now explicitly inject `ALL_EXITED` and call `radio_stop_sync()`
-  before `radio_deinit()`, matching the same real-world safety semantics as production code. 42 tests
-  total (6 new): generation-staleness (direct white-box call to `radio_set_state_for_generation()`),
-  both-ENTERED-required-before-BUFFERING, both-READY-required-before-RUNNING, command-worker
-  exit-timeout retains all resources, fresh-missing-prebuffer-key yields the compiled 3000 ms default,
-  and PSRAM-ring-alloc-failure makes exactly one allocation attempt (no DEFAULT-capability fallback).
-  Also updated an existing decoder-create-failure test whose old expectation — STOPPED — was actually
-  testing the pre-fix buggy behavior; it now expects the new, correct JOIN_PENDING outcome.
-- **Found and fixed a real crash that only reproduces on actual hardware, never in host tests**: the
-  first device-build+flash attempt of this phase crashed immediately after `bt_link_init` with
-  `assert failed: xQueueReceive queue.c:1531 (( pxQueue ))`. Root cause: `radio_init()`'s rewrite (for
-  the all-or-nothing requirement above) had moved every global assignment to a single block *after*
-  `xTaskCreate(radio_cmd_task, ...)` returned — but on a real scheduler the newly created task can
-  start running (and call `xQueueReceive(s_radio_cmd_q, ...)`) before `xTaskCreate()` even returns to
-  the caller, so `s_radio_cmd_q` was still NULL when the worker's very first statement ran. Host tests
-  never caught this because the host task mock never actually runs a created task's body — there is no
-  real concurrency to expose the ordering bug. Fixed by publishing every global the command worker's
-  first statement reads (`s_radio_cmd_q`, the three mutexes, the rings) *before* creating it, keeping
-  only the task handle itself published afterward. A second, identical-in-spirit hazard was pre-empted
-  the same way for the module event group (`g_radio_module_events`), needed by the worker's own exit
-  bit at self-delete time. This is a good example of why the phase-by-phase hardware smoke test
-  (not just host tests, which are single-threaded and structurally cannot catch this class of bug) is
-  load-bearing.
-- Verified live: `POST /api/radio` against a real SomaFM MP3 stream — `playing=true, buffering=false`,
-  correct ICY station/title metadata, `dec_rate=44100` — confirming the full
-  STARTING→BUFFERING→RUNNING transition chain works correctly end-to-end; `DELETE /api/radio` cleanly
-  stopped it (`playing=false, buffering=false`) afterward.
-- Full `verify_host.sh` (strict+ASan+UBSan+npm) and a clean `idf.py build` passed. Next up: Phase 8
-  (radio reconnect/playlist/decoder + deferred URL-policy DNS wiring + the 10s+32KiB reconnect
-  threshold).
-- Before starting Phase 8, checked in with the user given how large this ralph-loop turn had already
-  become (Phases 1-7 in one sitting); user chose "keep going" — confirmed to continue through the
-  remaining phases without further pauses unless genuinely blocked.
-
-## 2026-07-22T04:13:15Z - Claude Sonnet 5 - FIX3 Phase 8 (radio reconnect/playlist/redirect/decoder hardening) done, hardware-verified
-
-- **Phase 8** (commit pending): all 9 sub-areas in `radio_stream.c`/`radio_decode.c`/`radio.c`.
-  - **8.1 backoff**: replaced the old event-group-based "wait on a bit that's actually sticky-set
-    forever after the first successful connect" backoff (a real quirk — once `RADIO_EVT_STREAM_READY`
-    was set once, every later backoff wait in that session returned instantly) with a single
-    `wait_or_stop()` call (already interruptible via the existing task-notify mechanism) and the
-    spec's exact `{500,1000,2000,4000,8000,15000}` schedule. Implemented the RESPONSES-doc reconnect-
-    stability threshold (decision 10, deferred since Phase 5B): backoff resets to attempt 0 exactly
-    once per connection, only after **both** 10 s elapsed (`esp_timer_get_time()`) and 32 KiB of new
-    `g_radio_bytes_in` have flowed since connecting.
-  - **8.2 playlist resolution**: new typed `radio_resolve_input()` (`radio_input_kind_t`/
-    `radio_resolution_t`) replaces the old best-effort `resolve_url()`, which silently fell back to
-    the raw input URL on ANY parse/fetch failure — meaning a broken playlist server could leave the
-    stream task trying to play the *playlist's own URL* as if it were an audio stream, forever, with
-    no distinct error surfaced. Now: playlist-extension detection is done on the path only (before
-    `?`/`#`, case-insensitive), the fetch is capped at 8 KiB (oversized/empty bodies rejected outright,
-    not truncated-and-parsed), and both playlist-resolved and direct URLs go through
-    `url_policy_check_literal()` before being accepted. `radio_play_sync()` now returns the resolution
-    failure directly instead of creating a session with a bad URL.
-  - **8.3 redirects**: stream connections now use `disable_auto_redirect=true` and manually validate
-    each `3xx` hop (bounded to 5) — extract `Location`, resolve absolute/root-relative forms, then
-    re-run the SAME destination policy (literal-IP + device-only DNS-time `url_policy_resolve_and_check`,
-    finally wiring in the Phase-5B-deferred DNS check) before following. A redirect to a private/
-    blocked destination, a malformed Location, or exceeding the hop limit is a **permanent** fault
-    (`radio_session_fault`), not a silent follow.
-  - **8.4 permanent vs. transient**: the old code treated every non-2xx status identically as a
-    permanent fault. Now 5xx and 429 are transient (reconnect with backoff), everything else non-2xx
-    is permanent — a real gap, since a station's brief 502 during a backend restart would previously
-    have killed the whole session instead of just reconnecting.
-  - **8.5-8.8 decoder/resampler bounds** (`radio_decode.c`): decoder-open failures now fault after
-    `DECODER_MAX_OPEN_FAILURES=3` instead of retrying forever (counter resets only on a real
-    successful open); `esp_audio_simple_dec_get_info()`'s return value and reported sample-rate/
-    channel-count are now validated (previously ignored — a decoder returning garbage would silently
-    feed the resampler nonsense); `radio_resampler_init()`'s **bool return value was being discarded
-    and `rs_ready = true` set unconditionally** — a real bug where a failed resampler init still let
-    the pipeline believe it was ready; fixed to only set `rs_ready` on actual success and fault
-    otherwise. No-progress byte-dropping (silent resync) is now bounded by both a count
-    (`DECODER_MAX_NO_PROGRESS=64`) and total bytes dropped (`DECODER_MAX_RESYNC_DROP_BYTES=4096`) —
-    previously unbounded. Resampler no-progress is now counted and faults after
-    `RESAMPLER_MAX_NO_PROGRESS=8` instead of silently breaking out of just the inner loop every time.
-  - **8.9 generation-safe faults**: new `radio_session_fault()` helper (sets stop_requested, then only
-    mutates `g_radio_last_error`/`g_radio_state` if the session is still `s_active_session` and its own
-    generation) — replaces several call sites that used to mutate `g_radio_state`/`g_radio_last_error`
-    directly and unconditionally, which a stale/replaced session's worker could still do.
-  - Host tests: 4 new tests for `radio_resolve_input()` (public/private-IP direct URL, query-string
-    "playlist" false-positive rejection, `.PLS` case-insensitive-before-query classification). The
-    redirect-chain and decoder/resampler-bound logic is not exercised by host tests (the shared HTTP
-    client mock always returns canned 200/no-header responses and decoder_task's body never runs in
-    host tests at all, same structural limitation as every other radio_decode.c/radio_stream.c
-    internal-loop test) — verified by code review + the hardware smoke test below instead.
-  - Found and fixed a build gap: `radio_stream.c` now calls `esp_timer_get_time()` for the reconnect-
-    stability window but the `radio` component's `CMakeLists.txt` didn't list `esp_timer` in
-    `PRIV_REQUIRES` — `idf.py build` failed immediately with IDF's usual "add X to PRIV_REQUIRES"
-    diagnostic; fixed.
-  - Found and fixed a test-isolation gap surfaced by the stricter resolve-failure path:
-    `radio_deinit()` never reset `g_radio_last_error`/`g_radio_last_error_detail`, so a resolve failure
-    in one test (now returned immediately, before the old ring-reset-clears-last-error code could run)
-    leaked into the next test's assertions. Added those two fields to `radio_deinit()`'s "reset
-    globals" step — arguably a correctness improvement on its own (deinit should fully reset all module
-    state), not just a test-only fix.
-- Verified live on hardware: a direct public MP3 stream played correctly (`playing=true`, `codec=mp3`,
-  real ICY station name); a private-IP direct URL was rejected (`INVALID_URL`, defense-in-depth on top
-  of the pre-existing web-layer check); a real `.pls` playlist (SomaFM) was fetched, parsed, and its
-  resolved stream URL played successfully (`codec=aac`, correct resolved URL in status) — confirming
-  the new typed resolver's playlist path works end-to-end against a real server. No crashes; device
-  uptime continued climbing normally across the whole sequence.
-- Full `verify_host.sh` (strict+ASan+UBSan+npm) and a clean `idf.py build` passed. Next up: Phase 9
-  (ctrl config synchronization, truthful scan/resume, dedicated update-mutex, station/ctrl migration
-  coordinator).
-
-## 2026-07-22T04:33:00Z - Claude Sonnet 5 - FIX3 Phase 9 (ctrl config sync, truthful scan/resume) done, hardware-verified
-
-- **Phase 9** (commit pending): all 7 sub-areas in `ctrl.c`/`ctrl_cfg.c`/`ctrl_sm.c`.
-  - **9.1 immutable snapshots**: `do_action()` now takes `const ctrl_cfg_t *cfg` instead of reading
-    the mutable file-scope `s_cfg` directly — `orchestrator_task()` takes a fresh `ctrl_get_cfg()`
-    snapshot once per tick and threads it through that tick's whole action chain, so a concurrent
-    `ctrl_set_sink()`/`ctrl_note_station()` can only ever take effect starting the *next* tick, never
-    mid-attempt. Deleted the redundant/racy `s_cfg = initial_cfg;` line in the old `ctrl_start()`.
-  - **9.2 no duplicate orchestrator**: `ctrl_start()` now checks `s_task != NULL` under `s_mtx` and
-    rejects a second call outright — previously it would silently overwrite the handle with a second
-    task, leaking the first. `orchestrator_task()` clears `s_task` under the same mutex at both its
-    exit points (autostart-off early return, and normal completion) — previously it cleared the handle
-    with no lock at all, racing the very check `ctrl_start()` now performs.
-  - **9.3 persist-before-publish + dedicated update mutex**: found a real bug —
-    `ctrl_set_sink()`/`ctrl_note_station()` assigned `s_cfg = candidate` *before* calling
-    `ctrl_cfg_save()`, so a save failure left RAM state diverged from what NVS actually had (e.g. the
-    web UI would show an updated sink MAC that silently reverted on the next reboot). Fixed to persist
-    first, publish only on `ESP_OK`. Per the RESPONSES-doc decision, added a dedicated `s_update_mtx`
-    (not a generation counter) held across the whole snapshot→persist→publish transaction for both
-    setters, distinct from `s_mtx`'s job of guarding short in-memory reads — so two concurrent setters
-    serialize cleanly instead of racing.
-  - **9.4 coordinator-design migration** (RESPONSES decision 7): the old V0 migration cast the raw
-    playlist index directly to a "stable station ID" — `stations_resolve_legacy_index()` already
-    existed station-side since Phase 5A but was never wired in. `ctrl_cfg_load()`'s signature changed
-    to hand back `*out_needs_legacy_resolve`/`*out_legacy_index` instead of guessing; `ctrl_init()` —
-    which runs after `stations_init()` in the boot sequence — is now the coordinator that calls
-    `stations_resolve_legacy_index()` and persists the resolved ID (or clears it if not found) before
-    anything else can read `last_station_id`.
-  - **9.5 truthful resume**: new `ctrl_resume_result_t` in `CTRL_ACT_RESUME_RADIO` — volume-set
-    failure, no-station, station-not-found, and play-enqueue failure were all previously silently
-    treated identically to success (`CTRL_EV_RESUME_DONE` emitted unconditionally on dispatch). Added
-    `CTRL_EV_RESUME_FAILED` to `ctrl_sm.h`/`ctrl_sm.c` (`CTRL_ST_RESUMING` still advances to
-    `CTRL_ST_RUNNING` on either event — the BT link itself is up regardless of whether the last
-    station resumed — but the outcome is now distinct and diagnosed via
-    `DIAG|CTRL|RESUME_FAILED|reason=...`).
-  - **9.6/9.7 scan phases**: `scan_task()` rewritten with an explicit `ctrl_scan_result_t` and
-    per-step rollback booleans (`radio_stopped`/`sink_disconnected`/`sink_reconnected`/
-    `volume_restored`/`radio_resumed`), checking both transport `esp_err_t` and command-state
-    `BT_LINK_CMD_DONE_OK` for every WROOM command. A radio-stop timeout now aborts before
-    disconnect/inquiry (previously it disconnected anyway); a failed `SCAN` command now skips straight
-    to restore instead of sleeping the full 15 s inquiry window pretending it was active. The final
-    `DIAG|CTRL|SCAN_DONE|restored=...` marker is now truthful (computed from what actually
-    succeeded) instead of an unconditional "A2DP restored" log line. `scan_wait_for_radio_start()`
-    now accepts BUFFERING (not just the old STARTING) as evidence of real startup, and both wait
-    helpers exit immediately on FAULTED/FAULTED_JOIN_PENDING instead of polling to the timeout.
-  - Host tests: extended `test_ctrl_sm.c` (RESUME_FAILED still advances to RUNNING),
-    `test_ctrl_init.c` (+5: legacy-migration coordinator failure path, persistence-failure-leaves-cfg-
-    unchanged, duplicate-`ctrl_start()`-rejected). Needed to fix a latent type mismatch the new code
-    exposed: the host `bt_link_send()` stub declared `void` while the real header (and my new
-    transport-checking call sites) use `esp_err_t` — updated both `mocks/stubs/bt_link.h` and
-    `ctrl_device_stubs.c` to match the real signature.
-- Verified live: boot completed cleanly with the rewritten `ctrl_init()` coordinator and
-  `ctrl_start()` duplicate-guard in place; triggered a real `POST /api/scan` — `scanning` correctly
-  went `true` then back to `false` after the ~20s inquiry+settle sequence, device uptime kept
-  climbing continuously throughout (no crash/reboot).
-- Full `verify_host.sh` (strict+ASan+UBSan+npm) and a clean `idf.py build` passed. Next up: Phase 10
-  (degraded-boot capability boundaries, centralized 503 guards, runtime capability struct).
-
-## 2026-07-22T04:51:37Z - Claude Sonnet 5 - FIX3 Phase 10 (degraded-boot capability boundaries) done, hardware-verified against a genuinely-degraded device
-
-- **Phase 10** (commit pending): all 6 sub-areas.
-  - **10.1**: new standalone component `components/runtime_capabilities/` (`runtime_capabilities_t`:
-    i2s/audio_task/bt_link/radio/stations/ctrl/wifi/web bools, mutex-guarded publish/get). Lives in its
-    own component — not under `main/` — specifically so `web_ui` can depend on it without a circular
-    requirement on `main`. `main.c`'s `run_boot_sequence()` already computed exactly this per-component
-    result in its `boot_status_t` but only returned it locally to `app_main()`, which discarded it via
-    `(void)boot;` — nothing outside `main.c` could ever tell what actually initialized. Now published
-    once, right after boot, from those same `boot_status_t` fields.
-  - **10.2**: `audio_out_task`'s creation comment claimed a dependency on "I2S and radio" that the code
-    never actually checked (only `boot.i2s_ok`) — on inspection this was a **documentation** bug, not a
-    logic bug: the task's radio calls (`radio_get_state()`/`radio_audio_ready()`) already return safe
-    STOPPED/false when `radio_init()` never ran, so it correctly falls back to tone/silence. Fixed the
-    comment to describe the real (correct) dependency instead of adding an unneeded `boot.radio_ok`
-    check.
-  - **10.3**: added centralized `require_radio()`/`require_stations()` (`web_ui_radio.c`) and
-    `require_wifi()` (`web_ui_wifi.c`) guards, mirroring the `require_bt()` pattern already established
-    in Phase 2B — every radio/station-CRUD/WiFi-provisioning route had **zero** availability guard
-    before this (they'd just call into radio.c/stations.c/wifi_mgr.c, which are individually
-    "guaranteed safe" per their own internal `if (!s_mtx)`-style checks, but the HTTP layer never
-    translated that into a proper 503 with a stable error code — a caller got a misleading empty/200
-    response instead). Added a new public `wifi_mgr_is_running()` getter (wraps the existing internal
-    check) for `require_wifi()` to use. New stable codes: `RADIO_UNAVAILABLE`, `STATIONS_UNAVAILABLE`,
-    `WIFI_UNAVAILABLE` (matching the pre-existing `BT_LINK_UNAVAILABLE`).
-  - **10.4**: two task creations had unchecked `xTaskCreate()` return values —
-    `link_health_probe_task` in `main.c` and `clock_diag_task` in `clock_diag.c`. Both now check and
-    print `DIAG|BOOT|DEGRADED|component=...,err=NO_MEM` rather than silently claiming the optional
-    task started.
-  - **10.5**: `init_nvs()`'s erase-and-reinit path (triggered by `ESP_ERR_NVS_NO_FREE_PAGES`/
-    `NEW_VERSION_FOUND`) had no diagnostic before or after — a full NVS wipe (WiFi creds, stations,
-    auth token, ctrl config, all gone) happened silently. Added `DIAG|NVS|ERASE_REQUIRED|reason=...`
-    before and `DIAG|NVS|ERASED|credentials_lost=1,stations_lost=1,auth_lost=1` after (no secret
-    values logged, just the fact of loss).
-  - **10.6**: `/api/status` gained a `capabilities` object mirroring `runtime_capabilities_t` — the
-    frontend can now distinguish "component unavailable" from "idle/empty".
-  - Host tests: `test_main_boot.c` now asserts `runtime_capabilities_get()` reflects `boot_status_t`
-    after a successful `run_boot_sequence()` (needed a trivial no-op stub for the real component's
-    mutex-based publish/get, added to the include path). `web_ui`/`wifi_mgr.c`/`main.c`'s other changes
-    are device-glue, same "not host-tested, verified via idf.py build + hardware" split as every
-    other web_ui/device-glue file in this codebase.
-- **Verified live against a device with a genuinely corrupt stations blob** (left over from Phase 5A's
-  CRC-fix testing) — `/api/status` correctly reported `"capabilities":{"stations": false, ...}` (real
-  degraded state, not a synthetic test), `GET`/`POST /api/stations` both correctly returned
-  `503 STATIONS_UNAVAILABLE`, while `POST /api/radio` (a healthy, independent capability) still played
-  a real stream successfully on the same boot — proving the guards are scoped per-capability, not an
-  all-or-nothing fallback.
-- Full `verify_host.sh` (strict+ASan+UBSan+npm) and a clean `idf.py build` passed. Next up: Phase 11
-  (frontend authenticated mutation flow) and Phase 12 (final verification, hardware gates, 2-hour
-  endurance test) — the last two FIX3 phases.
-
-## 2026-07-22T05:06:54Z - Claude Sonnet 5 - FIX3 Phase 11 (frontend authenticated mutation flow) done — found and fixed a real "every mutation from the web UI has been silently broken since Phase 2A" bug
-
-- **Phase 11** (commit pending): all 5 sub-areas in `web/src/`.
-  - **Found the actual reason this phase mattered**: `api.ts`'s `apiRequest()` never attached an
-    `Authorization` header to ANY request, mutating or not — there was no token storage, no auth UI,
-    nothing. Since Phase 2A made every mutating route require a Bearer token, this meant **every
-    mutation from the actual web UI** (play radio, add/edit/delete a station, set WiFi, toggle the
-    control AP, set tone/volume, BT actions) has been returning 401 and silently failing from a real
-    browser since that commit — a live, user-facing regression that only console/curl-based testing
-    (this session's own verification method for earlier phases) would never have caught, since it
-    always supplied its own token by hand.
-  - **11.1**: `apiRequest()` now attaches `Authorization: Bearer <token>` for POST/PUT/DELETE/PATCH,
-    and — 11.4's "missing token prevents mutation before network call" — throws
-    `ApiError(401, "AUTH_REQUIRED", ...)` *before* calling `fetch()` at all if no token is stored, so a
-    logged-out mutation attempt never even reaches the network. Confirmed no component anywhere calls
-    raw `fetch()` directly (`grep` across `web/src/*.tsx` — zero hits); all mutation already went
-    through the shared helpers in `api.ts`.
-  - **11.2**: new `getAuthToken()`/`setAuthToken()`/`clearAuthToken()` (exact 64-lowercase-hex
-    validation on set, session-storage by default, an explicit `remember` flag additionally mirrors
-    into `localStorage`) and a new `Auth.tsx` `<AuthPanel>` — a small dropdown under a header lock
-    icon (🔒/🔓), never rendering the token as plain text (password-style input) and never touching a
-    URL/query string.
-  - **11.3**: new `onAuthRequired()` pub-sub in `api.ts` — `apiRequest()` fires it both on the
-    pre-flight missing-token case and on a real 401 response, so `<AuthPanel>` (mounted once in
-    `App.tsx`'s header) opens automatically regardless of which component triggered the mutation,
-    instead of every call site needing its own 401-handling logic. Separately, found and fixed a real
-    bug in `Radio.tsx`: three of its four mutation call sites (`submit()`, `saveEdit()`, and the shared
-    `wrap()` helper used by play/stop/move/delete) had **no catch block at all** — any `ApiError`
-    thrown by `apiRequest()` (missing token, 503, 500, anything) became an unhandled promise rejection,
-    silently dropped with no visible error banner. Not introduced by this phase, but exposed by it,
-    since the new pre-flight AUTH_REQUIRED throw is exactly the kind of exception these call sites
-    never handled. Added a shared `errText()` helper and wired `catch` into all three.
-  - **11.4**: 8 new Vitest tests in `api.test.ts` covering token validation (reject malformed, accept
-    exact 64-lowercase-hex), storage (`remember` true/false), and the auth flow itself (mutating
-    request without a token never calls `fetch()`; GET never requires a token; a stored token adds the
-    header; a 401 response and a missing-token both fire `onAuthRequired`). 19 total frontend tests
-    pass (was 11).
-  - **11.5**: rebuilt the embedded SPA from the modified sources (`tsc --noEmit` clean, `vite build`,
-    `embed_web.mjs`) — grew from 55.6 KB to 56.5 KB gzip (the new auth panel + logic). Verified with
-    `grep -ocE "[0-9a-f]{64}"` against the built `dist/index.html` that no token is embedded (0 matches
-    — there never was one in source, this was just the explicit check the spec calls for).
-- Verified live: flashed the rebuilt SPA, confirmed the served page contains the new auth-panel markup
-  (`grep -c "auth-panel"` against the live `--compressed` response), and confirmed the underlying
-  device-side 401/200 behavior end-to-end via curl (unchanged since Phase 2A — the bug was purely
-  frontend-side, never sending the header). **Could not perform interactive/visual browser testing of
-  the new token-entry panel in this environment** — verification here is TypeScript compile + 19
-  passing Vitest unit tests (specifically exercising the exact header-attachment and
-  blocks-before-network-call behaviors) + build/embed correctness + the live served-page content check
-  above, not a human clicking through the UI.
-- Full `verify_host.sh` (strict+ASan+UBSan+npm) and a clean `idf.py build` passed. Next up: Phase 12
-  — the final phase (clean re-verification, all hardware gates, 2-hour endurance test, documentation
-  reconciliation).
-
-## 2026-07-22T07:37:54Z - Claude Fable 5 - Found and fixed the real cause of choppy/static audio: pdMS_TO_TICKS double-conversion starving the I2S DMA (user-ear-driven debugging session mid-Phase-12)
-
-- During the Phase 12 endurance test the user reported static/choppy audio over the laptop-as-BT-
-  headset path. A long elimination chase followed, worth recording because every *log-based* signal
-  said the system was healthy:
-  - Internet stream layer: ruled out (Radio Paradise showed 0 reconnects yet audio still chopped;
-    the earlier SomaFM reconnect churn ~1/50s was real but a red herring — later shown to be
-    kensington2 WiFi flakiness, since the device silently re-DHCPed .107→.104 mid-session).
-  - BT data delivery: ruled out by *recording the laptop's bluez A2DP capture source with parec* —
-    20s of music had literally zero ≥2ms silence gaps. Same for the speaker-sink monitor. (Key
-    lesson: silence-gap analysis can't see phase-discontinuity glitches in music.)
-  - 2.4GHz congestion: ruled out by moving both S3 and laptop to the user's phone hotspot (ch11,
-    RSSI -33, everything previously piled on ch4) — still choppy.
-  - Laptop loopback buffering: a real-but-secondary issue (see below), not the main cause.
-- **The decisive instrument: the S3's own 440Hz tone** (pure on-chip synthesis, no network/decoder/
-  resampler) captured off the BT source and analyzed for waveform continuity. Result: 730 zero-
-  crossing-period anomalies in 18s (9.1% of all cycles), amplitude perfectly constant, net slip
-  -781 samples/sec, glitch events at a metronomic 32.7ms — **exactly the period of the default
-  6x240=1440-frame I2S DMA buffer**. Constant amplitude + phase jumps + DMA-period cadence = the
-  DMA was replaying stale buffers (a replayed 1440-sample buffer of 440Hz = 14.37 cycles = ~37-
-  sample phase jump per wrap, matching the observed 137/37-sample anomalous periods).
-- Serial telemetry then showed the S3's writer pushing only ~120KB/s into a wire draining 352.8KB/s
-  (44.1kHz x 8B frames) — the DMA replayed stale audio ~2/3 of the time. Temporary in-writer
-  instrumentation (now permanent as DIAG|I2SWR) nailed it: **maxw=10ms** — the "100ms"
-  i2s_channel_write timeout was actually firing at ~10ms. Root cause:
-  `i2s_channel_write(..., pdMS_TO_TICKS(I2S_WRITE_TIMEOUT_MS))` — **the driver takes MILLISECONDS
-  and converts internally; passing ticks double-converts** (at CONFIG_FREERTOS_HZ=100: 100ms ->
-  10 ticks -> reinterpreted as 10ms -> 1 tick). Constant spurious timeouts + Phase 3's
-  treat-timeout-as-no-clock 100ms nap = writer asleep ~64% of the time (busy=36% measured).
-  Compounding irony: the pre-fix logs' steady `state=4` was I2S_STATE_WAITING_FOR_CLOCK — the
-  device had been *telling us* "no clock" all along and every smoke test misread 4 as RUNNING
-  (RUNNING=3). Nothing in the FIX3 gates checks the writer's byte *rate*.
-- Fixes in `i2s_out.c` (commit below):
-  1. Pass `I2S_WRITE_TIMEOUT_MS` (milliseconds) directly — the actual bug.
-  2. Timeout with `written > 0` no longer treated as clock-loss (DMA drained data => clock provably
-     present): retry immediately, no nap. Only a zero-byte full-window timeout means WAITING_FOR_CLOCK.
-  3. Block 512B -> 2048B (one audio_out block; was ~690 driver calls/sec of pure overhead).
-  4. Writer stack 4096 -> 8192 (2048B pending buffer + diag printf; the first instrumented build
-     panicked LoadProhibited from stack overflow — floats in printf on a 4KB stack).
-  5. Permanent `DIAG|I2SWR|rate=...,to_zero=,to_part=,busy=,maxw=` line every 5s — a byte-rate
-     check catches this whole failure class; state/underrun counters alone did not (underruns
-     never fired because the *software* never saw the ring empty — the starvation was between
-     writer and DMA, invisible to every existing counter).
-- Verified after fix: DIAG|I2SWR rate=352,552-352,961 B/s (wire-exact), to_zero=0, to_part=0,
-  busy=98%; tone re-capture **0 anomalies in 7,910 cycles, net slip -1 sample over 18s**
-  (vs 730/-781/sec before). User confirms music sounds clean.
-- Secondary laptop-side finding: PulseAudio's module-bluetooth-policy auto-creates a small-buffer
-  loopback for the bluez A2DP source on every (re)connect. At one point TWO loopbacks ran
-  simultaneously (auto + my explicit latency_msec=500 one) causing periodic cutouts; killed the
-  auto one. If BT audio testing recurs: after any BT reconnect, check `pactl list modules short |
-  grep loopback` and keep exactly one, with latency_msec=500.
-- Session logistics: user's WiFi moved kensington2 -> phone hotspot (Slingblade) -> back to
-  kensington2 (new password provisioned via serial console `WIFI kensington2 <pass>`); device now
-  at 192.168.88.104. WROOM32 STATUS counters (BYTES_REQ/CALLBACKS/PKTS) read all-zero even while
-  actively streaming — unreliable, don't trust them for stream-health checks (separate WROOM32
-  firmware issue, not investigated).
-- The Phase 12 endurance run was invalidated by the mid-run reflashes; restarting it fresh on the
-  fixed firmware. This bug shipped with Phase 3 and passed every FIX3 gate since — none of the
-  hardware smoke tests *listened to the audio*. The user's ears were the only detector that fired.
-
-## 2026-07-22T07:50:00Z - Claude Fable 5 - Frontend: fixed apiRequest envelope crash ("Device unreachable: Cannot read properties of undefined"); pushed all FIX3 work to origin/master
-
-- User opened the actual web UI for the first time this session and hit two banners: (1) a red
-  "Device unreachable: Cannot read properties of undefined (reading 'message')" and (2) the new
-  auth panel's "A device token is required" (the latter = Phase 11 working as designed).
-- Root cause of (1): `apiRequest()` assumed EVERY response is an `{ok, data|error}` envelope, but
-  the device API is not uniformly enveloped — `/api/status`, `/api/bt`, `/api/console` return bare
-  objects with no `ok` field; mutating routes return `{ok, ...inline fields}` (no `data` wrapper);
-  some error paths return `{ok:false, error:"plain string"}` (web_ui_wifi.c) vs the structured
-  `{ok:false, error:{code,message,retryable}}` (web_send_error). The old code did
-  `payload.error.message` on a bare status object -> TypeError, which App.tsx displayed as
-  "Device unreachable". This predates FIX3 in source (the "10.11" envelope refactor) but was first
-  *served* by the Phase 1 bundle rebuild — nobody had opened the UI since; every FIX3 hardware gate
-  used curl. Second UI-only latent bug of the night (after the missing-Authorization-header one).
-- Fix: apiRequest now (a) treats a response as a failure envelope only when `ok === false`,
-  handling string/object/missing `error` fields; (b) unwraps `.data` only when it actually exists;
-  (c) returns bare or inline-ok payloads whole; (d) fires onAuthRequired on code AUTH_REQUIRED as
-  well as HTTP 401. Dropped the now-unused ApiEnvelope type. +4 vitest cases (23 total pass);
-  rebuilt/flashed the SPA (56.6 KB gz) and verified /api/status renders in the live UI.
-- Note the timestamp above is approximate (entry written immediately after the 07:37 i2s fix
-  commit; exact time in git).
-- Pushed to origin/master per user's /commit-push: afad0d75..d2dc7f67 (all 16 FIX3 + i2s-DMA-fix
-  commits), then this frontend fix as a follow-up commit (also pushed).
-
-## 2026-07-22T08:05:00Z (approx; exact in git) - Claude Fable 5 - Regression tests for the I2S DMA-starvation bug
-
-- User asked for unit tests so the choppy-audio bug can't silently return. The structural problem:
-  writer_task()'s loop body never executes in host tests (task bodies are mocked), which is exactly
-  why the bug survived every FIX3 gate. Refactor: extracted the loop body into `writer_step()`
-  (pending state moved from task-stack locals to a file-static `writer_pending_t s_wr`, reset by
-  i2s_out_start()/i2s_test_reset_module_state()); writer_task() is now a thin ENTERED/loop/EXITED
-  shell. UNIT_TEST hooks: `i2s_test_writer_step()` drives one real iteration; `i2s_test_backoff_naps()`
-  counts 100ms "no clock" naps. DIAG|I2SWR instrumentation moved into `writer_diag_record()` and
-  gated `ESP_PLATFORM && !UNIT_TEST` (host runs stay quiet).
-- The unit-conversion trap is testable because the mock FreeRTOS.h's configTICK_RATE_HZ is
-  overridable: test_i2s_lifecycle now compiles with configTICK_RATE_HZ=100, so pdMS_TO_TICKS(100)=10
-  and the upgraded i2s_channel_write mock (captures its timeout arg verbatim + scripted err/written
-  results) can tell ms from double-converted ticks.
-- 4 new tests in test_i2s_lifecycle.c (14 total there, 26 suites all green):
-  - test_write_timeout_is_milliseconds — asserts the driver receives 100, not 10. **Verified it
-    catches the real bug**: temporarily reintroducing pdMS_TO_TICKS() made it fail with
-    "Expected 100 Was 10", then reverted.
-  - test_timeout_with_progress_keeps_running_and_never_naps — a partial-progress timeout must stay
-    RUNNING with zero backoff naps (each nap = ~3 stale-buffer replays on the wire).
-  - test_timeout_with_zero_written_backs_off_once — genuine no-clock: WAITING_FOR_CLOCK + exactly
-    one nap, recovery to RUNNING on the next good write.
-  - test_write_fault_stops_writer_loop — non-timeout error faults and exits the loop.
-- Full verify_host.sh (strict+ASan+UBSan+npm) exit 0; refactored firmware reflashed and confirmed
-  byte-identical behavior on hardware (DIAG|I2SWR rate=352,552-352,961B/s, to_zero=0, to_part=0,
-  busy=98%). Remaining untested residue: the DIAG|I2SWR telemetry itself is device-only; a
-  rate-threshold assertion in tools/s3_gate_assert.py would close the loop at the hardware-gate
-  level — noted as follow-up, not yet done.
-
-## 2026-07-22T12:28:57Z - Claude Sonnet 5 - Fixed corrupt stations NVS blob (found via Phase 12 endurance stressor); WiFi channel-change fallback observed
-
-- Phase 12 endurance test (baseline 08:00:24Z) ran to 3.84h continuous uptime before being
-  interrupted for diagnostics — comfortably exceeding the 2-hour target. Over that window: heap
-  flat (6,818,256 -> 6,818,268 B), 0 reconnects, 0 decode errors, DIAG|I2SWR steady at
-  352,552-352,961 B/s wire-exact rate with to_zero=to_part=0 — the i2s fix held completely.
-- Running the deferred station add/delete stressor hit `STATIONS_UNAVAILABLE` — capabilities.stations
-  was false. A deliberate soft-reset (RTS/DTR pulse, not a reflash) to capture a fresh boot log
-  showed why: `stations_init` -> `ESP_ERR_INVALID_CRC`, "V2 blob failed validation: reason=6
-  size=12348" (STATIONS_BLOB_BAD_CRC — structurally well-formed blob, corrupt payload bytes).
-  This is Phase 5A's CRC validation working exactly as designed: FIX3 §8.3 deliberately never
-  auto-replaces corrupt current data, so it degraded gracefully (clear 503 error, no crash) rather
-  than silently accepting bad data. The corruption itself predates tonight's session — likely stale
-  NVS state from earlier in the multi-day FIX3 effort.
-- Asked the user how to handle it; chose "clear just the stations NVS key" over a full NVS erase
-  (preserving WiFi creds/auth token/ctrl config) or leaving it degraded. Added
-  `stations_reset_persisted()` (stations.c/.h): erases both `stations_v2` and legacy `stations` NVS
-  keys, resets in-memory init state, and re-runs `stations_init()` in place — no reboot needed.
-  Wired to a new `STATIONS RESET` console-only subcommand (console.c), same physical-presence-only
-  trust boundary as `AUTH ROTATE` (never forwarded to WROOM32, never reachable over HTTP), and
-  republishes `runtime_capabilities` so `capabilities.stations` flips true immediately. Required
-  adding `radio` + `runtime_capabilities` to cmd_console's CMakeLists REQUIRES.
-  verify_host.sh + idf.py build both clean; flashed and confirmed on hardware: `STATIONS RESET` ->
-  `OK|STATIONS|RESET|count=5`, capabilities.stations now true, add/delete round-trip verified
-  against the live station list (not just response codes).
-  Note for future sessions: `stations_add`'s `id` output param (and the JSON `id` field in
-  `POST/DELETE /api/stations` responses) is actually the array *index*, not the stable
-  `station_t.id` — a pre-existing naming quirk, not a bug; don't confuse the two when verifying.
-- Also observed live: changing the kensington2 router's channel (4->6) made the S3 fall back to
-  its own standalone SoftAP (wifi_sm's STA/AP fallback) rather than reconnecting — confirms the
-  fallback state machine engages on a real disconnect, but does NOT auto-recover back to the
-  original STA network once it reappears; needed a manual `WIFI kensington2 <pass>` reprovision
-  over serial console to reconnect (device kept the same DHCP-assigned IP after reconnecting).
-  Not treated as a bug tonight (out of Phase 12 scope) but worth a closer look if it recurs.
-- Laptop-side: confirmed this laptop's WiFi (wlo1) and Bluetooth adapter share adjacent MAC
-  addresses (e8:fb:1c:25:e4:c3 / ...c2) — a combo chip sharing one antenna/radio. Two live audio
-  cutouts during this session correlated with WiFi-channel-change/BT-reconnect events on the
-  laptop side, not with any device-side telemetry (DIAG|I2SWR and radio reconnects/decode_errors
-  stayed clean throughout) — reinforces that remaining audio glitches on this specific laptop are
-  a BT/WiFi radio-sharing artifact, not a firmware regression.
-
-## 2026-07-22T12:34:47Z - Claude Sonnet 5 - FIX3 Phase 12 complete: TODO annotated, implementation summary written, all local commits pushed
-
-- Closed out the ESP_I2S_SOURCE_RUNTIME_SAFETY_INTEGRITY_FIX3 effort (Phases 1-12, spanning
-  2026-07-21 into 2026-07-22). Annotated every Phase 12 subsection (12.1-12.11) and the final
-  completion checklist in the TODO doc with DONE/PARTIAL/evidence, honestly distinguishing what was
-  verified live tonight from what remains covered by host tests only. Per the user's earlier
-  explicit decision, the physical/destructive hardware gates (WROOM32 clock-line disconnect, a
-  fresh/erased-NVS first boot) are documented as **not re-verified**, not silently dropped.
-- Wrote `docs/ESP_I2S_SOURCE_RUNTIME_SAFETY_INTEGRITY_FIX3_SUMMARY_2026-07-22.md`: commits-by-phase
-  table (16 FIX3-spec commits + 4 more found/fixed live during Phase 12 itself: the i2s DMA-
-  starvation fix, the frontend envelope-crash fix, the i2s regression tests, and the stations
-  recovery fix), test commands/results, device log evidence, remaining limitations, and intentional
-  deviations from the TODO's scripted stressor list (real organic corruption discovery instead of a
-  synthetic byte-flip; real network/BT stressors instead of the exact scripted list, because the
-  endurance window overlapped with live audio-quality debugging at the user's request).
-- All 20 commits from `71e2427b` through `62d3afa7` are local, clean (verify_host.sh + idf.py build
-  both exit 0 after every one), and pushed to origin/master — no force-push, no PRs, matching the
-  user's standing instructions for this effort.
-- Net result: the FIX3 spec's intended safety/integrity hardening is implemented and largely
-  verified; two real, previously-unknown production bugs (the audio-choppiness root cause and a
-  latent stations-corruption dead end) were found and fixed as a direct result of actually
-  operating the device end-to-end during Phase 12, rather than only running the scripted checks —
-  worth remembering as a case for always including a live-operation pass in any future "final
-  verification" phase, not just automated gates.
-- Device left in a good state: playing SomaFM Groove Salad over BT to the laptop speakers, WiFi on
-  kensington2 (post-channel-change, manually reprovisioned), stations recovered to the 5 default
-  presets, uptime climbing cleanly on the final firmware.
+<!-- Entries dated before 2026-09-11 (3-month window) were moved to memory_archive.md on 2026-12-11. See that file for full history back to 2025-01-13. -->
+
+## 2026-11-07T23:48:49Z - Claude Sonnet 5.5 - /init review of root CLAUDE.md
+
+- Added esp_i2s_source host/verify/device-gate commands, serial port split (S3 ttyACM, WROOM32 ttyUSB0), bt CI sanitizer/layering scripts, run_all_tests.py location, project skills list, AGENTS.md sync note.
+- Synced AGENTS.md as a copy of CLAUDE.md.
+- Pending (not done): .claude/settings.json layering hook has stale path (/home/phil/work/esp32/...); bbgw_i2s_source_ci.yml targets moved dir; lint-n-test-i2s suite count stale; ESP-IDF path differs between CLAUDE.md (esp/v5.5.1/esp-idf) and CI (esp/esp-idf), unverified.
+
+## 2026-11-07T23:56:09Z - Claude Sonnet 5.5 - Follow-up fixes after /init review
+
+- Fixed stale layering-hook path in .claude/settings.json (now /home/phil/work/esp32_btaudio/...).
+- Repointed bbgw_i2s_source_ci.yml paths/working-directory/coverage file to archive/bbgw_i2s_source (workflow not run; consider deleting since project is archived).
+- Added "Python environment" section to CLAUDE.md (reuse root uv-managed .venv, uv pip install, no pyproject/uv.lock); AGENTS.md re-synced.
+
+## 2026-11-08T01:23:17Z - Claude Sonnet 5.5 - ESP-IDF 5.5.1 -> 6.1 upgrade (sdkconfig, CI, docs)
+
+- Firmware and test_manager/test_app_audio/test_bluetooth build on IDF 6.1 (EIM install at ~/.espressif/v6.1). Host tests 1206/1206, 15 sanitizer scripts pass. Not run on hardware.
+- Code port (commit 9826a509): i2s_port_t -> int, esp_driver_* requirements, bt_idf_compat.h (STOPPED/REMOTE_SUSPEND/MEDIA_CTRL_STOP were already aliases in 5.5.1, so no behavior change), malloc instead of osi_malloc, test_utils path moved to tools/test_apps.
+- Regenerated esp_bt_audio_source/sdkconfig with 6.1 (143 options removed, 219 added, 5 changed; none referenced by project code). CI no longer greps CONFIG_BTDM_CTRL_BR_EDR_MAX_SYNC_CONN_EFF (option removed in 6.1). ci-device-build.yml now installs v6.1.
+- Docs updated to EIM activation (. $HOME/.espressif/tools/activate_idf_v6.1.sh). Historical closeouts/specs deliberately left at v5.5.1.
+- Pending: scripts still hardcode $HOME/esp/esp-idf/export.sh (tools/run_unity.py, tools/run_all_tests.py help, esp_bt_audio_source/tools/flash_*.{py,sh}); esp_i2s_source still on 5.5.1 incl. test_device unit-test-app path; test_app_audio/dependencies.lock holds a machine-local path and is uncommitted; CI on 6.1 and hardware runs unverified.
+
+## 2026-11-08T01:27:42Z - Claude Sonnet 5.5 - IDF env scripts: support EIM activation
+
+- Added esp_bt_audio_source/tools/idf_env.py (finds EIM activate_idf_<ver>.sh, else $IDF_PATH/export.sh, else ~/esp/esp-idf/export.sh; `--idf-path` prints the IDF dir) with 12 pytest cases in tools/tests/test_idf_env.py.
+- run_unity.py, flash_and_verify_spiffs.py and flash_with_spiffs.sh now use it instead of hardcoded $HOME/esp/esp-idf/export.sh; run_all_tests.py help/docstring point at the activate script.
+- GOTCHA: EIM activate_idf_*.sh calls `exit 1` when sourced from inside a script file (it checks $0 against bash/sh/dash) and fails under `set -u`. Always source it via `bash -c`/`sh -c` (as run_unity.py, tools/rat and flash_with_spiffs.sh do), never from a script body.
+- Verified without hardware: flash_with_spiffs.sh structure under set -euo pipefail with flash commands swapped for version checks; nothing was flashed.
+- Still on 5.5.1 paths: esp_i2s_source scripts (s3_device_gate.sh, s3_flash_run.sh) and docs.
+
+## 2026-11-08T02:10:45Z - Claude Sonnet 5.5 - esp_i2s_source ported to ESP-IDF 6.1
+
+- esp_i2s_source (esp32s3), test/test_device and test/wifi_simple all build on IDF 6.1; host tests 27/27 (also under -std=gnu23). Not flashed or run on hardware.
+- web_ui: IDF 6.0 removed the built-in `json` component -> espressif/cjson (declared in main/idf_component.yml, required as espressif__cjson). main manifest now requires idf >=6.1; dependencies.lock regenerated (cjson 1.7.19~2, idf 6.1.0, lock format 3.0.0).
+- bt_link/i2s_out: legacy `driver` requirement -> esp_driver_uart / esp_driver_i2s.
+- test_device: same test_utils fix as bt test_app_audio (version-aware EXTRA_COMPONENT_DIRS, manifest and machine-local lock deleted). 6.x also errors on nonexistent INCLUDE_DIRS: removed main "include" and made the empty test_command_interface stub `idf_component_register()`.
+- tools/s3_flash_run.sh and s3_device_gate.sh: no longer source export.sh in the script body; they re-exec themselves inside the IDF env via esp_bt_audio_source/tools/idf_env.py (see EIM exit-1 gotcha above). esptool.py/underscore spellings -> esptool + hyphenated (esptool 5; old forms still work but warn, and one call hides all output).
+- sdkconfig.defaults: all 12 entries survive in the 6.1 config. For esp_bt_audio_source, 7 defaults differ from the tracked sdkconfig (GOEPC, WIFI, COEX, GATT*, SMP) but identically before and after the upgrade (tracked sdkconfig wins over defaults).
+- NOTE: /dev/ttyACM0 is the S3 (Espressif USB-JTAG) and the user is not in the dialout group, so serial access fails with EACCES until that is fixed. During testing, s3_flash_run.sh/s3_device_gate.sh --no-flash were run against it by mistake; both failed with permission denied before reaching the device.
+
+## 2026-11-08T02:16:15Z - Claude Sonnet 5.5 - CI workflow for esp_i2s_source
+
+- Added .github/workflows/ci-i2s-source.yml: host-tests job (run_host_tests.sh --strict, --strict --asan, --strict --ubsan, pytest tools/test_s3_gate_assert.py) and device-build job (ESP-IDF v6.1, install.sh esp32s3, clean reconfigure + dependencies.lock must not change, idf.py build of the firmware, test/test_device and test/wifi_simple). Compile only; no flash. Triggers on esp_i2s_source/** and the workflow file. The tracked main/www/index.html.gz means no Node step is needed. Not yet run on GitHub.
+- Found and fixed existing LeakSanitizer failures in test_radio_ring and test_radio_stream_redirects: setUp created mutexes with the mock xSemaphoreCreateMutex() and tearDown was empty. tearDown now calls vSemaphoreDelete. esp_i2s_source had no CI, so `run_host_tests.sh --asan` had been failing unnoticed (2/27).
+- idf.py infers esp32s3 from sdkconfig.defaults (no IDF_TARGET needed). Verified locally: strict/asan/ubsan 27/27, and the CI reconfigure leaves dependencies.lock unchanged.
+
+## 2026-11-08T02:31:17Z - Claude Sonnet 5.5 - S3 device gate on IDF 6.1: PASS
+
+- Ran tools/s3_device_gate.sh (build + flash + boot + assert) on the ESP32-S3 at /dev/ttyACM0 (QFN56 rev v0.2), via `sg dialout -c` because the login session predates the dialout group change. User approved the flash.
+- GATE: PASS. no_crash, boot_complete (BOOT|COMPLETE required_ok=1, web UI on :80), boot_ready (psram 8192 KB) OK. Warnings only: wifi_sta not associated (no stored creds, NVS_NOT_FOUND), i2s idle (bytes=0, no clock from the WROOM32), link self-test absent (WROOM32 not attached). Those need the companion board / a known AP; they are warn-only by default.
+- Validated for real: the idf_env.py re-exec preamble under EIM, esptool 5.6.0 with hyphenated args (write-flash, watchdog-reset), and the ACM0->ACM1 re-enumeration rescan. App was 1,837,184 bytes. The S3 now runs the IDF 6.1 build.
+- Not covered: Gates B-F (UART link, I2S clocks, tone, radio, soak) need the WROOM32 / network.
+
+## 2026-12-11T12:11:08Z - Claude Opus 5.5 - Refresh root CLAUDE.md/AGENTS.md via /init review
+
+- Fixed stale claims: ci_check_main_layering.sh is not run by any CI workflow (only the .claude hook and lint skills); esp_i2s_source is now covered by ci-i2s-source.yml.
+- Documented the flake8 gate, verify_host.sh's vitest step, s3_device_gate.sh --no-flash, and the sdkconfig HFP/SCO lines checked by ci-device-build.yml.
+- Archived the 53 pre-2026-09-11 entries (2026-07-21..2026-08-01) from memory.md to the top of memory_archive.md, in original order; updated both header comments.
+- Pending: esp_bt_audio_source/CLAUDE.md should say to run run_all_tests.py from the repo root.
+
+## 2026-12-11T12:14:40Z - Claude Opus 5.5 - Fix test-runner paths in esp_bt_audio_source/CLAUDE.md
+
+- The Python section said `python tools/run_all_tests.py` with no working directory; that script exists only in the root `tools/`. The note now says to run it from the repo root.
+- `run_unity.py` is no longer shown as a bare command: it flashes a device test project, requires `--port`, and uses cwd as `--project-root`. The note says so and asks for confirmation before running it directly.
+
+## 2026-12-11T12:15:48Z - Claude Opus 5.5 - Fix broken references in untracked .agents/skills
+
+- `.agents/skills/` (untracked Codex copies of the four .claude skills) pointed lint-n-test and lint-n-test-bt at `esp_bt_audio_source/AGENTS.md`, which doesn't exist. Repointed both to `esp_bt_audio_source/CLAUDE.md`. Kept the copies at the user's request, still untracked.
+
+## 2026-12-11T12:22:29Z - Claude Opus 5.5 - /lint-n-test host-only pass at 20860124
+
+- Host sweep (`tools/run_all_tests.py --no-device --no-standalone`): 1206/1206 cases passed. Device suites not run: no WROOM32 on /dev/ttyUSB0; the user will supply one later.
+- clang-tidy and the main.c layering check had nothing to check (no C changes). flake8 (advisory): 248 findings, mostly E231/E501/W293, concentrated in tools/rat/host.py and tools/jitter_report.py.
+- Skill path mismatch: run_all_tests.py writes its summary to repo-root `tmp/run_all_tests_summary.json`, not the `esp_bt_audio_source/tmp/` path the lint-n-test skill names.
+
+## 2026-12-11T12:23:01Z - Claude Opus 5.5 - Fix summary path in lint-n-test skills
+
+- lint-n-test and lint-n-test-bt (in .claude/skills and the untracked .agents/skills copies) named `esp_bt_audio_source/tmp/run_all_tests_summary.json`; run_all_tests.py writes `tmp/run_all_tests_summary.json` at the repo root. Corrected all four.
+
+## 2026-12-24T22:20:38Z - Claude Fable 5.2 - Status check: no GitHub Actions runs since 2026-08-01
+
+- GitHub shows zero workflow runs created after 2026-08-01, and zero check runs on 9826a509 (IDF 6.1 port) and 65f71604 (branch head), although both are pushed and the workflows are listed as active. `ci-i2s-source.yml` does not appear in `gh workflow list` at all. Cause not investigated.
+- So the IDF 6.1 port of both projects is verified only locally (builds, host tests 1206/1206, S3 gate A); CI on 6.1 and WROOM32 hardware runs are still outstanding.
+- Branch feature/esp-bt-audio-duplex is 194 commits ahead of master and 4 behind; PR #2 merged 2026-07-27 and there is no open PR. docs/ACTIVE_TODOS_TODO.md has 0 of 34 boxes checked.
+
+## 2026-12-24T22:50:38Z - Claude Fable 5.2 - Duplex test rig plan; arisu Bluetooth survey (read-only)
+
+- Plan agreed with the user: test full duplex with the S3 on the WROOM32's wired side (S3 tone generator plus on-device measurement of the returned mic audio first; USB audio to the computer as a later option) and the laptop arisu (ssh phil@arisu.local, key auth) as the Bluetooth peer.
+- arisu: Ubuntu 22.04.5, kernel 6.8, BlueZ 5.64, PulseAudio 15.99.1 with module-bluez5-discover (PipeWire 0.3.48 runs but is not the audio server; no wireplumber, no ofono). Adapter E8:FB:1C:25:E4:C2 is the "laptop adapter" MAC hardcoded in laptop_bt_tests/conftest.py. This dev machine is kawa (adapter 98:5F:41:11:AB:74).
+- arisu registers A2DP sink/source, Headset and Handsfree Audio Gateway, but NOT Hands-Free (0x111E), so as configured it cannot be the headset for the WROOM32's HFP AG. PulseAudio 15 needs oFono for that role; sudo on arisu needs a password, so nothing can be installed non-interactively.
+- No-install alternative: python3-dbus and python3-gi are present and Python has BTPROTO_SCO, so a script can register the Hands-Free profile with BlueZ, do the AT handshake and exchange raw 8 kHz PCM over an SCO socket. Unverified risk: PulseAudio may also claim the SCO link.
+- arisu's cached record for ESP_A2DP_SRC (A0:B7:65:2B:E6:5E, paired, trusted) lists only A2DP/AVRCP, no HFP AG UUID; probably cached before the duplex firmware. Recheck with the board. No serial devices are attached to arisu or kawa right now.
+
+## 2026-12-24T22:58:07Z - Claude Fable 5.2 - kawa (dev machine) set up as the Bluetooth test peer
+
+- Decision: use kawa's own adapter (98:5F:41:11:AB:74) as the Bluetooth peer for WROOM32 duplex tests instead of arisu. kawa: Debian 13, BlueZ 5.82, PipeWire 1.4.2 / WirePlumber 0.5.8, whose native backend includes the HFP hands-free role (no oFono, no custom AT/SCO script).
+- kawa was send-only: ~/.config/wireplumber/wireplumber.conf.d/51-bluez-send-only.conf sets roles [a2dp_source], and /etc/wireplumber/wireplumber.conf.d/99-bluez-a2dp-source.conf overrides to [a2dp_source hsp_ag hfp_ag].
+- Added ~/.config/wireplumber/wireplumber.conf.d/99-zz-esp32-test-peer.conf with override.bluez5.roles = [ a2dp_source a2dp_sink hsp_ag hfp_ag hfp_hf ] (name sorts after the /etc file so it wins; no sudo). After `systemctl --user restart wireplumber` the adapter advertises Audio Sink and Handsfree (0x111E). Undo: delete the file and restart wireplumber.
+- The existing 51 file limits codecs to [sbc], so HFP will negotiate CVSD (8 kHz), not mSBC.
+- Echo-2HK (74:75:48:C5:01:38) dropped on the restart and was reconnected; it still works as an output. Disconnect it during tests (user approved).
+- Not yet verified (needs the WROOM32): pairing kawa with it, HFP service-level connection, SCO audio in both directions.
+
+## 2026-12-24T23:12:01Z - Claude Fable 5.2 - First hardware run of the IDF 6.1 firmware on a WROOM32: two blockers found
+
+- New board on /dev/ttyUSB0: ESP32-D0WD-V3 rev 3.1, 4 MB flash (image header says 2 MB), base MAC a0:b7:65:2c:86:ec, Bluetooth MAC A0:B7:65:2C:86:EE. Not the board in laptop_bt_tests/conftest.py (A0:B7:65:2B:E6:5E). The user gave standing permission to flash and overwrite this board. The S3 is also attached on /dev/ttyACM0.
+- Built 65f71604 on IDF 6.1 and flashed with tools/flash_with_spiffs.sh. Boots cleanly; console, HELP (36 commands) and HFP STATUS work. Opening /dev/ttyUSB0 resets the board (auto-reset circuit), so a test session must hold the port open.
+- Paired with kawa (98:5F:41:11:AB:74) via `PAIR` from the board with a NoInputNoOutput agent on kawa; kawa trusts the board. A2DP profile connects. kawa sees the board's HFP AG service (0x111F).
+- BLOCKER 1: A2DP streaming never starts. bt_start_audio (bt_manager_ops.c) requires free DRAM > 64 KiB, but MEM reports DRAM=62372 idle after boot and ~56.5 KiB with A2DP connected ("skipping start due to low memory ... Auto-start after connect -> ESP_ERR_NO_MEM"). `START` still answers OK|START|STARTED while HFP STATUS shows A2DP_AUDIO=STOPPED and DIAG shows STREAM=0.
+- BLOCKER 2: `HFP MODE HFP_FULL` (A2DP connected) prints EVENT|HFP|MODE|DISABLED|HFP_FULL|COMMAND|1 and then panics: "A stack overflow in task cmd_proc has been detected"; the board reboots. cmd_proc is created in main.c with a 4096-byte stack.
+- Static RAM (idf.py size): DRAM .bss+.data 77391 bytes, libbt.a 38441 of it; IRAM 90% used. sdkconfig has BTDM dual-mode controller, GOEPC and Wi-Fi enabled although only Classic BT is used; candidates for reclaiming memory, not yet tried.
+- Not reached: HFP service-level connection, SCO audio in either direction, I2S0 mic output (GPIO32/33/27). Whether either blocker predates the 6.1 port is unknown; the duplex firmware had not been run on hardware before.
+- kawa left with the Echo reconnected, discoverable off, test helpers stopped. Scratch serial log is not preserved.
+
+## 2026-12-25T00:10:25Z - Claude Fable 5.2 - Hardware bring-up of duplex firmware against kawa: 6 fixes, call audio still silent
+
+Tested on the WROOM32 (BT A0:B7:65:2C:86:EE) with kawa as A2DP sink + HFP hands-free peer (PipeWire 1.4.2 native hfp_hf). All changes uncommitted. Host tests 1206/1206, device build OK, `idf.py reconfigure` leaves sdkconfig unchanged, layering check passes.
+
+Fixed (each reproduced on hardware first):
+- sdkconfig: BTDM dual-mode controller -> BR/EDR only, Wi-Fi SW coexistence off. IRAM 90% -> 77%; internal free +15 KiB. (GOEPC and ESP_WIFI_ENABLED are promptless in IDF 6.1; the lines for them in sdkconfig.defaults have no effect.) The mode change invalidated the stored bond with kawa; re-paired.
+- bt_start_audio memory gate 64 KiB/32 KiB -> 32 KiB/16 KiB (bt_manager_ops.c). Free DRAM is ~62 KiB idle and 50-56 KiB connected, so A2DP could never start. A2DP now autostarts; kawa records the stream at -11 dBFS.
+- cmd_proc stack 4096 -> 8192 (main.c). `HFP MODE HFP_FULL` overflowed it; measured peak use about 5.2 KiB.
+- bt_app_task_start_up() was never called outside host tests, so every HFP request failed with "bt_app_queue is not initialized". bt_manager_init now starts it (new bt_app_task_is_running()), and rollback/deinit stop it after Bluedroid callbacks stop.
+- No reply to AT+CIND? (also COPS/CLCC/CNUM/dial): Bluedroid waits for the app, so the SLC dropped after 5 s. bt_hfp_ag_events.c now answers: no calls, service available, no operator/number, dial rejected. SLC connects.
+- hfp_i2s_tx (prio 5) holds the output mutex across the blocking I2S write and retakes it at once; cmd_proc (prio 1) starved forever in hfp_i2s_output_get_snapshot, so HFP STATUS/STATS hung while SCO audio ran (found via panic gdbstub backtraces). Added lock_waiters; the writer does vTaskDelay(1) when another task is waiting.
+- CONFIG_BT_HFP_USE_EXTERNAL_CODEC=y (sdkconfig + defaults). esp_hf_ag_register_audio_data_callback only fires with it; before, RX callbacks stayed at 0.
+- MEM now also reports LARGEST, MIN_FREE and CMD_STACK_MIN.
+
+Working now: A2DP connect/autostart/stream to kawa; HFP SLC; SCO/CVSD link (HFP AUDIO START -> CONNECTED_CVSD); I2S0 writer at ~136 writes/s; RX callbacks ~125/s with 120-byte frames.
+
+Still broken / open:
+- SCO audio carries no data in either direction. The controller flags every RX packet "no data" (esp_hf_ag_pkt_stat_nums_get: rx_none == rx_total, payload all zero), so the firmware drops them as bad and I2S0 outputs silence. A temporary downlink tone (esp_hf_ag_audio_data_send, tx_total counted up) was recorded on kawa as digital silence. kawa itself writes 96-byte SCO packets at 16 kB/s and reads 48-byte packets at ~333/s. Not yet known whether the ESP32 or kawa's Intel USB adapter is at fault; next step is a reference test of kawa's SCO audio against another AG (arisu or a phone).
+- HFP AUDIO START fails at once (AUDIO CONNECTING -> DISCONNECTED, ESP_FAIL, clean rollback) when kawa initiated the SLC; it works after HFP DISCONNECT + HFP CONNECT from the board.
+- Firmware never sends downlink audio in HFP_FULL (policy reports HFP_DOWNLINK_NOT_IMPLEMENTED).
+- MIN_FREE dropped to 220 bytes once, during an A2DP reconnect-retry storm while kawa held a stale ACL (L2CAP status 0x0b); heap recovered. Not investigated.
+- `START` still answers OK|START|STARTED when bt_start_audio refuses.
+- S3 side (I2S receive + tone measurement) not started; I2S0 pins GPIO32/33/27 not yet wired or probed.
+
+Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a session. Runtime gdbstub breaks the UART0 command console; use panic gdbstub + task-WDT panic instead. kawa: disconnect Echo-2HK during tests; route audio with pw-cat/pw-record using node.autoconnect=false plus pw-link to bluez_output.A0_B7_65_2C_86_EE.* / bluez_input.*. numpy was added to the root .venv.
+
+## 2026-12-25T00:25:13Z - Claude Fable 5.2 - Silent call audio narrowed to ESP32 <-> kawa link, not our firmware
+
+- Reference test arisu (HFP AG, PulseAudio) <-> kawa (HFP HF, PipeWire): tones cross both ways on mSBC and on CVSD (700 Hz and 1000 Hz measured). kawa's adapter and audio routing are fine. arisu and kawa had to be re-paired first (stale keys).
+- Espressif's stock hfp_ag example (IDF 6.1, HCI data path, internal codec, BR/EDR only), flashed on the same WROOM32 against kawa: eSCO link connects, kawa records digital silence. So the silence is not caused by our firmware code.
+- The stock example also shows the "AUDIO connecting -> disconnected" failure when kawa opened the SLC; it works after the board reconnects the SLC itself.
+- Not yet known: negotiated eSCO parameters (packet type, air mode) on the board<->kawa link. Next: log BTM_ReadEScoLinkParms in the example, try SCO-only/other packet types, and try the board against a real headset or phone.
+- kawa always becomes ACL central (BlueZ); link is eSCO in both the working (arisu) and failing (board) cases.
+- State left: our uncommitted firmware is reflashed on the board; kawa config restored (mSBC setting reverted), Echo unblocked and reconnected; helpers on kawa and arisu stopped. Reference example copy is in the session scratchpad only.
+
+## 2026-12-25T00:47:06Z - Claude Fable 5.2 - Silent SCO root cause: ACL role. Board must be central; uplink audio now reaches I2S
+
+- Root cause of the empty SCO link: the ESP32 was the ACL peripheral. BlueZ (kawa) takes the central role on every link. As peripheral the ESP32 controller flagged nearly all SCO packets "no data" (0% with 2-EV3 or HV3, under 10% with EV3) and kawa received nothing; as central 99% arrive and kawa records the board's audio. Shown first on Espressif's stock hfp_ag example (same failure, same cure), so it is not specific to our code. RSSI/link quality were fine; packet type and the Echo's second link were ruled out.
+- Fix (uncommitted): bt_hfp_ag_events.c calls Bluedroid-internal BTM_GetRole/BTM_SwitchRole (no public ESP-IDF 6.1 API; AG is not in bta_dm_rm_cfg) to request the central role when the SLC connects.
+- Verified on the WROOM32 against kawa, HFP_FULL, CVSD, 1 kHz tone from kawa: RX CALLBACKS=1611, ACCEPT_FRAMES=1602, BAD=9, PUSH=1602, DEGRADED=0. Host tests 1206/1206; device build OK.
+- Not yet verified: the I2S0 pins themselves (needs the S3 or a probe), a kawa-initiated SLC, behaviour when a peer refuses the role switch.
+- New observation: MIN_FREE heap fell to 5168 bytes during A2DP + HFP call on this run (free 41 KiB afterwards), plus one "btc_media_aa_prep_sbc_2_send no buffer" at the role switch. Memory headroom with both profiles active needs a look.
+- Plain SCO (HV3) on the stock example crashed Bluedroid (LoadProhibited) once; not pursued.
+- Test note: block Echo-2HK on kawa during tests (it reconnects by itself otherwise) and unblock after. kawa <-> arisu pairing was redone this session.
+
+## 2026-12-25T00:54:13Z - Claude Fable 5.2 - S3 mic_in component + TONE/MIC console commands (built, not flashed)
+
+- Firmware fixes committed as cb30d277 (not pushed).
+- New esp_i2s_source component `mic_in` (uncommitted): I2S_NUM_1 slave RX for the WROOM32's HFP mic output (16 kHz, mono left slot, 16-bit Philips) feeding a pure `mic_meter` (RMS/dBFS, peak, clipping, zero-crossing frequency, Goertzel share at an expected tone). Wiring it expects: WROOM32 GPIO32 BCLK -> S3 GPIO9, GPIO33 WS -> S3 GPIO10, GPIO27 DOUT -> S3 GPIO11, plus common ground.
+- Console (USB-Serial-JTAG): `TONE <hz> [amp] | OFF | STATUS` (the tone generator was web-only before) and `MIC START | STOP | STATUS | RESET | EXPECT <hz>`.
+- Host: new test_mic_meter (10 cases); strict, ASan and UBSan runs pass 28/28; gate-assert pytest passes. `idf.py build` for the S3 is clean and leaves sdkconfig unchanged.
+- verify_host.sh fails at `npm ci` in web/ because package-lock.json is out of sync with package.json (missing @emnapi/*); web/ is untouched by this work. It also needs the root .venv active for pytest.
+- Not done: nothing flashed or run on an S3. No S3 is attached: /dev/ttyACM0 is a Samsung Android phone's modem port (a "STATUS" line was sent to it by mistake; it answered ERROR). GPIO9/10/11 are an untested pin choice (i2s_out notes GPIO5/6 never synced as clock inputs on this board).
+
+## 2026-12-25T03:48:48Z - Claude Fable 5.2 - S3 flashed with mic_in build; a different WROOM32 is now attached
+
+- S3 is on `/dev/ttyACM1` (`/dev/ttyACM0` is a Samsung phone, so always pass the port; do not use `s3_device_gate.sh`, which picks its own). Flashed commit 4f70940f's `esp_i2s_source` build with user approval. Boot completes (`DIAG|BOOT|COMPLETE|required_ok=1`); `TONE STATUS` and `MIC START` answer; `MIC` reports `STATE=WAITING_FOR_CLOCK` with no call running, as expected.
+- The WROOM32 now on `/dev/ttyUSB0` is a different board from the one used earlier this month: base MAC `a0:b7:65:2b:e6:5c` (earlier board's BT address was `A0:B7:65:2C:86:EE`). It runs an old Unity device-test app (18 tests, 0 failures at boot), not the A2DP/HFP firmware, and has no pairing with kawa.
+- Pending: user approval to flash this second WROOM32, then pair it with kawa and run the mic-path test (kawa 1 kHz tone -> HFP call -> WROOM32 I2S0 GPIO32/33/27 -> S3 GPIO9/10/11 -> `MIC STATUS`).
+
+## 2026-12-25T03:56:57Z - Claude Fable 5.2 - Mic path verified end to end: kawa tone -> HFP -> WROOM32 I2S0 -> S3 mic_in
+
+- Flashed `esp_bt_audio_source` (4f70940f build) to the second WROOM32 (BT `A0:B7:65:2B:E6:5E`) with user approval; paired and trusted it on kawa. Wiring WROOM32 GPIO32/33/27 -> S3 GPIO9/10/11 works.
+- Result with a 1 kHz tone from kawa in a CVSD call: S3 `MIC STATUS` -> `STATE=RUNNING, RMS=5159, DBFS=-16.1, PEAK=8043, CLIPPED=0, HZ=918, EXPECT=1000, TONE_PCT=88`, 16000 samples/s, no timeouts/errors. With no tone the S3 reads digital silence. First hardware proof of the HFP mic I2S output.
+- Uplink loss on this board was 7.4% (`BAD_FRAMES=979` of `CALLBACKS=13194`, `DEGRADED=1`, 1294 silence intervals) vs 0.6% on the first board; the gaps explain HZ=918 (zero-crossing count) and TONE_PCT=88. Not investigated.
+- New crash: right after `HFP CONNECT` with A2DP streaming, the board ran out of heap (`BT_OSI: calloc failed ... heap info: free=28`, `assert failed: host_recv_pkt_cb hci_hal_h4.c:646`) and rebooted. This board has less free DRAM (23 KB with A2DP streaming, 16.7 KB in a call, MIN_FREE 3956) than the first (41 KB); its NVS holds an I2S input config (port 1, bclk 18, ws 19, din 22). Worked on retry after `STOP` (A2DP stream stopped) before `HFP MODE HFP_FULL`.
+- Other findings: `HFP MODE` is not persisted across reboot; `HFP CONNECT` returns ESP_ERR_INVALID_STATE unless A2DP is connected to the same peer; `HFP AUDIO START` worked this time with a kawa-initiated SLC; opening `/dev/ttyACM1` resets the S3, so MIC commands must share one serial session (the first pairing attempt also needed the BlueZ "Authorize service" prompt answered, then `trust`).
+- kawa restored (Echo unblocked and reconnected, discoverable off, helpers stopped). Board left paired with kawa, mode HFP_FULL until next reboot.
+
+## 2026-12-25T03:59:42Z - Claude Fable 5.2 - Memory-shortage investigation started (no code changes yet)
+
+- Static DRAM is 71 KB (.bss 47 KB, .data 24 KB); libbt.a alone holds 33 KB of it.
+- Leads not yet tried: `CONFIG_BT_AVRCP_CT_COVER_ART_ENABLED=y` still pulls in `CONFIG_BT_GOEPC_ENABLED=y` (no cover-art use found in main/ or components/); `CONFIG_BT_ACL_CONNECTIONS=4`; `CONFIG_LWIP_ENABLE=y` with Wi-Fi unused; 8192-byte stacks for BtAppTask, cmd_proc and BTC; audio_processor work buffers and ring buffer sizes not yet measured.
+- Stopped by the usage limit before measuring or changing anything.
+
+## 2026-12-25T05:37:33Z - Claude Fable 5.2 - Fix heap exhaustion: request central role at A2DP connect, before streaming
+
+- Root cause of the out-of-heap crash: the HFP-SLC role switch pauses the ACL for a few hundred ms; with A2DP streaming, Bluedroid queues ~10 media packets in 4112-byte buffers (`BTC_MEDIA_AA_BUF_SIZE`, queue limits are plain #defines in IDF). Reproduced on the second WROOM32: free DRAM 42 KB -> 4.4 KB within a second (`btc_media_aa_prep_sbc_2_send no buffer`), then back to 40 KB. Steady-state memory is fine: 52 KB idle, 47 KB streaming, 33-39 KB in a call. The earlier "23 KB streaming" reading was a boot that had already been through the burst.
+- Fix: new `components/bt_manager/bt_link_role.c/.h` (`bt_link_request_central_role`, device-only; inline no-op on host). Called on A2DP CONNECTED (before autostart) and still at HFP SLC. `bt_hfp_ag_events.c` uses the helper.
+- Result on hardware: same sequence (streaming, then `HFP CONNECT`, then `HFP AUDIO START`) now has MIN_FREE 28.8 KB, no "no buffer" errors, no second role switch. Call audio still reaches the S3 (`DBFS=-16.1, TONE_PCT=87`).
+- Tried and reverted: `CONFIG_BT_AVRCP_CT_COVER_ART_ENABLED=n` (drops GOEPC). It shrinks `BTM_SEC_MAX_SERVICE_RECORDS` to 6 and outgoing `HFP CONNECT` fails with "BTM_SEC_REG: Out of Service Records"; it saved only 556 bytes. `sdkconfig.defaults` now sets cover art =y with a comment and drops the ineffective `CONFIG_BT_GOEPC_ENABLED=n` line; `sdkconfig` is unchanged.
+- Still open: any other ACL stall during streaming (interference, a peer-initiated role switch) can cause the same burst, since the queue sizes cannot be configured; uplink loss on this board is still ~6% (333 bad of 5527); at one boot the A2DP open failed (`BTA_AV_OPEN_EVT::FAILED status: 3`) while kawa connected HFP on its own; one boot failed authentication (reason 5) and needed re-pairing.
+- Checks: host sweep 1206/1206; device build clean; `idf.py reconfigure` leaves sdkconfig unchanged. Not committed.
+
+## 2026-12-25T06:04:37Z - Claude Fable 5.2 - Fix HFP uplink loss: block ACL sniff mode while SCO audio is open
+
+- Root cause of the ~7.8% call-audio loss on the second WROOM32: Bluedroid's power manager (AG "sco open" spec in bta_dm_cfg.c) puts the ACL into sniff mode 7 s after SCO opens (interval 156 slots = 97.5 ms). From then on the ESP32, as ACL central, misses exactly one eSCO packet per sniff interval, all counted as rx_none (`esp_hf_ag_pkt_stat_nums_get`: 5 of 751 missing before sniff, 159 of 2954 after). The first board's 0.6% figure came from a window short enough to be mostly before sniff started.
+- Ruled out by measurement: the S3's Wi-Fi SoftAP (same loss with the S3 parked in its bootloader), specific channels (same loss on four 25-channel AFH ranges set with `esp_bt_gap_set_afh_channels`), the board's page/inquiry scan (same loss with scan mode off), and whether audio is playing.
+- Fix: `bt_link_set_sniff_allowed()` in `bt_link_role.c` (Bluedroid-internal `bta_sys_clear_policy`/`bta_sys_set_policy` with BTA_ID_AG and HCI_ENABLE_SNIFF_MODE). `bt_hfp_ag_events.c` blocks sniff on HFP audio CONNECTED/CONNECTED_MSBC and allows it on DISCONNECTED. Sniff returns about 7 s after the call ends (verified in the log).
+- Result: loss 0.2-0.7% over 20-30 s windows well past the 7 s mark; S3 `MIC STATUS` with a 1 kHz tone now `HZ=993-997, TONE_PCT=96, DBFS=-15.5` (was HZ=911, TONE_PCT=87). Free DRAM in a call 38.7 KB, MIN_FREE 26 KB.
+- Also learned: kawa's adapter can get stuck (board connects fail with HCI 0x22/0x10, `bluetoothctl connect` gives br-connection-unknown); `bluetoothctl power off`/`on` clears it. `hcitool con|lq|afh` work without root on kawa. One S3 `MIC STATUS` showed `STATE=WAITING_FOR_CLOCK` with TIMEOUTS=13 while samples kept arriving at full rate; not investigated.
+- Checks: host sweep 1206/1206; device build clean; reconfigure leaves sdkconfig unchanged; temporary DEBUG AFH experiment code removed. Not committed.
+
+## 2026-12-25T07:02:16Z - Claude Fable 5.2 - HFP downlink (FD-18/FD-19) implemented and run on hardware
+
+- New `audio_processor/hfp_downlink.c` (voice tap: playback PCM via `audio_processor_read()` -> mono -> boxcar to 8 kHz -> 4096-byte ring -> 120-byte frames, counted silence padding) and `bt_manager/bt_hfp_downlink.c` (`hfp_dl_tx` task, woken by each incoming SCO frame, pushes with `esp_hf_ag_audio_buff_alloc`/`esp_hf_ag_audio_data_send`; IDF 6.1 external-codec mode has no outgoing callback).
+- Policy: `HFP_FULL` with CVSD SCO up is now `SATISFIED` and runs the downlink; while A2DP is still streaming it reports `WAITING|WAITING_A2DP_SUSPEND` (new reason) and does not run it. The firmware does not suspend A2DP itself; a peer that keeps A2DP started (kawa did once, after a BEEP had started A2DP before the call) leaves the downlink waiting.
+- `audio_processor_read()` now admits one reader at a time; a second reader gets silence and is counted (`READ_CONTENDED`). `HFP STATS` has new `STATS_DL1..4` lines (device only).
+- Beep fixes found while testing: the beep was mixed with the I2S capture depth (32-bit default) into the 16-bit playback ring (half-pitch tone in noise, A2DP included); now mixed as 16-bit. Its per-frame double `sin()` starved lower-priority tasks (a third of SCO frames skipped); now `sinf`. `BEEP` during a call no longer tries to start A2DP.
+- Hardware (second WROOM32 + kawa as HFP HF, S3 on mic pins): board beep received at kawa 262-263 Hz, 100% tone share, 133 frames/s, no send/alloc failures; at the same time kawa's 1 kHz tone reached the S3 at 993 Hz, 92%, uplink loss 0.7%. Free DRAM in call about 21 KB (MIN_FREE 18.8 KB). With A2DP streaming and a call together MIN_FREE fell to 3.4 KB.
+- The synth source is a 20 kHz low-level tone, not usable as a call test signal. The WROOM32 I2S input (GPIO18/19/22) is not wired to the S3, so the I2S source over the downlink is untested.
+- Checks: host sweep 1224/1224 (15 new downlink cases, 3 new policy cases), sanitizer scripts pass, device build clean, `idf.py reconfigure` leaves sdkconfig unchanged. FD-18/19/20 checklist updated in the TODO doc with what is still open (underrun threshold, codec-transition/timing tests, earbuds).
+- Not committed. Board runs this build. Kawa restored (Echo reconnected).
+
+## 2026-12-25T07:40:31Z - Claude Fable 5.2 - Firmware suspends A2DP for HFP_FULL calls
+
+- Decision (user): the firmware stops A2DP itself when a full-duplex call starts. Policy result has `request_a2dp_suspend` (true exactly when the reason is `WAITING_A2DP_SUSPEND`); `bt_hfp_manager_fd16.c` sends one `esp_a2d_media_ctrl(SUSPEND)` per streaming episode and, if it suspended, one `START` when the call no longer owns playback and A2DP is still connected.
+- Hardware: with kawa holding the A2DP stream open (a `pw-record` linked to the A2DP input keeps WirePlumber from suspending), the board logged the suspend request, the downlink started 50 ms later, the beep arrived at 262 Hz 100%, and A2DP returned to STARTED after `HFP AUDIO STOP`. MIN_FREE 17.3 KB. Without a listener kawa suspends A2DP itself at SLC connect and does not resume it afterwards; the firmware leaves that alone.
+- `HFP STATUS` shows a firmware-initiated suspend as `A2DP_AUDIO=REMOTE_SUSPENDED`.
+- Checks: host sweep 1224/1224, device build clean, sdkconfig unchanged. Not committed. Kawa restored.
+
+## 2026-12-25T07:55:14Z - Claude Fable 5.2 - HFP downlink underrun alert and timing tests
+
+- Underrun alert in `hfp_downlink.c`: a frame underruns when it needed silence padding or the sender skipped its slot (`hfp_downlink_note_skipped_frames`, fed from the task notification count). 20 in a row raise the alert, 133 clean frames in a row clear it; a new session starts clear. `hfp_downlink_take_alert()` reports each change once.
+- `bt_hfp_downlink.c`: the sender task turns the alert into duplex health `DEGRADED` (`ESP_ERR_TIMEOUT`, text "HFP downlink underrun") and back to `OK`; it never overrides another health state and only clears a `DEGRADED` that still carries its text. The alert is also cleared when the downlink stops. New `STATS_DL5` line in `HFP STATS`.
+- Hardware (forced source failure through a temporary debug switch, since removed): `EVENT|HFP|HEALTH|DEGRADED|TIMEOUT` after 20 frames, `EVENT|HFP|HEALTH|OK|RECOVERED` about 1 s after audio returned, and again at call end with the alert still active.
+- 15 new host cases (9 alert, 6 timing: first frame full at every input rate, real-time source consumption, ring latency under 45 ms, at most 2 pulls per tick, no catch-up burst after missed ticks, no drift over 10 minutes). Host sweep 1239/1239, HFP sanitizer scripts pass, device build clean, sdkconfig unchanged.
+- Still open for FD-19: codec-transition tests (no second codec yet). The skipped-slot path is covered by host tests only; it was not provoked on hardware.
+- Not committed. Board runs this build. Kawa restored.
+
+## 2026-12-25T08:29:52Z - Claude Fable 5.2 - mSBC (wide band speech) for HFP, work in progress, uncommitted
+
+- Added `bt_hfp_msbc.c/.h` (wrapper around Bluedroid's bundled SBC decoder/encoder via private include dirs set in `bt_manager/CMakeLists.txt`), `hfp_i2s_output_push_pcm16k()`, mSBC routing in `bt_hfp_audio.c` (received frames are 58 bytes: 57-byte frame plus padding, located with `bt_hfp_msbc_find_frame`), mSBC encode in `bt_hfp_downlink.c`, codec-based rate in `bt_hfp_manager_fd16.c`, removed the "mSBC unsupported" fault paths, `CONFIG_BT_HFP_WBS_ENABLE=y` in sdkconfig and sdkconfig.defaults.
+- Hardware (second WROOM32, kawa as HF): call negotiates mSBC; downlink beep at kawa 260 Hz, 100% share; decoded uplink captured on the board is clean (70 dB SNR) and what the writer hands to I2S is a clean tone. Forced-CVSD run (kawa `bluez5.enable-msbc = false`, since removed) still works both ways. Free DRAM in an mSBC call ~17.4 KB, MIN_FREE ~13 KB. Decode in the callback takes ~0.67 ms, one 2.09 ms over-budget hit.
+- OPEN: the S3 reads the mSBC uplink tone at 97% (400 Hz), 90% (800 Hz), 65% (1600 Hz) share. That matches adjacent samples being swapped pairwise somewhere between the I2S writer and the S3 meter (sin^2 of the per-sample phase step); CVSD hides it because each sample is sent twice (its own numbers match zero-order-hold imaging). `slot_cfg.msb_right = false` on the WROOM32 made no difference (reverted). Not yet known whether the swap is in the WROOM32 I2S TX or the S3 RX.
+- Not done: host tests for the new code, host sweep, `idf.py reconfigure` check, TODO doc update, policy comment/tests that still say mSBC has no downlink. The board is running an experimental build (capture code + msb_right=false), not the working tree.
+
+## 2026-12-25T10:34:02Z - Claude Fable 5.2 - mSBC finished: I2S pair-swap fixed, tests added (uncommitted)
+
+- Cause of the open item above: in 16-bit MONO slot mode the WROOM32 I2S transmitter sends each adjacent pair of samples swapped. CVSD hid it (every sample sent twice). Fix in `hfp_i2s_output_platform.c`: STEREO slot mode, each mono sample in the left slot, right slot zero; wire format unchanged (16 kHz, two 16-bit slots). S3 tone share on mSBC went from 90% (800 Hz) / 65% (1600 Hz) to 99% / 99%.
+- Final build on the board (second WROOM32, kawa as HF, mSBC): downlink beep 261 Hz, 100% share at kawa; no send/alloc/frame failures; uplink frame loss about 1.5%. Free DRAM in the call 15.5 KB, MIN_FREE 10.1 KB (CVSD: about 21 KB / 17 KB). Incoming callback: typical 0.6 ms, 4 runs over the 2 ms budget in about 8000, worst 14.5 ms.
+- Tests: host sweep 1252/1252 (new: mSBC routing, frame location, bad/invalid frames, CVSD<->mSBC route change, 16 kHz push, wideband downlink timing, old-rate flush; the two "mSBC is rejected" tests now assert it is accepted). All 11 HFP sanitizer scripts pass (`run_bt_hfp_audio_test.sh` now also compiles `bt_hfp_msbc.c`). Device build clean, `idf.py reconfigure` leaves sdkconfig unchanged, app 0xf6970 bytes with 43% of the partition free.
+- Still open (TODO doc FD-20/21): no way to prefer or force CVSD and no fallback reason event; no packet-loss concealment (a lost mSBC frame is 7.5 ms of silence); callback over-budget hits and the lower MIN_FREE on mSBC not investigated; flash growth vs the CVSD-only build not measured; not tested with earbuds.
+- kawa restored (Echo connected, temporary CVSD-only WirePlumber file removed). All experiment code removed.
+
+## 2026-12-25T12:41:24Z - Claude Fable 5.2 - mSBC packet-loss concealment added (uncommitted)
+
+- New `esp_bt_audio_source/components/bt_manager/bt_hfp_plc.c` (+ `include/bt_hfp_plc.h`): waveform-substitution concealment per HFP 1.6 appendix B for decoded mSBC (16 kHz, 120-sample frames). Own implementation because Bluedroid's `sbc_plc.c` is compiled out (`PLC_INCLUDED FALSE`) when `CONFIG_BT_HFP_USE_EXTERNAL_CODEC=y`. Integer maths except one float comparison per candidate; no allocation; 1.1 KB static state.
+- Differences from the spec version: the substitute fades out from the 2nd lost frame and stops after 8 in a row (60 ms), after which history is cleared so audio fades in from silence; the search is coarse (every 2nd position, every 2nd sample) then refined, and scores are compared by cross-multiplication (the ESP32 FPU has no divide). The file is compiled with `-O2` (set in `bt_manager/CMakeLists.txt`).
+- `bt_hfp_audio.c`: every mSBC callback without a usable frame (bad flag, no data, wrong size, decoder reject) calls `conceal_msbc_gap()`: decode the zero frame (`bt_hfp_msbc_decode_zero_frame`), substitute, push to the I2S output. Good frames pass through `bt_hfp_plc_good_frame`. State resets at each mSBC activation. New counter `concealed_frames`, shown as `HFP STATS` line `STATS_RX5|CONCEALED_FRAMES=`. CVSD is unchanged (no concealment).
+- Tests: new `test_bt_hfp_plc` (12 cases) and `tools/run_bt_hfp_plc_test.sh` (added as a step in `.github/workflows/ci-host-tests.yml`); 7 new receive-path cases in `test_bt_hfp_audio`. Host sweep 1271/1271; all 16 `run_hfp_*`/`run_bt_*` sanitizer scripts pass; device build clean; `idf.py reconfigure` leaves sdkconfig unchanged.
+- Hardware (second WROOM32, kawa as HF, mSBC): 85 of 90 lost frames concealed in the final run (the rest fall before the first good frame or past the 8-frame limit). With temporary on-board diagnostics (removed) and an 800 Hz tone: good frames 100% of energy at the tone, concealed frames avg 99% / min 96%, first frame after a loss 70% raw from the decoder vs avg 99% / min 75% after concealment; concealed peak matches the tone peak. Timing: first version took ~2 ms per lost frame (callback up to 4.4 ms, over budget on almost every loss); after the speed-up concealment takes <=0.9 ms and a 75 s run had OVER_BUDGET=0, MAX 1.7 ms. Final run (with a beep playing): OVER_BUDGET=4, MAX 2.07 ms. DRAM in call 13.7 KB, MIN_FREE 9.7 KB. Downlink beep still 261 Hz, 100% share at kawa.
+- RIG PROBLEM found, not caused by this change: the S3 mic meter now reports ~320-430 full-scale samples per 6.3 s window (`PEAK=32768`, TONE_PCT 75% at 800 Hz, was 99% on 2026-12-25 morning) whenever audio is non-silent, at any tone level, with concealment on or off, and with the committed `70d40af9` build too. Firmware-side peaks are in range, and digital silence reads clean. Exact full-scale values fit bit slips on the BCLK/WS/data jumpers between WROOM32 (GPIO32/33/27) and S3 (GPIO9/10/11). The S3 tone share cannot be used until the wiring is checked.
+- Kawa restored (Echo connected). Board runs the final build. Nothing committed.
+
+## 2026-12-25T19:06:23Z - Claude Fable 5.2 - S3 mic spikes were a floating ground; rig reads clean again
+
+- The S3's GND jumper to the WROOM32 had come off; user reconnected it. This was the cause of the full-scale spikes (PEAK=32768, CLIPPED in the hundreds) reported with the mSBC concealment work.
+- Re-measured on build `0b6e1255` (mSBC call, kawa as HF): 1 kHz tone reads HZ=1000, TONE_PCT=100, PEAK=16800, CLIPPED=0 in two windows; a quiet 800 Hz tone reads HZ=800, TONE_PCT=100, PEAK=315; silence reads 0.
+- That is end-to-end with concealment active: 64 of 64 lost frames concealed across the measurement span (about 0.9% loss), with no visible effect on tone share.
+- Kawa restored (Echo reconnected). No code changes.
+
+## 2026-12-25T19:26:17Z - Claude Fable 5.2 - HFP codec preference (forced CVSD) and CVSD reason event (uncommitted)
+
+- New `bt_hfp_codec_pref.c`: `HFP CODEC AUTO|CVSD` sets the codec for the next audio connection; default AUTO, not stored across reboots. `HFP CODEC` now also reports `PREF`, `PEER_MSBC` and `CVSD_REASON`.
+- New event `EVENT|HFP|CODEC|CVSD|<reason>|<gen>` on every call that comes up on CVSD: `FORCED`, `PEER_NO_CODEC_NEGOTIATION`, `PEER_NO_MSBC`, `MSBC_SETUP_FAILED`.
+- Mechanism: Bluedroid-internal `BTA_AgSetCodec(1, codec)` (no public API; AG handle is always 1 because `BTA_AG_NUM_SCB` is 1). The peer's mSBC support is read from the first `ESP_HF_WBS_RESPONSE_EVT` after its codec list; the stack echoes each of our own selections with the same event, so those are counted and skipped.
+- Hardware (second WROOM32, kawa as HF): forced CVSD before connect gives `CONNECTED_CVSD` + `FORCED`; switching AUTO/CVSD on a live link takes effect at the next `HFP AUDIO START`; S3 reads 1 kHz at 100% tone share on mSBC and 93-94% on CVSD after each switch. Only `FORCED` seen on hardware.
+- Host tests 1288/1288 (13 new module cases, 2 command, 2 event-contract); 17 sanitizer scripts pass incl. new `run_bt_hfp_codec_pref_test.sh` (added to ci-host-tests.yml). Device build clean, sdkconfig unchanged.
+- Not done: strict mSBC-only mode; persistence of the preference.
+- Kawa restored (Echo reconnected). Board runs this build.
+
+## 2026-12-25T19:43:34Z - Claude Fable 5.2 - CVSD packet-loss concealment added (uncommitted)
+
+- `bt_hfp_plc.c` now runs at 8 kHz too: `bt_hfp_plc_reset_narrowband()` halves every length (60-sample frame, 128-position search, 32-sample template, 8-sample cross-fade). The two rates are separate constant-length copies of the same always-inline code, so the 16 kHz path is unchanged (its tests pass untouched). No decoder tail at 8 kHz: the substitute starts directly.
+- `bt_hfp_audio.c`: one shared state, reset for the session's codec at activation; `conceal_gap()` covers both codecs. CVSD is concealed only for 120-byte (60-sample) frames, which is what the ESP32 controller delivers (confirmed: ACCEPT_BYTES/ACCEPT_FRAMES = 120); any other length passes through and restarts concealment.
+- Hardware (second WROOM32, kawa as HF, forced CVSD, 1 kHz tone): 103/103 lost frames concealed (about 1% loss); S3 tone share 95-96% and HZ 996-1000 against 93-94% and 973-982 before; callback max 1.0 ms, none over budget. mSBC re-checked after: 100% tone share.
+- CVSD stays below 100% even with concealment; an earlier low-loss CVSD run also read 96%, so the rest looks like the codec itself, not checked further.
+- Host tests 1296/1296 (4 new module cases, 4 new receive-path cases, 1 renamed); all 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Board runs this build.
+- Kawa restored (Echo reconnected).
+
+## 2026-12-25T20:03:55Z - Claude Fable 5.2 - Strict mSBC-only codec preference added (uncommitted)
+
+- `HFP CODEC MSBC`: third preference in `bt_hfp_codec_pref.c`. `HFP AUDIO START` replies `ERR|HFP|MSBC_UNAVAILABLE|<reason>` without opening audio when the connected peer does not offer mSBC, and also when the link comes up on CVSD anyway.
+- Any CVSD audio connection under this preference (peer-opened or Bluedroid's own fallback) emits `EVENT|HFP|CODEC|REJECTED|<reason>|<gen>` and is closed with `esp_hf_ag_audio_disconnect` from the AG callback. `HFP CODEC` gains `REJECT_REASON`, kept until an mSBC call, a preference change or disconnect.
+- Hardware (second WROOM32, kawa as HF): with mSBC offered, strict call comes up `CONNECTED_MSBC`. With kawa made CVSD-only (`bluez5.enable-msbc = false` in the test-peer wireplumber conf, since reverted) kawa sends no codec list: start refused with `PEER_NO_CODEC_NEGOTIATION`; under AUTO the call is CVSD with that reason (second reason now seen on hardware). Temporary build with the up-front check off: `CONNECTED_CVSD`, `REJECTED`, `DISCONNECTED` all at the same 10 ms timestamp, command reply `ERR|HFP|MSBC_UNAVAILABLE`.
+- Side effect, existing behaviour: the audio control layer treats the closed link as a dropped call, so health goes `DEGRADED|OPERATION_FAILED` and stayed that way through the next good call. Not changed.
+- Not seen on hardware: `PEER_NO_MSBC` and `MSBC_SETUP_FAILED`. Preference still not stored across reboots.
+- Host tests 1302/1302; 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Board runs the final build; kawa's conf and Echo connection restored.
+
+## 2026-12-25T20:14:45Z - Claude Fable 5.2 - HFP codec preference stored in NVS (uncommitted)
+
+- `nvs_storage_get/set_hfp_codec_pref` (i32 key `hfp_codec`). `bt_hfp_codec_pref.c` takes load/save hooks (`bt_hfp_codec_pref_set_storage`, `_load`, `_save_result`) so it stays free of NVS in host tests; `bt_manager_init_profiles()` attaches NVS and loads before HFP init.
+- `HFP CODEC <pref>` now replies `PREF=...,STORED=YES|NO`. A failed write is not an error: the preference applies for this boot. An unchanged value is not written again. Nothing stored or an out-of-range value leaves AUTO (boot log warns `Stored HFP codec preference not used` on first boot with nothing stored).
+- Hardware: set CVSD, reset, `PREF=CVSD` and the call came up `CVSD|FORCED`; same for MSBC and AUTO. Board left on AUTO (stored).
+- Test rig note: restarting `serd.py` does NOT reset the WROOM32 (session GEN carries over). Pulse RTS with pyserial for a real reset; GEN goes back to 1.
+- Host tests pass (8 new module cases, 1 command, 2 NVS); 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Kawa restored.
+
+## 2026-12-25T20:27:29Z - Claude Fable 5.2 - Quiet boot warning for a never-stored HFP codec preference (uncommitted)
+
+- Cause: `nvs_storage_get_hfp_codec_pref` passed up `ESP_ERR_NVS_NOT_FOUND`, but `bt_hfp_codec_pref_load()` only treats `ESP_ERR_NOT_FOUND` as "nothing stored", so a fresh board logged `Stored HFP codec preference not used`.
+- Fix: the getter maps the storage layer's not-found code (missing key or missing namespace) to `ESP_ERR_NOT_FOUND`, as its header already promised. Real read errors and out-of-range values still warn.
+- One new host case in `test_nvs_storage_errors`. Device build clean, sdkconfig unchanged; flashed, boot shows no warning with a stored value. The never-stored case is host-tested only (the test board now has a stored value; clearing it means erasing NVS and its pairings).
+
+## 2026-12-25T20:40:18Z - Claude Fable 5.2 - Rejected CVSD call no longer degrades health (uncommitted)
+
+- Cause: closing a CVSD call under `HFP CODEC MSBC` reached the audio control layer as a disconnect after a confirmed start, which it reports as "Remote HFP audio disconnected outside explicit stop" (`DEGRADED`). Health is only reset at the next session begin, so it stuck.
+- Fix: `bt_hfp_audio_control_expect_local_disconnect()`; the AG callback calls it just before `esp_hf_ag_audio_disconnect`. The next DISCONNECTED event is cleaned up as before but skips the health report. The note covers one disconnect and lapses at the next connected event. A call the peer drops still degrades health.
+- Hardware (temporary build with the start pre-check off, kawa CVSD-only, both since reverted): two rejected calls then an AUTO call, `HEALTH=OK` throughout, no HEALTH events. Final build re-flashed; mSBC call OK.
+- Host tests 1318/1318 (4 new audio-control cases); 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged.
+- Not changed: a genuinely dropped call still leaves `DEGRADED` until the next session begins.
+
+## 2026-12-25T20:47:57Z - Claude Fable 5.2 - Dropped-call DEGRADED flag clears on the next successful call (uncommitted)
+
+- `bt_hfp_audio_control_events.c`: when a started call is confirmed connected and its route is applied, a health state that is `DEGRADED` with the text "Remote HFP audio disconnected outside explicit stop" is set back to OK (`EVENT|HFP|HEALTH|OK|RECOVERED`). Any other DEGRADED reason is left alone, as is anything FAULTED or worse. A start that fails clears nothing.
+- Hardware (second WROOM32, kawa as HF): mSBC call up, `pactl set-card-profile bluez_card.A0_B7_65_2B_E6_5E off` on kawa closes only the audio link (SLC stays) and gives `HEALTH|DEGRADED|OPERATION_FAILED`; profile back to `audio-gateway`, `HFP AUDIO START` gives `CONNECTED_MSBC` then `HEALTH|OK|RECOVERED`. That pactl switch is a handy way to simulate a peer-dropped call.
+- Host tests 1321/1321 (3 new audio-control cases); 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Board runs this build; kawa restored.
+
+## 2026-12-25T21:12:30Z - Claude Fable 5.2 - Over-budget HFP audio callbacks traced to the audio engine task; pinned to core 1 (uncommitted)
+
+- Temporary per-stage timing in `production_incoming_callback` (removed again). mSBC call, kawa as HF, 40 s windows:
+  - no beep: 2 of 5533 callbacks over 2 ms (2.1/2.3 ms), both concealed frames (zero-frame decode ~0.7 ms + PLC ~1.3 ms).
+  - `BEEP` every 5 s: 224 of 5534 callbacks took 10-20 ms, every ~90-150 ms, all of it in the decode stage with normal PLC/push times, i.e. the BTU task was preempted, not slow.
+- Cause: `audio_engine` runs at `configMAX_PRIORITIES - 2` (23), above the Bluedroid host tasks (BTU is `configMAX_PRIORITIES - 5`), and was unpinned, so it ran on core 0 with the BT stack. During a beep it fills the ring in bursts of up to 8 chunks of per-sample float/double maths (~14 ms). The old comment "High priority, below BT" was wrong.
+- Fix: `xTaskCreatePinnedToCore(..., AUDIO_ENGINE_TASK_CORE)` with `AUDIO_ENGINE_TASK_CORE 1` (`audio_processor.c`, `audio_processor_internal.h`). Two files.
+- After: beeps every 5 s for 40 s: 0 of 5535 over budget, worst stage sum under 2 ms. 80 s without beeps, 183 lost frames (179 concealed): `OVER_BUDGET=0`, max 1878 us. Final build, 4 beeps in a call: `OVER_BUDGET=0`, max 1759 us, S3 reads 1000 Hz at 100% tone share.
+- Music (A2DP, `SYNTH ON`, 20 s) unchanged: 0 ring underruns and ~3.88 MB produced on both the old and new build; a 10 s `BEEP` adds 5-16 underruns on the old build and 7-9 on the new one. The large `UNDERRUNS` count in `AUDIO_STATUS` after boot comes from the default I2S source having no input, on both builds.
+- Not done: the beep loop still uses double maths per sample (`beep_manager.c`); it no longer hurts the call but is still slow. kawa's `bluez_input.A0_B7_65_2B_E6_5E.2` capture gave silence, so the music check is counters only.
+- Host tests 1321 total cases, 1321 passed. Device build clean, sdkconfig unchanged. Board runs this build; kawa restored.
+
+## 2026-12-25T21:26:25Z - Claude Fable 5.2 - Beep generator maths moved to single precision, 5x faster (uncommitted)
+
+- `beep_manager.c` `beep_overlay_fill`: the per-frame `sinf` plus software-double envelope/amplitude maths is replaced by a float unit vector rotated one phase step per frame (4 multiplies), restarted from the stored double phase on every call so rounding cannot build up; the fade envelope is float and only evaluated inside the two fades; the stored phase is advanced once per call with `fmod`. The 32-bit path clamps before the int cast (amplitude << 16 can exceed INT32_MAX; it wrapped before).
+- Measured on the WROOM32 with temporary timing (removed): 5.16 us -> 1.02 us per stereo frame at 44.1 kHz (mean per 256-frame call 1321 -> 261 us, worst call 6.4 -> 0.8-1.1 ms).
+- Sound: A2DP capture on kawa (`pw-record --target bluez_input.A0_B7_65_2B_E6_5E.2`) reads 261.5 Hz at 100.0% tone share. In an mSBC call (`...5E.0`) 260.2 Hz at 99.9%, `OVER_BUDGET=0`, max 1657 us. The in-call reading is ~1.4 Hz under the A2DP one; not compared against the old generator in a call.
+- Ring underruns per 10 s beep over A2DP: 6-9 (old generator 2-9), so the generator speed is not what causes those.
+- 4 new host tests in `test_beep_manager_edge_cases.c`: waveform against a double reference across uneven calls (16-bit within 1 LSB, 32-bit within 3228 of 2^29), high frequency at full scale, 32-bit clamp. Host tests 1325/1325; 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Board runs this build; kawa restored.
+
+## 2026-12-25T21:57:54Z - Claude Fable 5.2 - Beep-start underruns over A2DP traced to the ring drain; beep now held and restarted around it (uncommitted)
+
+- Cause (temporary probe, removed): every A2DP ring underrun during a `BEEP` fell 1-7 ms after the deliberate ring drain at beep start (`s_drop_ring_audio`, consumed by the first `audio_processor_read` 5-22 ms after the request): 9-10 reads of 512 bytes found the ring empty because the engine only refills on its 10 ms tick. Captures on kawa (`pw-record --target bluez_input.A0_B7_65_2B_E6_5E.2`) showed what that sounded like: the drain also discarded the first ~20 ms the engine had already generated, so the 10 ms fade-in was lost and the beep started at full level (3 of 3), with a 4-8 ms dropout about 20 ms in (2 of 3).
+- Fix: `beep_overlay_hold()` before the drain (fills mix nothing; a fill in flight returns silence via an epoch check), `beep_overlay_restart()` after it (beep begins again at frame 0), then `xTaskNotifyGive` to the engine so the ring refills at once. Files: `beep_manager.c/.h`, `audio_processor_read.c`. A first version without the hold still let one stale 6 ms chunk through in 1 of 3 captures.
+- After: 10 of 10 captured beeps start with the fade-in, no blip, no dropout, length 9.99-10.00 s; 5 beeps over `SYNTH ON` music add 0 underruns (was 5-16 each).
+- In a call the drain path is not used. An in-call beep capture shows ~21 quiet 2 ms blocks mid-beep; the capture from the previous commit shows 20, so that is older and separate (not investigated).
+- Rig note: after an HFP call kawa leaves A2DP `REMOTE_SUSPENDED` and its `bluez_input...2` node is gone, so a music beep after a call could not be tested without resetting the board.
+- 5 new host cases (hold, restart, new request clears a hold, restart without a beep, drain holds then restarts). Host tests 1329/1329; 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged. Board runs this build; kawa restored.
+
+## 2026-12-25T22:25:05Z - Claude Fable 5.2 - In-call beep dropouts are on the kawa receive side, not in the firmware (no code change)
+
+- Symptom: a 10 s `BEEP` in an mSBC call, captured on kawa (`pw-record --target bluez_input.A0_B7_65_2B_E6_5E.0`), has 0-2 gaps of 41-42 ms (sometimes 84 ms) at random points, in about half the captures.
+- Board side is clean (temporary probes in `bt_hfp_downlink.c` / `bt_hfp_audio.c`, removed): across 14 beeps every outgoing mSBC frame carried the tone (no quiet frame), no gap over 12 ms between sends, and `STATS_DL` shows `SILENT=0, PARTIAL=0, UNDERRUN_FRAMES=0, SKIPPED_FRAMES=0, SEND_FAIL=0`.
+- 42 ms is kawa's PipeWire block: `clock.force-quantum` is 2048 at 48 kHz (42.7 ms). With it set to 512 for a test the gaps became 31/32/42/74 ms, multiples of 10.7 ms. Restored to 2048.
+- kawa's own log (`wpctl set-log-level 4`, `spa.bluez5.source.sco`: "missing mSBC/LC3 packet") shows single downlink frames lost at about the same rate as the uplink (~0.7%), and each gap follows a cluster of 3-6 such losses within about a second. Sparse single losses give no gap. So the gap is kawa's receive buffer running dry after clustered packet loss; log level restored to 2.
+- Uplink for comparison (board receives): 0.75% bad frames, nearly all singles, concealed by the board; runs of 2+ are rare (one 10-frame run seen once).
+- kawa WiFi is on 5 GHz, so not its own 2.4 GHz traffic.
+- Correction to the previous entry: in-call beeps do go through `audio_processor_read` (the downlink pumps it), so the drain/hold/restart path is used in a call too; the in-call capture shows the fade-in.
+- Not done: reading the negotiated eSCO parameters (packet type, retransmission window) to see whether the ~0.7% frame loss itself can be reduced; a real headset was not tested.
+- Board reflashed with the committed build (14abcc7b); kawa restored.
+
+## 2026-12-25T22:38:57Z - Claude Fable 5.2 - Negotiated eSCO settings read from the stack: one retransmission per frame, not changeable by asking for more latency (no code change)
+
+- Read with a temporary probe calling Bluedroid's internal `BTM_ReadEScoLinkParms()` (removed). WROOM32 as AG, kawa (Intel AX200) as HF:
+  - mSBC call: link type eSCO, `tx_interval` 12 slots (7.5 ms), `retrans_window` 2 slots (1.25 ms), 60 bytes each way, air mode 3 (transparent).
+  - Forced CVSD call: the same except air mode 2 (CVSD).
+- What the AG asks for (`bta_ag_sco.c`, `bta_ag_esco_params`): mSBC T2 = 2-EV3 only, max latency 13 ms, retransmission effort "quality" (falls back to T1 = EV3, 8 ms, then CVSD); CVSD S4 = 2-EV3, 12 ms, "quality".
+- A 2-slot window is room for one retransmission of a 2-EV3 frame. My arithmetic (7.5 ms interval + window + one 1.25 ms packet) says 13 ms would allow a 4-slot window (two retransmissions); that is my reading, not checked against the HFP spec text.
+- Experiment: `BTM_ChangeEScoLinkParms()` mid-call with max latency 16 ms, then 20 ms. Both accepted as commands (status BTM_CMD_STARTED); the link stayed at interval 12 / window 2. So asking for more latency does not widen the window with this pair of controllers; which side decides is not known.
+- Loss in 60 s windows stayed where it was: uplink 0.76% / 0.9% / ~1%, kawa's "missing mSBC" log 55 / 77 / 39 per minute (~0.5-1%).
+- Next step if wanted: same read against a peer with a different Bluetooth chip (arisu) to see whether the window is the ESP32's choice.
+- Board reflashed with the committed build (14abcc7b tree), preference AUTO; kawa restored.
+
+## 2026-12-25T22:59:55Z - Claude Fable 5.2 - eSCO settings repeated with arisu (Realtek) as the headset: same 2-slot window (no code change)
+
+- arisu (Ubuntu 22.04, PulseAudio 15.99, Realtek adapter E8:FB:1C:25:E4:C2) offers no Hands-Free role (only Handsfree AG and Headset), so a throwaway Python HF endpoint was run on it: registers UUID 111e with BlueZ `ProfileManager1`, does BRSF/BAC/CIND/CMER, answers `+BCS`, accepts the SCO socket (`BT_DEFER_SETUP`, `BT_VOICE` 0x0003 for mSBC). No root. Removed from arisu afterwards; a copy is in the session scratchpad only.
+- Readings (temporary `BTM_ReadEScoLinkParms` probe, removed): mSBC call and forced-CVSD call to arisu both gave eSCO, interval 12 slots, retransmission window 2 slots, 60 bytes each way (air mode 3 / 2). Identical to kawa (Intel AX200).
+- So the 2-slot window does not come from kawa's Intel adapter. Both peers are Linux hosts, so it is either the ESP32 controller's choice or what the Linux kernel's accept path offers; not separated.
+- Rig lessons: (1) the board needs the A2DP session with a peer before `HFP CONNECT` works, and `CONNECT <other MAC>` while a session with another peer exists fails with "A2DP connection policy update failed: ESP_ERR_INVALID_STATE" until a reset; connecting from the peer's side after a reset worked. (2) The board auto-reconnects to its last device at boot and that blocks other connections; `LAST_MAC clear` + reset fixes it. (3) `bluetoothctl block <board>` on kawa left kawa unable to connect to the board in either direction even after unblock (accept timeout 0x10 / br-connection-unknown) until kawa's adapter was power-cycled (`bluetoothctl power off/on`). Block the Echo, not the board.
+- Board reflashed with the committed build, preference AUTO, reconnected to kawa; Echo reconnected.
+
+## 2026-12-25T23:16:39Z - Claude Fable 5.2 - Fix: a second headset was rejected until reboot (duplex session never ended); one controller crash seen
+
+- Cause of "A2DP connection policy update failed: ESP_ERR_INVALID_STATE" / `HFP CONNECT` INVALID_STATE after moving the board to another headset: a duplex session belongs to one peer and nothing ever cleared `peer_valid`, so the first headset owned the session until reboot. Every A2DP/HFP event from another peer was a wrong peer (`bt_manager_hfp_handle_a2dp_profile_event` -> `valid_peer`, `bt_duplex_session_begin`, `ensure_command_duplex_session`, `sync_or_create_duplex_session`).
+- Fix: `bt_duplex_session_release_idle(generation, peer)` (bt_duplex_state_core.c) drops the claim only when A2DP profile is DISCONNECTED, HFP profile DISCONNECTED/UNINITIALIZED, HFP audio disconnected and I2S stopped; counters, health and generation counter are kept. `bt_manager_hfp_release_idle_session_for(connecting_peer)` (bt_hfp_manager_fd16.c) calls it when a different peer's A2DP CONNECTING/CONNECTED event arrives (`apply_connection_policy` in bt_events_a2dp.c). A session with anything still up keeps its claim and the new peer is rejected as before.
+- Host tests: 1336/1336 (7 new: 3 state, 1 policy facade, 3 A2DP event level). 17 sanitizer scripts pass. Device build clean, sdkconfig unchanged.
+- Hardware (second WROOM32, no reset in between): mSBC call with kawa -> kawa's Bluetooth off -> arisu connects: PEER=arisu, A2DP CONNECTED, log "Ended the idle session of the previous peer", `HFP CONNECT` accepted, SLC up, call audio connected (CVSD). Then arisu's Bluetooth off -> kawa: new session (gen 3), mSBC call connected, 1953 of 1961 frames good.
+- Still logged during a switch, benign: "A2DP stale-operation telemetry failed ... PROFILE_WRONG_PEER" and one "A2DP connection identity policy update failed" for the board's own aborted reconnect attempt to the old peer.
+- Limit: if the board's auto-reconnect to the old peer is mid-attempt (A2DP CONNECTING) when the new peer connects, the session is not idle and the new peer is still rejected. Not seen in two switches.
+- CRASH, seen once, not reproduced, not investigated: 0.25 s after a CVSD call connected to arisu's stock PulseAudio endpoint (mini_hf.py not running), "Guru Meditation ... Interrupt wdt timeout on CPU0", preceded by the controller text "vhci.c 174". Backtrace is inside the closed controller: `vhci_recv` <- `r_vhci_isr` <- `r_eif_isr`, interrupting `esp_vhci_host_send_packet` <- `hci_host_send_packet` <- `transmit_data` (hci_hal_h4.c:231) on the HCI host task. The board rebooted and reconnected by itself. No such crash in any kawa call this session.
+- Rig: to take a headset away without the board's auto-reconnect winning it back, power its adapter off (`bluetoothctl power off`); a plain disconnect is undone within seconds. Do not `block` the board (see previous entry). arisu and kawa adapters are back on, Echo connected, mini_hf.py removed from arisu. Board runs this uncommitted build.
+
+## 2026-12-26T01:48:57Z - Claude Fable 5.2 - Controller crash with arisu: Bluedroid CVSD send loop on a plain SCO link; firmware now refuses to send there
+
+- Reproduced 3 of 3: board (HFP_FULL) calls arisu's stock PulseAudio endpoint -> "vhci.c 174" + "Interrupt wdt timeout on CPU0" about 0.1-0.3 s after the downlink starts. A mic-only call (`HFP MODE A2DP_MIC`) to the same endpoint does not crash, so the trigger is our first outgoing audio frame.
+- arisu has no HF role; the board's `HFP CONNECT` lands on PulseAudio's HSP headset role (Bluedroid "conn_srvc id:5") and the audio link is plain SCO, not eSCO: `BTM_ReadEScoLinkParms` gives link_type=0, tx_len=0, rx_len=0, air_mode=2. Incoming frames are 60 bytes (30 samples per 3.75 ms, HV3).
+- Root cause is in ESP-IDF v6.1 Bluedroid, bta_ag_sco.c: `out_pkt_len = tx_pkt_len * 2` is 0 on such a link (so `preferred_frame_size` in ESP_HF_AUDIO_STATE_EVT is 0), and `bta_ag_sco_data_send_cvsd()` then runs `while (1)` cutting the buffer into 0-byte chunks: `p_buf->len` never shrinks, it writes empty SCO packets to the controller forever. Any frame length triggers it (120 and 60 bytes both crashed). Not reported upstream.
+- Our part: bt_hfp_downlink.c used a 120-byte default when the stack gave size 0. Fix: no default. With size 0 (or invalid) the CVSD sender sends nothing, counts the tick in FRAME_FAIL, logs once per call "no downlink for this call ... mic audio only" and sets health DEGRADED / ESP_ERR_NOT_SUPPORTED / "HFP downlink unavailable: no SCO transmit frame size". The call stays up one-way.
+- Hardware after the fix: 5 calls to arisu's stock endpoint, 0 crashes, mic frames arrive (e.g. 4262 of 4286 good), SENT_FRAMES=0, `EVENT|HFP|HEALTH|DEGRADED|NOT_SUPPORTED`. One of the five was dropped by arisu after 5 s (not investigated). Back on kawa without a reset: mSBC call, 1844 frames sent, HEALTH=OK.
+- bt_hfp_downlink.c is device-only (not in the host test build), so no host test covers the guard. Device build clean, sdkconfig unchanged.
+- Open: plain SCO links get no downlink at all. Giving them one needs either a fix in Bluedroid or bypassing its CVSD packetiser; not attempted. A real headset that only does plain SCO would hit this.
+- Rig restored: board on kawa with this uncommitted build, arisu and kawa adapters on, Echo connected, probes removed.
+
+## 2026-12-26T02:23:04Z - Claude Fable 5.2 - Plain SCO downlink via a raw send past Bluedroid's packetiser (runs stably; audio content NOT verified)
+
+- New device-only `bt_hfp_sco_raw.c/.h`: `bt_hfp_sco_raw_send(handle, buffer)` rewrites the audio buffer's leading BT_HDR (as `BTA_AgAudioDataSend` does) and posts it to the BTU task with `osi_thread_post(btu_get_current_thread(), ...)`; there it finds the SCO slot whose `BTM_ReadScoHandle()` equals the sync handle and calls `BTM_WriteScoData()`. These are private Bluedroid symbols declared by hand, so the file is compiled in only for ESP-IDF 6.1 (`bt_hfp_sco_raw_available()` false otherwise -> previous no-downlink behaviour).
+- `bt_hfp_downlink.c`: when the stack gives no CVSD frame size, the frame size is the length of the last incoming frame (new third argument of `bt_hfp_downlink_note_incoming`; 60 bytes = 30 samples per 3.75 ms on HV3) and the frame goes out through the raw send. The "no downlink" DEGRADED report now needs 64 sender wakes without any size. BTU-side refusals are added to SEND_FAIL.
+- Hardware, arisu's stock PulseAudio HSP endpoint: log "plain SCO link (gen 2): sending 60-byte frames directly"; BTM accepted 62001 of 62001 frames (temporary probe), frame rate about 263/s, SEND_FAIL=0, FRAME_FAIL=0, heap flat over 2 min (DRAM 13972 -> 13860), no crash, HEALTH=OK.
+- NOT verified: that the audio is heard. A beep reached the raw send with PCM peak 3744, but arisu recorded digital silence (rms about 9). The reverse direction is silent too: a 1 kHz tone played by arisu into the call came out of the board at -56 dBFS with 0% tone on the S3. So arisu's adapter/driver passes no SCO audio either way (mini_hf.py also read 0 packets from its SCO socket earlier), and this rig cannot tell whether the controller puts our frames on air. Needs a headset or adapter that does plain SCO with working audio.
+- kawa unaffected: mSBC call, 260.3 Hz beep at 100% tone share, SEND_FAIL=0.
+- Also seen: after moving the board kawa -> arisu without a reset, `HFP AUDIO START` to arisu failed 4 of 4 ("BTA_AG_SCO_LISTEN_ST: Ignoring event 5", ESP_FAIL); after a board reset it connected first time. Not investigated.
+- Host tests: 1336/1336 (the new code is device-only, so none of them cover it); device build clean, sdkconfig unchanged. Rig restored (board on kawa with this uncommitted build, adapters on, Echo connected, arisu test folder removed, probes removed).
+
+## 2026-12-26T02:38:29Z - Claude Fable 5.2 - Call start failure after switching to arisu: not reproduced (no code change); arisu audio disturbed by the rig
+
+- The failure (`HFP AUDIO START` to arisu -> audio DISCONNECTED within 50 ms, "BTA_AG_SCO_LISTEN_ST: Ignoring event 5", ESP_FAIL, 4 of 4, cleared by a board reset) did not come back in three attempts: a clean kawa -> arisu switch after a kawa call; the same with an early attempt at arisu while the board was still retrying kawa; and from a board reset. All three calls connected (CVSD, plain SCO, raw send).
+- What the one occurrence shows: event 5 is BTA_AG_SCO_CLOSE_E, i.e. our own rollback arriving while the stack was back in its listen state, so the stack gave up the SCO setup locally at once (too fast for a remote reject). The log of that run was overwritten before it was read in full, so the cause is open. Unverified guesses: a SCO slot or AG control block left over from an `HFP CONNECT` sent to arisu while the session still belonged to kawa, or from arisu's own connect attempts made while the board was busy.
+- If it recurs: save the serial log first, and note the order of `HFP CONNECT` and the A2DP connection.
+- Rig side effect: the user asked whether audio on arisu had been killed. During this work arisu's adapter was powered off/on repeatedly (`bluetoothctl power off`), `pkill paplay` was run there (stops every paplay of the user, not only the test one), a test tone was played into the board's bluez sink and the board's card profile was changed. Do not power arisu's adapter down or use pkill there; to move the board away from arisu use the board (`LAST_MAC clear` + reset) and kawa only, and stop test players by pid.
+- Rig restored: board on kawa (committed build b24188c3), both adapters on, Echo connected.
+
+## 2026-12-26T02:45:26Z - Claude Fable 5.2 - Quieted the two error lines logged during a headset switch
+
+- Both came from events of the board's own abandoned reconnect attempt to the previous headset, which the A2DP binding correctly rejects as a wrong peer:
+  - "A2DP stale-operation telemetry failed ... PROFILE_WRONG_PEER error=ESP_ERR_INVALID_STATE" (`record_rejected_bound_event`, bt_events_a2dp_binding.c): ESP_ERR_INVALID_STATE from `bt_duplex_record_stale_operation_event` means the event is not the session's; the duplex state has already counted it as wrong-peer/stale. Now ESP_LOGD. Other errors (lock failures) stay ESP_LOGE. Return value unchanged.
+  - "A2DP connection identity policy update failed: ESP_ERR_INVALID_STATE" (`bt_events_handle_a2dp_connection`, bt_events_a2dp.c): now ESP_LOGI "A2DP connection event ignored (not the bound link): peer=... state=... handle=...". Other identity errors still go through `report_policy_result`. Counters untouched.
+- Host tests 103/103 ctest targets pass; device build clean, sdkconfig unchanged. Hardware: kawa -> arisu switch logged no `BT_EVT_A2DP` error line; the new info line appeared once for kawa's event.
+- arisu was touched with one `bluetoothctl connect` only; a board reset did not move it back (arisu's BlueZ reconnects after a link loss); the board's own `DISCONNECT`, then `LAST_MAC clear` and `CONNECT <kawa>` did, with no reset and nothing run on arisu.
+
+## 2026-12-26T03:52:29Z - Claude Fable 5.2 - Headset switch during auto-reconnect (uncommitted)
+
+- Cause 1: `bt_connection_manager.c` reset `s_reconnect_attempts` on every DISCONNECTED, including the one ending its own failed attempt, so the log read "Attempting reconnection (1/5)" for ever and the board paged the old headset without end. Now only the loss of a connection that was up starts a fresh round; the round ends after 5 ("Max reconnection attempts reached", seen on hardware).
+- Cause 2: the 2 s wait between attempts was a sleep in the Bluetooth callback task. On device it is now an esp_timer (`BT_RECONNECT_DEFERRED`); host builds keep the inline path. Pause raised to 4 s and retry page timeout set to 2.56 s (restored to 5.12 s when the round ends or something connects), so another headset's page finds a listening gap.
+- New `bt_connection_manager_note_acl_connected/_disconnected` fed from GAP ACL events (`bt_events_gap.c`): a different device linking up mid-round abandons the round, cancels the attempt in flight and, once that attempt has ended, the board connects to the newcomer itself. A device that links up while the headset still counts as connected is connected first when the loss is reported; if that fails the normal round follows. Bluedroid reports no CONNECTING state for an outgoing open, hence the `s_outgoing_attempt` flag.
+- `test_bt_connection_manager_reconnect_resets_between_disconnects` had asserted the old counter reset; rewritten, plus 5 new cases (17 in the file). Host ctest 103/103, sanitizer scripts pass, device build clean, sdkconfig unchanged.
+- Hardware (kawa powered off, one `bluetoothctl connect` on arisu at 8-14 s): arisu got the session and A2DP in 4 of 6 runs; before the fix 0. The 2 misses were both the "linked before the loss was reported" case: the board's connect over arisu's existing link got no answer until arisu dropped that link ~20 s later (HCI reason 0x22), after which the board went back to retrying kawa. In an earlier run of that case arisu then reconnected by itself after 27 s. Looks like BlueZ leaving a dead link after its own refused connect; not confirmed.
+- Rig restored: board on kawa running this uncommitted build, Echo connected, arisu adapter on and not connected to the board. Arisu was touched only with `bluetoothctl connect/disconnect` for the board.
+
+## 2026-12-26T05:24:45Z - Claude Fable 5.2 - Missed headset takeovers: three causes found (uncommitted)
+
+- Cause A (the 30 s stall, HCI reason 0x22): Bluedroid's `l2c_link_hci_conn_req` accepts an incoming ACL as peripheral only when no other link block is in use; with a headset connected or a page in flight it accepts with a switch to central. After that switch the newcomer's link is dead (arisu showed "PERIPHERAL AUTH ENCRYPT" in `hcitool con`, then dropped it exactly 30 s after link-up). New `bt_acl_accept_role.c` wraps `btsnd_hcic_accept_conn` (linker `--wrap` in `bt_manager/CMakeLists.txt`) and always accepts as peripheral, on ESP-IDF 6.1 only. Without the switch the same knock is refused cleanly in ~2 s.
+- Cause B: a second device that links up and leaves makes Bluedroid send a sniff request for the streaming headset link ~7 s later; it comes back "command disallowed" after 8 s and the healthy headset is dropped (reason 0x22/0x24). `bt_link_set_sniff_allowed` now takes a reason (`BT_LINK_ACTIVE_FOR_HFP_AUDIO` / `_A2DP_AUDIO`) and sniff is blocked while A2DP audio is STARTED as well as during HFP audio.
+- Cause C (arisu only, not firmware): any connection the board opens to arisu fails with `BTA_AV_OPEN_EVT` status 3. Trace: arisu (BlueZ 5.64 + PulseAudio 15.99) answers AVDTP Discover with one SEP of type source and no sink. kawa (BlueZ 5.82 + PipeWire) accepts board-opened connections. So the board can never page arisu successfully; arisu must connect itself.
+- Takeover logic reworked in `bt_connection_manager.c`: a turned-away device stays a candidate while its ACL is up and for 30 s after; the board pages it when the headset is lost, tries twice (1.5 s apart; the first try can collide with the peer clearing the refused connection), then resumes the headset round where it stopped. `note_acl_disconnected` now records when the candidate's link went.
+- Hardware, final build: arisu connecting 8-14 s into the kawa round got the session 4/4 (earlier builds of this change 7/7 and 1/2, the miss being a page that never reached the board); arisu knocking twice while kawa was streaming: kawa kept, 0 sniff commands (before: kawa dropped); roles swapped (arisu headset, kawa turned away, arisu leaves): board connected to kawa 0.2 s after the loss, session moved, once. The path "kawa headset, arisu turned away, kawa lost" still ends on kawa's retry round because of cause C unless arisu retries itself.
+- Host ctest 103/103 (17 cases in test_bt_connection_manager; `test_platform_shim` failed once under -j and passed 3/3 alone, untouched timing test), sanitizer scripts pass, device build clean, sdkconfig unchanged. Temporary trace builds (sdkconfig log levels, `esp_log_level_set` in bt_manager.c) were reverted from saved copies.
+- Rig lesson: after many refused connects kawa's BlueZ answered `br-connection-unknown` without paging; a kawa adapter power cycle cleared it.
+- Rig restored: board on kawa with this uncommitted build, Echo connected, arisu adapter on and not connected to the board (only `bluetoothctl connect/disconnect`, `hcitool con`, `journalctl`, `pactl` reads were run there).
+
+## 2026-12-26T06:05:56Z - Claude Fable 5.2 - "Page that never reached the board": there was none
+
+- Correction to the previous entry: the one miss I put down to a lost page was misread (I inferred it from "abandoned=0" after the serial log had been truncated). A sweep of 8 one-shot arisu connects at 7-10.5 s after `bluetoothctl power off` on kawa, with each trial's log saved, gave 3 misses, and in all 3 arisu's ACL did reach the board (`hcif conn complete ... st 0x0`).
+- What happens in a miss: kawa's adapter sometimes goes without a detach (board sees reason 0x8, supervision timeout, 18-19 s after the power-off; other trials show a clean 0x13/0x15 at once). Until then the board still counts kawa as connected and turns arisu away ("av scb not available", arisu reports br-connection-unknown). When the loss is reported the board connects to arisu itself, both tries fail with status 3 (arisu offers no sink endpoint to a connection the board opens, see previous entry), and it falls back to the kawa round. Arisu's one-shot connect is long over.
+- The 5 hits were either a clean kawa disconnect (arisu then lands in the round and abandons it) or arisu arriving after the loss.
+- No code change. Possible lever, not done: the 20 s link supervision timeout is Bluedroid's default (`HCI_DEFAULT_INACT_TOUT`, `BTM_SetLinkSuperTout` exists, only the ACL central can set it); a shorter one would shrink the window in which a vanished headset still counts as connected, at the price of dropping a headset that is briefly out of range sooner.
+- Rig restored: board on kawa (build b251691a), Echo connected, arisu not connected to the board.
+
+## 2026-12-26T06:42:15Z - GPT-6 - PR #5 duplex audio review
+
+- Reviewed PR #5 against its merge base. Bluetooth host tests passed 103/103 and strict S3 host tests passed 28/28. No flashing or hardware tests.
+- ESP-IDF 6.1 test/test_bluetooth build failed on the missing private SBC header. In a temporary copy, selecting the codec and downlink stand-ins, excluding raw SCO and mocking both new ACL callbacks resolved compile and link failures.
+- Temporary host checks reproduced lost A2DP resume after delayed suspend, a takeover retry after target clear, an uncancelled fifth page, early retry termination on synchronous failure, and 20 empty-ring frames counted as full. Also flagged stale sniff state after link loss and the S3 mic read timeout units. No source changes applied.
+
+## 2026-12-26T06:48:42Z - GPT-6 - PR #5 review fix specification and checklist
+
+- Added docs/PR5_DUPLEX_REVIEW_FIXES_SPEC.md and docs/PR5_DUPLEX_REVIEW_FIXES_TODO.md covering all seven findings across the Bluetooth source and S3 receiver. The checklist separates software and physical headset verification.
+- Verified R1–R7 correspondence, local links and anchors, whitespace and Bash syntax in the three command blocks. Documentation only. No firmware changes, test runs or hardware access.
+
+## 2026-12-26T07:00:38Z - Claude Fable 5.2 - PR #5 review fixes: R1 (Bluetooth Unity image builds again)
+
+- Working through `docs/PR5_DUPLEX_REVIEW_FIXES_TODO.md` (Codex review of PR #5 at b251691a, spec in `docs/PR5_DUPLEX_REVIEW_FIXES_SPEC.md`).
+- R1: `test/test_bluetooth` is a chip build with the mock stack (`CONFIG_APP_NO_BLOBS=y`), so `#ifdef ESP_PLATFORM` wrongly selected real-Bluedroid code. New `components/bt_manager/include/bt_real_stack.h` (`BT_MANAGER_REAL_STACK`) now gates the mSBC codec, downlink sender, raw SCO send, link-role calls and the accept-role wrapper. Mocks for the two ACL notification functions added to `bt_manager_api_mock.c`.
+- `ci-device-build.yml` builds the Unity image (compile only) and checks four real-stack symbols in the production map.
+- Verified locally: Unity image builds, production build clean with sdkconfig unchanged, host ctest 103/103. Building the Unity image rewrites its tracked `test/test_bluetooth/sdkconfig` (stale); restored each time.
+
+## 2026-12-26T07:14:10Z - Claude Fable 5.2 - PR #5 review fixes: R2 (A2DP restarts after a short call)
+
+- Bug: `bt_hfp_manager_fd16.c` dropped the pending A2DP restart when SCO closed while A2DP still reported streaming; the suspend that landed afterwards left playback paused for good.
+- Fix: the handoff is now explicit state (idle / suspend sent / suspended by us / start sent), kept until settled or until the A2DP binding or session ends, and stepped on every policy evaluation. `ESP_A2D_MEDIA_CTRL_ACK_EVT` is handled in `bt_events_a2dp.c` and routed to `bt_manager_hfp_handle_a2dp_media_ack()`; failed/busy answers release the request. At most 3 requests per obligation; failures counted in the policy snapshot (`a2dp_handoff_failures_lifetime`, not printed by any command yet).
+- A stream paused by the user or peer before the call is never started by us. The HFP reader does not run while a start is pending.
+- Tests: 14 handoff cases + 1 routing case; the short-call case fails on the old logic. Host 103/103, sanitizer scripts pass, production + Unity images build, sdkconfig unchanged. Not yet tried on hardware (needs a real headset).
+
+## 2026-12-26T07:32:52Z - Claude Fable 5.2 - PR #5 review fixes: R3 + R6 (reconnect logic rewritten around one owner)
+
+- `bt_connection_manager.c`: the reconnect/takeover logic is now one state machine used by device and host builds (the host-only inline path with `platform_delay_ms` is gone). Phases: idle, waiting, held, submitting, open. State is owned by one mutex, never held across a stack call.
+- Each wait/open is an operation with fixed id, round, kind, target. Timer callback only posts to the bt_app work task (new `bt_app_work_post_token()`, nonblocking); the work checks id, round, phase, due time and target before calling `esp_a2d_source_connect`. Opens are therefore now made from the work task, not the esp_timer task.
+- Explicit DISCONNECT (`bt_connection_manager_clear_reconnect_target`) and new `bt_connection_manager_stop()` invalidate all pending work; an open in flight is closed. `bt_connection_manager_start()` is called from `bt_manager_init` (nothing called `bt_connection_manager_init` in production, so the lock is created there).
+- Attempts are counted at submission (R6), not at scheduling; a pending 5th page can be cancelled by another device's ACL; synchronous open failures schedule the next attempt on the timer.
+- Seams: `include/bt_reconnect_ops.h`; fake in `test/host_test/mocks/fake_reconnect_sched.c`. New suites `test_bt_reconnect_deferred` (22) and `test_bt_reconnect_routing` (3). Learned: the production A2DP handler forwards only CONNECTED/DISCONNECTED to the manager, and a DISCONNECTED with no binding is dropped; Bluedroid emits CONNECTING first for outgoing opens, which is what lets the failed open's DISCONNECTED through.
+- Unity image needed mocks for the new start/stop functions. Host 105/105, sanitizer scripts pass, both images build, sdkconfig unchanged. Not yet run on hardware.
+- Process note: a build-error grep of " error " missed "fatal error:" lines for a while; use "error:".
+
+## 2026-12-26T07:38:55Z - Claude Fable 5.2 - PR #5 review fixes: R4 (HFP downlink sees playback starvation)
+
+- Cause: `audio_processor_read()` zero-pads and reports the full size, so the HFP pump queued padding as audio; an empty playback ring showed as full frames with no underrun.
+- Fix: new `audio_processor_read_available()` (same read, plus the count of bytes the ring really supplied, whole stereo frames only). The HFP sender uses it; the pump queues only real audio and stops when the source is dry. A2DP read contract unchanged.
+- Moved, behaviour unchanged, to make them host-testable: alert-to-health mapping -> `bt_hfp_downlink_alert.c`; STATS_DL5 text -> `hfp_downlink_format_underrun_stats()`.
+- New `test_hfp_downlink_starvation` (17 cases, real read path + rings + converter + duplex state). Old behaviour reproduced: 10/17 fail with the pump on the padded read. Host 106/106, ASan/UBSan clean on the new test, both images build, sdkconfig unchanged. Not yet run on hardware.
+- Side effect to watch on hardware: with playback starved, the peer now gets explicit silent frames flagged as underruns (same audio as before, different counters), and HFP health goes DEGRADED after 150 ms of it.
+
+## 2026-12-26T07:44:59Z - Claude Fable 5.2 - PR #5 review fixes: R5 (sniff policy reasons scoped to one ACL)
+
+- Sniff-block reasons were cached by MAC in device-only `bt_link_role.c`; a streaming link lost without SUSPEND left the cache set, so the same headset's next STARTED skipped the policy call on its new ACL.
+- New `bt_link_sniff.c` (all builds) owns the reasons; `bt_link_role.c` keeps only `bt_link_policy_set_sniff()` (the Bluedroid call). `bt_link_note_acl_changed()` is called from `bt_events_gap.c` on ACL up/down. A2DP DISCONNECTED and HFP SLC DISCONNECTED give their reason back.
+- Also fixed on the way: an "allowed" for a different address used to replace the tracked peer, leaving the streaming link's policy blocked for good.
+- `bt_events_gap.c` ACL routing is now host-compiled (host GAP mock gained the two ACL events; weak ACL mocks in `mock_audio_and_btstate.c`). `test_bt_link_sniff` (14) and one more routing case. `test/host_test/a2dp_binding_lifecycle/CMakeLists.txt` has its own source list and needed the new file.
+- Host 107/107, sanitizer scripts pass, both images build, sdkconfig unchanged. Not yet run on hardware. New on-device behaviour to confirm: a sniff-enable policy call when A2DP closes while the ACL stays up.
+
+## 2026-12-26T07:48:50Z - Claude Fable 5.2 - PR #5 review fixes: R7 (S3 mic read timeout in ms)
+
+- `esp_i2s_source/components/mic_in/mic_in.c` passed `pdMS_TO_TICKS(200)` to `i2s_channel_read()`, which takes milliseconds: 20 ms at the 100 Hz tick. Now passes 200.
+- New `test_mic_in.c`, built at 100 Hz and 1 kHz ticks, reader as a real pthread against a ms-taking driver mock (mock time 10x fast). Old argument: 100 Hz build fails ("Expected 200 Was 20"), 1 kHz passes.
+- Host stub `mocks/stubs/driver/i2s_std.h` gained the mono RX bits mic_in needs and `i2s_channel_read`.
+- Strict S3 suite 30/30 (also ASan, UBSan), S3 image builds. Not flashed. On hardware expect idle `read_timeouts` to grow about 5/s instead of 50/s.
+
+## 2026-12-26T07:54:22Z - Claude Fable 5.2 - PR #5 review fixes: software verification at 263541e6
+
+- All seven review items (R1-R7) are fixed and committed locally: 791e8da1 (R1), 12a4061f (R2), e5482add (R3+R6), 0ed19d69 (R4), a8531c8b (R5), 263541e6 (R7). Nothing pushed yet.
+- Checklist software block run on a fresh local clone at 263541e6: BT host 107/107, strict S3 30/30, 17/17 sanitizer scripts, Unity + production BT + S3 images build, production sdkconfig unchanged.
+- Still open in `docs/PR5_DUPLEX_REVIEW_FIXES_TODO.md`: CI confirmation (needs a push) and all five hardware checks (need flashing; R2 needs a physical headset).
+- The Unity image build rewrites tracked `test/test_bluetooth/sdkconfig` (stale, from an older IDF); always `git checkout` it after building in-tree.
+
+## 2026-12-26T08:18:32Z - Claude Fable 5.2 - PR #5 review fixes pushed; hardware checks on b78dd751
+
+- Pushed 791e8da1..b78dd751. CI: device build green (new Unity image step ran), S3 job green, BT host tests green on the push run; the pull_request run of the host job is red at the strict flake8 gate for 4 Python tool files changed on this branch vs master (37 findings, red since the PR was opened at b251691a); BBGW job red in setup (Python 3.9 not on the runner).
+- Flashed both boards with b78dd751 (user approved). Hardware results are in `docs/PR5_DUPLEX_REVIEW_FIXES_TODO.md` ("Hardware results, 2026-12-26"): R3/R6, R4 (CVSD and mSBC), R5 and R7 pass with kawa + arisu as peers; R2 not run (needs a real headset; kawa never resumes A2DP after a call).
+- Findings, not fixed: (1) since R4 a call with no playback source is DEGRADED after 150 ms, because the idle audio engine writes nothing to the ring; (2) HFP profile state sticks at CONNECTING when the ACL drops during HFP CONNECT, blocking HFP CONNECT until reboot; (3) heap margin: malloc of 4112 failed with 6 KB free when a streaming link dropped, and auto-start after takeover was refused at 32,604 free vs the 32,768 threshold.
+- Rig lessons: with the Echo connected to kawa, kawa refuses the board's A2DP start ("A2DP start was not accepted (status 1)", now visible thanks to R2's ack handling) and the idle link drops on a sniff request; `bluetoothctl block` the Echo for tests and unblock after. `rfkill block bluetooth` on kawa works without sudo but still sends a clean detach (reason 0x15), so an unannounced link loss cannot be made from kawa. `LAST_MAC` cannot be set, only read or cleared. Opening /dev/ttyACM1 resets the S3: keep one session open (`r7mon.py` pattern). `pw-record` to `bluez_input...0` records silence if --rate/--channels are forced.
+- Rig left: board on kawa streaming (b78dd751, codec pref AUTO, HFP mode DISABLED), S3 on b78dd751 with MIC stopped, Echo unblocked, arisu not connected.
+
+## 2026-12-26T08:42:53Z - Claude Fable 5.2 - Idle engine supplies silence; flake8 gate cleared
+
+- Root cause of "call with no source is DEGRADED" (and of constant A2DP underruns with no I2S source): `i2s_source_fill` returned 0 when the frame phase was never detected (no energy on DIN), and `audio_engine_hold_for_live_i2s` treats 0 bytes from a running I2S as "wait", so the engine never wrote (ENGINE_WRITES=0). The engine's own silence fallback is unreachable while I2S is running.
+- Fix: new `i2s_frame_extract_or_silence()` returns zero samples for the frames the clock delivered; `i2s_manager.c` uses it. 5 new host tests (28 in that file). Hardware (kawa as peer): engine writes 176.5 kB/s, UNDERRUNS=0; mSBC call with no source: 5,221 full frames, no underrun, HEALTH=OK; in-call beep 261.4 Hz, alert stays clear.
+- flake8: fixed the 33 findings in `esp_bt_audio_source/tools/run_unity.py` and `flash_and_verify_spiffs.py` (line wraps, E231, E702, E741 rename l -> line). Verified by comparing ast dumps before/after (identical apart from the rename and the docstring wrap); `--help` runs; neither script was run against a device. `tools/rat/host.py` differs from master only because master changed it, so it is not in the PR gate.
+- Checks: host ctest 107/107, production build clean, sdkconfig unchanged, Unity image builds.
+- Rig lesson: `$!` inside a `( ... & )` subshell is not the logger's pid; a stale `serd.py` kept /dev/ttyUSB0 and the flash failed. `$SP/btflash` now finds it with pgrep on the script path. The Echo must be blocked on kawa for call tests (unblocked again after).
+- Board left on this build (working tree at commit below), HFP mode DISABLED, codec pref AUTO.
+
+## 2026-12-26T08:55:25Z - Claude Fable 5.2 - PR #5 CI green except BBGW
+
+- The lint gate also covered `tools/rat/host.py` (46 findings; missed at first because a log grep did not match its path). Fixed in c96a8d56, same-syntax-tree check as the other two.
+- At c96a8d56 the pull_request runs pass: BT host tests (lint gate, Python tests, full ctest, sanitizers), device build with the Unity image step, S3 job. "BBGW I2S Source CI" still fails in setup (Python 3.9 not on the runner image); untouched.
+- TODO: CI item ticked. Only R2 (physical headset) remains open.
+
+## 2026-12-26T09:07:36Z - Claude Fable 5.2 - HFP profile no longer stuck after an SLC timeout
+
+- Cause (from serial_hw1 capture): HFP CONNECT, SLC watchdog fired at 10 s (state TIMED_OUT), ACL dropped 0.75 s later. `bt_hfp_connection_handle_event` treated every event after TIMED_OUT as stale and `begin_operation` refuses while TIMED_OUT, so the profile stayed CONNECTING and HFP CONNECT / HFP AUDIO START answered ESP_ERR_INVALID_STATE until reboot.
+- Fix in `bt_hfp_connection.c`: only a generation mismatch is stale. After a timeout the stack's report for the same peer and session is applied; DISCONNECTED or SLC_CONNECTED closes the operation (REJECTED/CONFIRMED). A progress report (CONNECTING) leaves it TIMED_OUT and still refusing.
+- Tests: 4 new cases in test_bt_hfp_connection.c (14 total; 3 fail on old code). ctest 107/107, run_bt_hfp_connection_test.sh passes, device + Unity builds clean, sdkconfig unchanged.
+- Hardware: flashed; 4 HFP disconnect/connect cycles with kawa fine. The >10 s SLC connect could not be reproduced (7 tries, Echo connected to kawa), so the timed-out path is not hardware-verified, and it is unproven that Bluedroid emits an HFP event in that case. No ACL-down hook was added for that.
+- Kawa opens the SLC itself about 3 s after A2DP connects when it has one stored.
+
+## 2026-12-26T09:31:56Z - Claude Fable 5.2 - Heap exhaustion traced to the A2DP source packet queue; feed held back on low heap
+
+- The "malloc failed size=4112" caller resolves to `btc_media_aa_prep_sbc_2_send` (btc_a2dp_source.c:1383): one `BTC_MEDIA_AA_BUF_SIZE` (4096+16) buffer per media packet, queue limit `MAX_OUTPUT_A2DP_SRC_FRAME_QUEUE_SZ` = 27 (111 KB). Both are plain #defines in ESP-IDF 6.1, not overridable. Free DRAM while streaming is ~27 KB, so any send stall exhausts the heap.
+- Measured (MEM polled every 0.35 s): ordinary connect to kawa went 35 KB -> 5.4 KB free, min-since-boot 1,040 bytes, malloc failed just after HFP SLC came up; again 8.9 KB and a failure as kawa's link dropped. Not specific to takeover.
+- Mitigation in `bt_events_a2dp_data.c`: the data callback still reads (and so discards) the audio but returns 0 while `heap_caps_get_free_size(MALLOC_CAP_DEFAULT)` < 12 KiB; Bluedroid then frees the empty packet buffer and queues nothing. Logs once per hold start/end. 4 new host tests (8 in the file); ctest 107/107; binding-lifecycle and duplex-policy sanitizer scripts pass; device + Unity builds clean; sdkconfig unchanged.
+- After, 3 runs: min-since-boot 9,356 / 16,660 / 19,240, no malloc failure; hold engaged once. Dip depth varies run to run; only one instrumented "before" run exists.
+- Not changed: `bt_start_audio` low-memory gate (32 KiB free required; idle-connected free is ~38 KB) and START reporting success while the stream stays stopped after a refused auto-start.
+- Other numbers: static DRAM 83.5 KB (.bss 59.6, .data 23.9; libbt 33.4 KB, audio_processor 13.7 KB, bt_manager 10 KB); MEM's INTERNAL minus DRAM (~30 KB) is IRAM-only heap that byte-addressed allocations cannot use.
+- Tools: `$SP/mempoll.py` (poll MEM / report lows between events), `$SP/heaprun`. Resolving an address from an older flashed build: build that commit in a `git worktree` and run addr2line on its ELF (text addresses matched).
+
+## 2026-12-26T10:12:10Z - Claude Fable 5.2 - A2DP start gate lowered from 32 KiB to 24 KiB
+
+- `bt_start_audio` (bt_manager_ops.c) now requires > 24 KiB free DRAM (was 32 KiB); the 16 KiB largest-block and 8 KiB internal checks are unchanged. User decision. Comment updated with current figures: ~41 KiB free after boot, ~38 KiB connected, ~27 KiB streaming.
+- Device-only code, no host test. Device + Unity builds clean, sdkconfig unchanged. On hardware: auto-start after connect works; no "low memory" refusal in two boots.
+- Not shown: the original failure (start refused after a takeover at 32,604 free). In the one takeover run on this build arisu did not accept the board's connection, so no start was attempted there.
+- This boot's MIN_FREE was 7,972 with the feed hold engaged twice: the 12 KiB reserve is checked after the packet's own buffer is taken and other stack allocations still land on top, so the floor is lower than 12 KiB.
+
+## 2026-12-26T10:40:50Z - Claude Fable 5.2 - Stuck A2DP CONNECTING: unanswered central-role request
+
+- Cause: the board asks for the ACL central role at A2DP connect and at the HFP SLC. kawa, while also central to the Echo, never answers the request. The link carries nothing while the request is open, so A2DP stays in CONNECTING (kawa connecting in) or the start is refused (board connecting out), and the controller drops the link 30.6-30.7 s after it came up (rsn 0x22/0x24). Reconnects repeated this.
+- Fix: new `bt_link_central.c`. A peer that leaves the request open for 20 s or more when the link is lost is not asked again until reboot (4 peers remembered); quick refusals and accepted requests change nothing. `bt_link_role.c` now passes a completion callback to `BTM_SwitchRole`; `bt_events_gap.c` reports ACL loss. `bt_events_a2dp.c` logs the A2DP connecting/disconnecting states.
+- Host: new `test_bt_link_central` (11 cases), ctest 108/108, binding-lifecycle sanitizer script passes. Device and Unity builds clean, sdkconfig unchanged.
+- Hardware (kawa with Echo connected): first link lost once at 30.6 s and the peer marked; reconnect 6 s later streamed and held over 90 s. Board DISCONNECT then kawa connecting in: A2DP CONNECTED and streaming within 8 s, still up after 48 s (was stuck in CONNECTING).
+- Limits: the first link to such a peer is still lost once per boot. Links to that peer stay ACL peripheral, where call audio was poor in earlier measurements; a call in that state was not tested. Not tested with arisu or with the Echo disconnected.
+- Seen, not looked into: after a board DISCONNECT the status showed A2DP_PROFILE=DISCONNECTED with A2DP_AUDIO=STARTED.
+- Pending: R2 hardware check (headset not charged).
+
+## 2026-12-26T11:21:17Z - Claude Fable 5.2 - CI at eeb2e36b, TODO note for the central-role fix
+
+- PR runs at eeb2e36b: BT host tests, device build and S3 job pass. "BBGW I2S Source CI" still fails in setup, as before.
+- `docs/PR5_DUPLEX_REVIEW_FIXES_TODO.md`: added finding 4 (A2DP stuck in CONNECTING) with fix, hardware result and limits.
+
+## 2026-12-26T11:42:29Z - Claude Fable 5.2 - A2DP_AUDIO stayed STARTED after DISCONNECT
+
+- Cause: a board `DISCONNECT` sends a suspend and closes the profile at once; the stack then reports the profile DISCONNECTED with no audio stop event. The duplex session record outlives the A2DP profile, so `a2dp_audio_state` stayed STARTED (reproduced every time, with HFP connected or not). That value also feeds the call policy's "A2DP is streaming" input.
+- Fix: `bt_duplex_set_a2dp_profile_state` sets A2DP audio to STOPPED when the profile reaches DISCONNECTED (`bt_duplex_state_transitions.c`). Two new cases in `test_bt_duplex_state` (23 total); one failed before the fix.
+- ctest 108/108; duplex state, duplex policy and binding-lifecycle sanitizer scripts pass; device and Unity builds clean, sdkconfig unchanged.
+- Hardware: after DISCONNECT the status reads A2DP_PROFILE=DISCONNECTED, A2DP_AUDIO=STOPPED; CONNECT afterwards streamed again. HFP was not connected in that run (kawa did not open it); the case with HFP connected is covered by the host test only on the new build.
+- Rig: board on this build, streaming to kawa; Echo connected to kawa.

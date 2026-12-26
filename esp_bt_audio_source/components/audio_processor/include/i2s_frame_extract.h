@@ -60,6 +60,20 @@ size_t i2s_frame_extract(const uint16_t *halves, size_t nhalves, int phase,
                          int16_t *out);
 
 /**
+ * Like i2s_frame_extract(), but a block with no usable phase becomes silence
+ * of the same length instead of nothing.
+ *
+ * The capture clock paces the stream whether or not anything drives the data
+ * line, so "no payload found" still stands for (nhalves / 4) frames of time.
+ * Returning those frames as zeros keeps the consumer fed at the right rate.
+ *
+ * @return number of int16 samples written: always (nhalves / 4) * 2, or 0 if
+ *         @p halves or @p out is NULL.
+ */
+size_t i2s_frame_extract_or_silence(const uint16_t *halves, size_t nhalves,
+                                    int phase, int16_t *out);
+
+/**
  * Consecutive blocks a NEW detected phase must persist before it replaces the
  * locked one. The link phase is constant within a session (see contract
  * above), so a lone deviating block is detection noise — only a sustained

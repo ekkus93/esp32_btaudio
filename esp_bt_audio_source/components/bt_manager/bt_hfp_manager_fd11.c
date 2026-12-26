@@ -84,7 +84,11 @@ static esp_err_t optional_audio_control_snapshot(
 {
     memset(out, 0, sizeof(*out));
     esp_err_t err = bt_hfp_audio_control_get_snapshot(out);
-    return err == ESP_ERR_INVALID_STATE ? ESP_OK : err;
+    if (err == ESP_ERR_INVALID_STATE) err = ESP_OK;
+    if (err != ESP_OK) return err;
+    return bt_duplex_get_health_report_diagnostics(
+        &out->health_report_failures,
+        &out->last_health_report_error);
 }
 
 static esp_err_t optional_incoming_snapshot(bt_hfp_audio_snapshot_t *out)
@@ -126,7 +130,9 @@ static void map_control(bt_hfp_manager_audio_control_stats_t *out,
     COPY(unexpected_connected_events); COPY(rollback_attempts);
     COPY(rollback_failures); COPY(cleanup_disconnect_requests);
     COPY(cleanup_disconnect_failures); COPY(i2s_start_failures);
-    COPY(i2s_stop_failures);
+    COPY(i2s_stop_failures); COPY(i2s_state_sync_failures);
+    COPY(health_report_failures);
+    COPY(last_health_report_error);
 #undef COPY
 }
 
@@ -141,8 +147,9 @@ static void map_incoming(bt_hfp_manager_incoming_stats_t *out,
     COPY(stale_handle_frames); COPY(stale_handle_bytes); COPY(bad_frames);
     COPY(bad_bytes); COPY(unsupported_codec_frames);
     COPY(unsupported_codec_bytes); COPY(ring_rejected_frames);
-    COPY(ring_rejected_bytes); COPY(callback_over_budget);
-    COPY(callback_last_us);
+    COPY(ring_rejected_bytes); COPY(concealed_frames);
+    COPY(callback_over_budget);
+    COPY(callback_overlap_rejections); COPY(callback_last_us);
 #undef COPY
     out->callback_max_us_lifetime = in->callback_max_us;
 }
@@ -247,6 +254,8 @@ static bool counters_regressed(const bt_hfp_manager_stats_t *current,
         REG(audio_control, cleanup_disconnect_failures) ||
         REG(audio_control, i2s_start_failures) ||
         REG(audio_control, i2s_stop_failures) ||
+        REG(audio_control, i2s_state_sync_failures) ||
+        REG(audio_control, health_report_failures) ||
         REG(incoming, registration_failures) ||
         REG(incoming, activation_failures) || REG(incoming, incoming_callbacks) ||
         REG(incoming, accepted_frames) || REG(incoming, accepted_bytes) ||
@@ -260,7 +269,9 @@ static bool counters_regressed(const bt_hfp_manager_stats_t *current,
         REG(incoming, unsupported_codec_bytes) ||
         REG(incoming, ring_rejected_frames) ||
         REG(incoming, ring_rejected_bytes) ||
+        REG(incoming, concealed_frames) ||
         REG(incoming, callback_over_budget) ||
+        REG(incoming, callback_overlap_rejections) ||
         REG(incoming, callback_max_us_lifetime) ||
         REG(i2s, start_calls) || REG(i2s, stop_calls) ||
         REG(i2s, start_failures) || REG(i2s, stop_timeouts) ||
@@ -306,6 +317,11 @@ static void subtract_baseline(bt_hfp_manager_stats_t *current,
     SUB(audio_control, cleanup_disconnect_requests);
     SUB(audio_control, cleanup_disconnect_failures);
     SUB(audio_control, i2s_start_failures); SUB(audio_control, i2s_stop_failures);
+    SUB(audio_control, i2s_state_sync_failures);
+    SUB(audio_control, health_report_failures);
+    if (current->audio_control.health_report_failures == 0U) {
+        current->audio_control.last_health_report_error = ESP_OK;
+    }
 
     SUB(incoming, registration_failures); SUB(incoming, activation_failures);
     SUB(incoming, incoming_callbacks); SUB(incoming, accepted_frames);
@@ -316,7 +332,9 @@ static void subtract_baseline(bt_hfp_manager_stats_t *current,
     SUB(incoming, stale_handle_bytes); SUB(incoming, bad_frames);
     SUB(incoming, bad_bytes); SUB(incoming, unsupported_codec_frames);
     SUB(incoming, unsupported_codec_bytes); SUB(incoming, ring_rejected_frames);
-    SUB(incoming, ring_rejected_bytes); SUB(incoming, callback_over_budget);
+    SUB(incoming, ring_rejected_bytes); SUB(incoming, concealed_frames);
+    SUB(incoming, callback_over_budget);
+    SUB(incoming, callback_overlap_rejections);
 
     SUB(i2s, start_calls); SUB(i2s, stop_calls); SUB(i2s, start_failures);
     SUB(i2s, stop_timeouts); SUB(i2s, write_calls); SUB(i2s, write_failures);

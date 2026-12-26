@@ -1,3 +1,4 @@
+#include <stdatomic.h>
 #include "audio_processor_internal.h"
 #include "platform_timing.h"
 #include "util_safe.h"
@@ -149,7 +150,16 @@ static void log_read_summary(const char *phase, size_t requested, size_t produce
              (unsigned)s_audio_stats.buffer_overruns);
 }
 
-esp_err_t audio_processor_read(uint8_t* buffer, size_t size, size_t* bytes_read)
+/* Output PCM is always 16-bit stereo, whatever the I2S input depth. */
+#define READ_OUT_FRAME_BYTES 4U
+
+/* valid_out: NULL for the A2DP contract (the caller only learns the padded
+ * size). When given, it receives how many leading bytes are audio the ring
+ * supplied; the rest of the buffer is padding. Such a read also takes whole
+ * stereo frames only, so a short ring cannot leave the next read starting
+ * mid-frame. */
+static esp_err_t read_exclusive(uint8_t* buffer, size_t size, size_t* bytes_read,
+                                size_t* valid_out)
 {
     AUDIO_PROC_LOG_ONCE();
     
@@ -170,6 +180,7 @@ esp_err_t audio_processor_read(uint8_t* buffer, size_t size, size_t* bytes_read)
     if (s_drop_ring_audio && s_audio_ring != NULL) {
         size_t drained = 0;
         uint8_t drain_buf[512];
+        beep_overlay_hold();  /* until the restart after the drain */
         size_t ring_capacity = audio_rb_capacity(s_audio_ring);
         size_t max_iterations = (ring_capacity / sizeof(drain_buf)) + 1;  /* Prevent infinite loop */
         size_t iterations = 0;
@@ -181,6 +192,19 @@ esp_err_t audio_processor_read(uint8_t* buffer, size_t size, size_t* bytes_read)
         }
         
         s_drop_ring_audio = false;  /* Clear flag after drain */
+
+        /* The drain also took whatever the engine had already made of the
+         * beep, fade-in included, which left the beep starting at full level
+         * (measured on a capture). It was held above so nothing of the old
+         * run can land behind the drain; start it again from its first
+         * frame, and wake the engine so the empty ring is refilled at once
+         * instead of at its next tick. */
+        beep_overlay_restart();
+#ifndef UNIT_TEST
+        if (s_audio_engine_task_handle != NULL) {
+            xTaskNotifyGive(s_audio_engine_task_handle);
+        }
+#endif
         
         ESP_LOGI(TAG, "audio_processor_read: drained %zu bytes from ring buffer (beep starting)", drained);  // NOLINT(bugprone-branch-clone)
         
@@ -190,6 +214,8 @@ esp_err_t audio_processor_read(uint8_t* buffer, size_t size, size_t* bytes_read)
         read_rate_note_locked((uint32_t)platform_get_time_ms(), size);
         portEXIT_CRITICAL(&s_audio_stats_lock);
         *bytes_read = size;
+        /* Deliberate silence ahead of a beep, not starvation. */
+        if (valid_out != NULL) *valid_out = size;
         log_read_summary("drain", size, size);
         return ESP_OK;
     }
@@ -199,7 +225,14 @@ esp_err_t audio_processor_read(uint8_t* buffer, size_t size, size_t* bytes_read)
      * HOW: Direct non-blocking read from ring, zero-fill on underrun
      * CORRECTNESS: Never blocks (A2DP callback safe), tracks underruns */
     
-    size_t read = audio_rb_read(s_audio_ring, buffer, size);
+    size_t want = size;
+    if (valid_out != NULL) {
+        size_t available = audio_rb_available_to_read(s_audio_ring);
+        available -= available % READ_OUT_FRAME_BYTES;
+        if (want > available) want = available;
+    }
+    size_t read = (want > 0U) ? audio_rb_read(s_audio_ring, buffer, want) : 0U;
+    if (valid_out != NULL) *valid_out = read;
     
     /* Update statistics (CODE_REVIEW 2602101453, P1.2.4)
      * Protected by spinlock - audio_processor_read() called from ISR-like context */
@@ -255,4 +288,51 @@ esp_err_t audio_processor_read(uint8_t* buffer, size_t size, size_t* bytes_read)
 void audio_processor_log_read_summary(const char *phase, size_t requested, size_t produced)
 {
     log_read_summary(phase, requested, produced);
+}
+
+/* The playback ring is single-consumer. Its usual consumer is the A2DP data
+ * callback; while HFP owns the downlink the HFP voice tap reads instead. The
+ * duplex policy names one owner at a time, but the hand-over is driven by
+ * Bluetooth events, so the two readers can meet for a moment. This gate keeps
+ * the ring single-consumer during that moment: the loser gets silence without
+ * touching the ring, and never waits (the A2DP callback must not block). */
+static atomic_flag s_read_gate = ATOMIC_FLAG_INIT;
+static atomic_uint_fast32_t s_read_gate_contended;
+
+uint32_t audio_processor_get_read_contention_count(void)
+{
+    return (uint32_t)atomic_load_explicit(&s_read_gate_contended,
+                                          memory_order_relaxed);
+}
+
+static esp_err_t read_gated(uint8_t* buffer, size_t size, size_t* bytes_read,
+                            size_t* valid_out)
+{
+    if (valid_out != NULL) *valid_out = 0U;
+    if (buffer == NULL || bytes_read == NULL) {
+        return read_exclusive(buffer, size, bytes_read, valid_out);
+    }
+    if (atomic_flag_test_and_set_explicit(&s_read_gate, memory_order_acquire)) {
+        (void)atomic_fetch_add_explicit(&s_read_gate_contended, 1U,
+                                        memory_order_relaxed);
+        util_safe_memset(buffer, size, 0, size);
+        *bytes_read = size;
+        return ESP_OK;   /* the loser got no audio: valid stays 0 */
+    }
+    esp_err_t ret = read_exclusive(buffer, size, bytes_read, valid_out);
+    atomic_flag_clear_explicit(&s_read_gate, memory_order_release);
+    return ret;
+}
+
+esp_err_t audio_processor_read(uint8_t* buffer, size_t size, size_t* bytes_read)
+{
+    return read_gated(buffer, size, bytes_read, NULL);
+}
+
+esp_err_t audio_processor_read_available(uint8_t* buffer, size_t size,
+                                         size_t* valid_bytes)
+{
+    if (valid_bytes == NULL) return ESP_ERR_INVALID_ARG;
+    size_t padded = 0U;
+    return read_gated(buffer, size, &padded, valid_bytes);
 }

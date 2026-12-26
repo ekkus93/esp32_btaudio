@@ -259,6 +259,97 @@ void test_hfp_wrong_peer_event_is_ignored_and_counted(void)
                       duplex.hfp_profile_state);
 }
 
+/* A timed-out operation is closed by what the stack reports next. */
+
+void test_hfp_timed_out_connect_is_closed_by_stack_disconnect(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connect(PEER));
+    bt_hfp_connection_test_expire_watchdog();
+    /* Still unknown: nothing may be started on top of it. */
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, bt_hfp_connect(PEER));
+
+    /* The link dropped and the stack says so. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_handle_event(
+        PEER, BT_HFP_AG_CONNECTION_DISCONNECTED));
+
+    bt_hfp_connection_snapshot_t operation;
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_get_snapshot(&operation));
+    TEST_ASSERT_EQUAL(BT_HFP_OPERATION_REJECTED, operation.state);
+    TEST_ASSERT_FALSE(operation.pending);
+    TEST_ASSERT_EQUAL_UINT64(0, operation.stale_operation_events);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_DISCONNECTED, duplex.hfp_profile_state);
+
+    /* And the next request goes to the stack again. */
+    unsigned before = s_connect_calls;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connect(PEER));
+    TEST_ASSERT_EQUAL_UINT(before + 1U, s_connect_calls);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_CONNECTING, duplex.hfp_profile_state);
+}
+
+void test_hfp_timed_out_connect_is_closed_by_late_success(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connect(PEER));
+    bt_hfp_connection_test_expire_watchdog();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_handle_event(
+        PEER, BT_HFP_AG_CONNECTION_SLC_CONNECTED));
+
+    bt_hfp_connection_snapshot_t operation;
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_get_snapshot(&operation));
+    TEST_ASSERT_EQUAL(BT_HFP_OPERATION_CONFIRMED, operation.state);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_SLC_CONNECTED, duplex.hfp_profile_state);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_disconnect());
+    TEST_ASSERT_EQUAL_UINT(1, s_disconnect_calls);
+}
+
+void test_hfp_timed_out_connect_stays_open_on_progress_report(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connect(PEER));
+    bt_hfp_connection_test_expire_watchdog();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_handle_event(
+        PEER, BT_HFP_AG_CONNECTION_CONNECTING));
+
+    bt_hfp_connection_snapshot_t operation;
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_get_snapshot(&operation));
+    TEST_ASSERT_EQUAL(BT_HFP_OPERATION_TIMED_OUT, operation.state);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_CONNECTING, duplex.hfp_profile_state);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, bt_hfp_connect(PEER));
+}
+
+void test_hfp_timed_out_disconnect_is_closed_either_way(void)
+{
+    bt_hfp_connection_snapshot_t operation;
+    bt_duplex_snapshot_t duplex;
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connect(PEER));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_handle_event(
+        PEER, BT_HFP_AG_CONNECTION_SLC_CONNECTED));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_disconnect());
+    bt_hfp_connection_test_expire_watchdog();
+
+    /* The stack reports the link is still there: the request failed. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_handle_event(
+        PEER, BT_HFP_AG_CONNECTION_SLC_CONNECTED));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_get_snapshot(&operation));
+    TEST_ASSERT_EQUAL(BT_HFP_OPERATION_REJECTED, operation.state);
+
+    /* A second try times out too, then the stack reports it gone. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_disconnect());
+    bt_hfp_connection_test_expire_watchdog();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_handle_event(
+        PEER, BT_HFP_AG_CONNECTION_DISCONNECTED));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_get_snapshot(&operation));
+    TEST_ASSERT_EQUAL(BT_HFP_OPERATION_CONFIRMED, operation.state);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_DISCONNECTED, duplex.hfp_profile_state);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -272,5 +363,9 @@ int main(void)
     RUN_TEST(test_hfp_late_same_peer_event_after_new_generation_is_counted);
     RUN_TEST(test_hfp_disconnect_uses_active_peer_and_requires_callback_confirmation);
     RUN_TEST(test_hfp_wrong_peer_event_is_ignored_and_counted);
+    RUN_TEST(test_hfp_timed_out_connect_is_closed_by_stack_disconnect);
+    RUN_TEST(test_hfp_timed_out_connect_is_closed_by_late_success);
+    RUN_TEST(test_hfp_timed_out_connect_stays_open_on_progress_report);
+    RUN_TEST(test_hfp_timed_out_disconnect_is_closed_either_way);
     return UNITY_END();
 }

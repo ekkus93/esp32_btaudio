@@ -224,6 +224,65 @@ void test_detect_then_extract_round_trip_all_phases(void)
 
 /* --- phase hold (hysteresis) -------------------------------------------- */
 
+/* ---- extract-or-silence: a block with no phase still stands for time ---- */
+
+void test_or_silence_no_phase_gives_zeros_of_block_length(void)
+{
+    /* Nothing drives the data line: the capture is not all-zero in memory
+     * here, to prove the output is written and not left as it was. */
+    uint16_t halves[64];
+    int16_t out[32];
+    for (size_t i = 0; i < 64; i++) { halves[i] = 0x1234; }
+    for (size_t i = 0; i < 32; i++) { out[i] = 0x5555; }
+
+    size_t n = i2s_frame_extract_or_silence(halves, 64, I2S_FRAME_PHASE_NONE, out);
+
+    TEST_ASSERT_EQUAL_UINT(32, n);          /* 16 frames in, 16 stereo frames out */
+    for (size_t i = 0; i < 32; i++) { TEST_ASSERT_EQUAL_INT16(0, out[i]); }
+}
+
+void test_or_silence_invalid_phase_gives_zeros(void)
+{
+    uint16_t halves[16] = {0};
+    int16_t out[8];
+    for (size_t i = 0; i < 8; i++) { out[i] = 7; }
+    TEST_ASSERT_EQUAL_UINT(8, i2s_frame_extract_or_silence(halves, 16, 0x11, out));
+    for (size_t i = 0; i < 8; i++) { TEST_ASSERT_EQUAL_INT16(0, out[i]); }
+}
+
+void test_or_silence_valid_phase_matches_extract(void)
+{
+    uint16_t halves[32];
+    int16_t a[16], b[16];
+    for (size_t i = 0; i < 32; i++) { halves[i] = (uint16_t)(i * 257u + 3u); }
+    size_t na = i2s_frame_extract(halves, 32, 0x13, a);
+    size_t nb = i2s_frame_extract_or_silence(halves, 32, 0x13, b);
+    TEST_ASSERT_EQUAL_UINT(16, na);
+    TEST_ASSERT_EQUAL_UINT(na, nb);
+    TEST_ASSERT_EQUAL_INT16_ARRAY(a, b, 16);
+}
+
+void test_or_silence_in_place_and_partial_frame(void)
+{
+    /* 10 halves = 2 whole frames; the odd tail is dropped. In-place, as the
+     * capture path uses it. */
+    uint16_t buf[10];
+    for (size_t i = 0; i < 10; i++) { buf[i] = 0xBEEF; }
+    size_t n = i2s_frame_extract_or_silence(buf, 10, I2S_FRAME_PHASE_NONE, (int16_t *)buf);
+    TEST_ASSERT_EQUAL_UINT(4, n);
+    for (size_t i = 0; i < 4; i++) { TEST_ASSERT_EQUAL_HEX16(0, buf[i]); }
+    TEST_ASSERT_EQUAL_HEX16(0xBEEF, buf[4]);   /* nothing written past the output */
+}
+
+void test_or_silence_null_and_empty(void)
+{
+    uint16_t halves[8] = {0};
+    int16_t out[4];
+    TEST_ASSERT_EQUAL_UINT(0, i2s_frame_extract_or_silence(NULL, 8, I2S_FRAME_PHASE_NONE, out));
+    TEST_ASSERT_EQUAL_UINT(0, i2s_frame_extract_or_silence(halves, 8, I2S_FRAME_PHASE_NONE, NULL));
+    TEST_ASSERT_EQUAL_UINT(0, i2s_frame_extract_or_silence(halves, 3, I2S_FRAME_PHASE_NONE, out));
+}
+
 void test_hold_first_detection_locks_immediately(void)
 {
     int cand = I2S_FRAME_PHASE_NONE, n = 0;
@@ -324,6 +383,11 @@ int main(void)
     RUN_TEST(test_extract_preserves_negative_extremes);
     RUN_TEST(test_extract_rejects_bad_phase);
     RUN_TEST(test_detect_then_extract_round_trip_all_phases);
+    RUN_TEST(test_or_silence_no_phase_gives_zeros_of_block_length);
+    RUN_TEST(test_or_silence_invalid_phase_gives_zeros);
+    RUN_TEST(test_or_silence_valid_phase_matches_extract);
+    RUN_TEST(test_or_silence_in_place_and_partial_frame);
+    RUN_TEST(test_or_silence_null_and_empty);
     RUN_TEST(test_hold_first_detection_locks_immediately);
     RUN_TEST(test_hold_silent_block_keeps_lock_and_challenger);
     RUN_TEST(test_hold_single_deviating_block_does_not_switch);

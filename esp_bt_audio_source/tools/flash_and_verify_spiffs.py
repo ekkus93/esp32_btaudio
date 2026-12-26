@@ -5,7 +5,8 @@ Usage:
   ./flash_and_verify_spiffs.py [--port /dev/ttyUSB0] [--spiffs-image main/assets/spiffs/spiffs.bin]
 
 Notes:
-- Requires an ESP-IDF environment available at $HOME/esp/esp-idf; the script sources the export script before running idf.py.
+- Requires an ESP-IDF environment (EIM install, or IDF_PATH/export.sh; see idf_env.py);
+  the script sources it before running idf.py.
 - Exits 0 on success (both PARTS and FILES verified), non-zero on failure.
 """
 import argparse
@@ -15,6 +16,9 @@ import shlex
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import idf_env  # noqa: E402
 
 try:
     import serial
@@ -41,21 +45,33 @@ def main():
     args = p.parse_args()
 
     project_dir = os.path.abspath(args.project_dir)
-    spiffs_image = os.path.abspath(os.path.join(project_dir, args.spiffs_image)) if not os.path.isabs(args.spiffs_image) else args.spiffs_image
+    spiffs_image = (
+        os.path.abspath(os.path.join(project_dir, args.spiffs_image))
+        if not os.path.isabs(args.spiffs_image) else args.spiffs_image
+    )
 
     if not os.path.isfile(spiffs_image):
         print(f"ERROR: SPIFFS image not found: {spiffs_image}", file=sys.stderr)
         return 3
 
+    env_script = idf_env.find_idf_env_script()
+    if env_script is None:
+        print("ERROR: no ESP-IDF environment script found (install with EIM or set IDF_PATH)", file=sys.stderr)
+        return 6
+    activate = f". {shlex.quote(env_script)} >/dev/null 2>&1"
+
     # Source IDF and flash app+partition table
-    flash_cmd = f". $HOME/esp/esp-idf/export.sh && idf.py -C {shlex.quote(project_dir)} flash"
+    flash_cmd = f"{activate} && idf.py -C {shlex.quote(project_dir)} flash"
     rc = run_shell(flash_cmd)
     if rc != 0:
         print("ERROR: idf.py flash failed", file=sys.stderr)
         return 4
 
     # Write spiffs image to offset
-    write_cmd = f". $HOME/esp/esp-idf/export.sh && python -m esptool --chip esp32 --port {shlex.quote(args.port)} --baud 460800 write_flash {args.spiffs_offset} {shlex.quote(spiffs_image)}"
+    write_cmd = (
+        f"{activate} && python -m esptool --chip esp32 --port {shlex.quote(args.port)} --baud 460800 "
+        f"write_flash {args.spiffs_offset} {shlex.quote(spiffs_image)}"
+    )
     rc = run_shell(write_cmd)
     if rc != 0:
         print("ERROR: esptool write_flash failed", file=sys.stderr)
@@ -73,7 +89,8 @@ def main():
         return 6
 
     def send_and_collect(cmd, wait):
-        ser.reset_input_buffer(); ser.reset_output_buffer()
+        ser.reset_input_buffer()
+        ser.reset_output_buffer()
         ser.write(cmd.encode('utf-8') + b"\r\n")
         deadline = time.time() + wait
         lines = []
@@ -103,13 +120,13 @@ def main():
     ser.close()
 
     # Simple validation: look for OK|PARTS|SUMMARY and OK|FILES|SUMMARY
-    parts_ok = any(re.search(r"^OK\|PARTS\|SUMMARY\|COUNT=\d+", l) for l in parts_lines)
-    files_ok = any(l.startswith('OK|FILES|SUMMARY') for l in files_lines)
+    parts_ok = any(re.search(r"^OK\|PARTS\|SUMMARY\|COUNT=\d+", line) for line in parts_lines)
+    files_ok = any(line.startswith('OK|FILES|SUMMARY') for line in files_lines)
 
     # Parse FILES|ITEM|<name>,<size> lines and look for at least one .wav entry
     file_items = []
-    for l in files_lines:
-        m = re.search(r"FILES\|ITEM\|([^,]+),(\d+)", l)
+    for line in files_lines:
+        m = re.search(r"FILES\|ITEM\|([^,]+),(\d+)", line)
         if m:
             file_items.append(m.group(1).strip())
     wav_present = any(name.lower().endswith('.wav') for name in file_items)

@@ -5,6 +5,9 @@
 #include <stdatomic.h>
 #include <string.h>
 
+#include "bt_hfp_msbc.h"
+#include "bt_hfp_plc.h"
+#include "bt_hfp_downlink.h"
 #include "hfp_i2s_output.h"
 #include "platform_sync.h"
 
@@ -24,13 +27,19 @@ typedef struct {
     atomic_uint high;
 } bt_hfp_audio_counter64_t;
 
+typedef enum {
+    BT_HFP_CALLBACK_UNREGISTERED = 0,
+    BT_HFP_CALLBACK_REGISTERING,
+    BT_HFP_CALLBACK_REGISTERED,
+} bt_hfp_callback_registration_state_t;
+
 typedef struct {
     platform_mutex_t lock;
     bool initialized;
-    bool callback_registered;
     char peer_mac[BT_DUPLEX_MAC_STR_LEN];
-    esp_err_t last_error;
 
+    atomic_uint callback_registration_state;
+    atomic_int last_error;
     atomic_bool accepting_incoming;
     atomic_uint generation;
     atomic_uint sync_conn_handle;
@@ -58,6 +67,7 @@ typedef struct {
     bt_hfp_audio_counter64_t unsupported_codec_bytes;
     bt_hfp_audio_counter64_t ring_rejected_frames;
     bt_hfp_audio_counter64_t ring_rejected_bytes;
+    bt_hfp_audio_counter64_t concealed_frames;
 #ifdef UNIT_TEST
     bt_hfp_audio_platform_ops_t test_ops;
     bool test_ops_set;
@@ -70,12 +80,24 @@ static bt_hfp_audio_context_t s_audio;
  * They intentionally live outside s_audio so verified profile teardown cannot
  * silently erase fields exposed as MAX_US_LIFETIME and
  * OVER_BUDGET_LIFETIME. */
-static atomic_uint s_callback_max_us_lifetime = ATOMIC_VAR_INIT(0U);
+static atomic_uint s_callback_max_us_lifetime = 0U;
 static bt_hfp_audio_counter64_t s_callback_over_budget_lifetime = {
-    .sequence = ATOMIC_VAR_INIT(0U),
-    .low = ATOMIC_VAR_INIT(0U),
-    .high = ATOMIC_VAR_INIT(0U),
+    .sequence = 0U,
+    .low = 0U,
+    .high = 0U,
 };
+
+/* ESP-IDF does not document a callback-serialization guarantee strong enough
+ * for the custom 64-bit single-writer counters below. Reject overlap rather
+ * than silently lose increments. The gate is nonblocking and callback-safe:
+ * no allocation, wait, log, I2S call, or retry loop occurs on rejection. */
+static atomic_flag s_callback_gate = ATOMIC_FLAG_INIT;
+static atomic_uint s_callback_overlap_rejections = 0U;
+
+/* Concealment state for the uplink, set up for the session's codec when it
+ * is activated. Touched only inside the callback gate or with the callback
+ * path stopped. */
+static bt_hfp_plc_t s_plc;
 
 static void counter64_init(bt_hfp_audio_counter64_t *counter)
 {
@@ -84,6 +106,8 @@ static void counter64_init(bt_hfp_audio_counter64_t *counter)
     atomic_init(&counter->high, 0U);
 }
 
+/* This counter implementation is deliberately single-writer. The incoming
+ * callback gate below enforces that contract for callback-owned counters. */
 static void counter64_add(bt_hfp_audio_counter64_t *counter, uint64_t amount)
 {
     (void)atomic_fetch_add_explicit(&counter->sequence, 1U,
@@ -145,6 +169,7 @@ static void counters_init(void)
     INIT_COUNTER(unsupported_codec_bytes);
     INIT_COUNTER(ring_rejected_frames);
     INIT_COUNTER(ring_rejected_bytes);
+    INIT_COUNTER(concealed_frames);
 #undef INIT_COUNTER
 }
 
@@ -165,7 +190,9 @@ static esp_err_t context_ensure(void)
 #endif
     s_audio.lock = lock;
     s_audio.initialized = true;
-    s_audio.last_error = ESP_OK;
+    atomic_init(&s_audio.callback_registration_state,
+                (unsigned)BT_HFP_CALLBACK_UNREGISTERED);
+    atomic_init(&s_audio.last_error, ESP_OK);
     atomic_init(&s_audio.accepting_incoming, false);
     atomic_init(&s_audio.generation, 0U);
     atomic_init(&s_audio.sync_conn_handle,
@@ -248,12 +275,27 @@ static bool same_peer(const char *lhs, const char *rhs)
            rhs[BT_DUPLEX_MAC_STR_LEN - 1U] == '\0';
 }
 
-static bool snapshot_is_cvsd_ready(const bt_duplex_snapshot_t *snapshot)
+/* The codec the snapshot's connected audio state carries, or NONE if the
+ * state and codec fields disagree or audio is not connected. */
+static bt_hfp_codec_t snapshot_connected_codec(
+    const bt_duplex_snapshot_t *snapshot)
+{
+    if (snapshot->hfp_audio_state == BT_HFP_AUDIO_CONNECTED_CVSD &&
+        snapshot->codec == BT_HFP_CODEC_CVSD) {
+        return BT_HFP_CODEC_CVSD;
+    }
+    if (snapshot->hfp_audio_state == BT_HFP_AUDIO_CONNECTED_MSBC &&
+        snapshot->codec == BT_HFP_CODEC_MSBC) {
+        return BT_HFP_CODEC_MSBC;
+    }
+    return BT_HFP_CODEC_NONE;
+}
+
+static bool snapshot_is_audio_ready(const bt_duplex_snapshot_t *snapshot)
 {
     return snapshot->peer_valid && snapshot->session_generation != 0U &&
            snapshot->hfp_profile_state == BT_HFP_PROFILE_SLC_CONNECTED &&
-           snapshot->hfp_audio_state == BT_HFP_AUDIO_CONNECTED_CVSD &&
-           snapshot->codec == BT_HFP_CODEC_CVSD &&
+           snapshot_connected_codec(snapshot) != BT_HFP_CODEC_NONE &&
            snapshot->i2s_state == BT_HFP_I2S_RUNNING;
 }
 
@@ -261,22 +303,36 @@ esp_err_t bt_hfp_audio_register_callback(void)
 {
     esp_err_t err = context_ensure();
     if (err != ESP_OK) return err;
-    err = audio_lock();
-    if (err != ESP_OK) return err;
-    if (s_audio.callback_registered) return audio_unlock(ESP_OK);
-    err = audio_unlock(ESP_OK);
-    if (err != ESP_OK) return err;
+
+    unsigned state = atomic_load_explicit(
+        &s_audio.callback_registration_state, memory_order_acquire);
+    if (state == (unsigned)BT_HFP_CALLBACK_REGISTERED) return ESP_OK;
+
+    unsigned expected = (unsigned)BT_HFP_CALLBACK_UNREGISTERED;
+    if (!atomic_compare_exchange_strong_explicit(
+            &s_audio.callback_registration_state, &expected,
+            (unsigned)BT_HFP_CALLBACK_REGISTERING,
+            memory_order_acq_rel, memory_order_acquire)) {
+        return expected == (unsigned)BT_HFP_CALLBACK_REGISTERED
+            ? ESP_OK : ESP_ERR_INVALID_STATE;
+    }
 
     err = platform_register_callback();
-    if (audio_lock() != ESP_OK) return ESP_FAIL;
     if (err == ESP_OK) {
-        s_audio.callback_registered = true;
-        s_audio.last_error = ESP_OK;
-    } else {
-        counter64_add(&s_audio.registration_failures, 1U);
-        s_audio.last_error = err;
+        atomic_store_explicit(&s_audio.last_error, ESP_OK,
+                              memory_order_relaxed);
+        atomic_store_explicit(
+            &s_audio.callback_registration_state,
+            (unsigned)BT_HFP_CALLBACK_REGISTERED, memory_order_release);
+        return ESP_OK;
     }
-    return audio_unlock(err);
+
+    counter64_add(&s_audio.registration_failures, 1U);
+    atomic_store_explicit(&s_audio.last_error, err, memory_order_relaxed);
+    atomic_store_explicit(
+        &s_audio.callback_registration_state,
+        (unsigned)BT_HFP_CALLBACK_UNREGISTERED, memory_order_release);
+    return err;
 }
 
 void bt_hfp_audio_profile_stopping(void)
@@ -307,10 +363,8 @@ esp_err_t bt_hfp_audio_apply_duplex_state(
         strlen(event_peer_mac) != BT_DUPLEX_MAC_STR_LEN - 1U ||
         !same_peer(snapshot->peer_mac, event_peer_mac)) {
         counter64_add(&s_audio.activation_failures, 1U);
-        if (audio_lock() == ESP_OK) {
-            s_audio.last_error = ESP_ERR_INVALID_STATE;
-            (void)audio_unlock(ESP_OK);
-        }
+        atomic_store_explicit(&s_audio.last_error, ESP_ERR_INVALID_STATE,
+                              memory_order_relaxed);
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -318,51 +372,90 @@ esp_err_t bt_hfp_audio_apply_duplex_state(
      * wrong-peer event is rejected above without disrupting valid audio. */
     bt_hfp_audio_profile_stopping();
 
-    if (snapshot->hfp_audio_state == BT_HFP_AUDIO_CONNECTED_MSBC ||
-        snapshot->codec == BT_HFP_CODEC_MSBC) {
-        counter64_add(&s_audio.activation_failures, 1U);
-        if (audio_lock() == ESP_OK) {
-            s_audio.last_error = ESP_ERR_NOT_SUPPORTED;
-            (void)audio_unlock(ESP_OK);
-        }
-        return ESP_ERR_NOT_SUPPORTED;
-    }
-    if (snapshot->hfp_audio_state != BT_HFP_AUDIO_CONNECTED_CVSD) {
+    if (snapshot->hfp_audio_state != BT_HFP_AUDIO_CONNECTED_CVSD &&
+        snapshot->hfp_audio_state != BT_HFP_AUDIO_CONNECTED_MSBC) {
         return ESP_OK;
     }
     if (sync_conn_handle == BT_HFP_AUDIO_INVALID_SYNC_HANDLE) {
         counter64_add(&s_audio.activation_failures, 1U);
-        if (audio_lock() == ESP_OK) {
-            s_audio.last_error = ESP_ERR_INVALID_ARG;
-            (void)audio_unlock(ESP_OK);
-        }
+        atomic_store_explicit(&s_audio.last_error, ESP_ERR_INVALID_ARG,
+                              memory_order_relaxed);
         return ESP_ERR_INVALID_ARG;
     }
-    if (!snapshot_is_cvsd_ready(snapshot) ||
-        !s_audio.callback_registered) {
+    if (!snapshot_is_audio_ready(snapshot) ||
+        atomic_load_explicit(&s_audio.callback_registration_state,
+                             memory_order_acquire) !=
+            (unsigned)BT_HFP_CALLBACK_REGISTERED) {
         counter64_add(&s_audio.activation_failures, 1U);
-        if (audio_lock() == ESP_OK) {
-            s_audio.last_error = ESP_ERR_INVALID_STATE;
-            (void)audio_unlock(ESP_OK);
-        }
+        atomic_store_explicit(&s_audio.last_error, ESP_ERR_INVALID_STATE,
+                              memory_order_relaxed);
         return ESP_ERR_INVALID_STATE;
+    }
+
+    const bt_hfp_codec_t codec = snapshot_connected_codec(snapshot);
+    if (codec == BT_HFP_CODEC_MSBC) {
+        /* The gate is closed (profile_stopping above), so no callback is
+         * decoding while the filter state is cleared. */
+        bt_hfp_plc_reset(&s_plc);
+        err = bt_hfp_msbc_decoder_reset();
+        if (err != ESP_OK) {
+            counter64_add(&s_audio.activation_failures, 1U);
+            atomic_store_explicit(&s_audio.last_error, err,
+                                  memory_order_relaxed);
+            return err;
+        }
+    } else {
+        bt_hfp_plc_reset_narrowband(&s_plc);
     }
 
     err = audio_lock();
     if (err != ESP_OK) return err;
     copy_peer(s_audio.peer_mac, snapshot->peer_mac);
-    s_audio.last_error = ESP_OK;
+    atomic_store_explicit(&s_audio.last_error, ESP_OK, memory_order_relaxed);
     atomic_store_explicit(&s_audio.generation, snapshot->session_generation,
                           memory_order_release);
     atomic_store_explicit(&s_audio.sync_conn_handle, sync_conn_handle,
                           memory_order_release);
     atomic_store_explicit(&s_audio.preferred_frame_size, preferred_frame_size,
                           memory_order_release);
-    atomic_store_explicit(&s_audio.codec, (unsigned)BT_HFP_CODEC_CVSD,
+    atomic_store_explicit(&s_audio.codec, (unsigned)codec,
                           memory_order_release);
     atomic_store_explicit(&s_audio.accepting_incoming, true,
                           memory_order_release);
     return audio_unlock(ESP_OK);
+}
+
+static void atomic_uint_increment_saturating(atomic_uint *counter)
+{
+    unsigned current = atomic_load_explicit(counter, memory_order_relaxed);
+    while (current != UINT_MAX &&
+           !atomic_compare_exchange_weak_explicit(
+               counter, &current, current + 1U, memory_order_relaxed,
+               memory_order_relaxed)) {
+    }
+}
+
+static bool callback_try_enter(void)
+{
+    /* Increment before acquiring the gate so teardown cannot observe zero
+     * callbacks during the small gate-acquisition window. */
+    atomic_fetch_add_explicit(&s_audio.active_callbacks, 1U,
+                              memory_order_acq_rel);
+    if (atomic_flag_test_and_set_explicit(&s_callback_gate,
+                                          memory_order_acquire)) {
+        atomic_uint_increment_saturating(&s_callback_overlap_rejections);
+        atomic_fetch_sub_explicit(&s_audio.active_callbacks, 1U,
+                                  memory_order_acq_rel);
+        return false;
+    }
+    return true;
+}
+
+static void callback_exit(void)
+{
+    atomic_flag_clear_explicit(&s_callback_gate, memory_order_release);
+    atomic_fetch_sub_explicit(&s_audio.active_callbacks, 1U,
+                              memory_order_acq_rel);
 }
 
 static void update_max_duration(uint32_t duration_us)
@@ -391,6 +484,47 @@ static void record_drop(bt_hfp_audio_counter64_t *frame_counter,
     counter64_add(&s_audio.dropped_bytes, bytes);
 }
 
+/* A callback that brought no usable frame is still 7.5 ms of the call. Fill
+ * it with concealment audio so the mic output does not gap. The session is
+ * re-checked here because this is reached from the early reject paths too;
+ * for any other handle or state it does nothing. */
+static void conceal_gap(uint16_t sync_conn_handle)
+{
+    if (!atomic_load_explicit(&s_audio.accepting_incoming,
+                              memory_order_acquire)) {
+        return;
+    }
+    uint32_t generation = atomic_load_explicit(&s_audio.generation,
+                                               memory_order_acquire);
+    if (generation == 0U ||
+        sync_conn_handle != atomic_load_explicit(&s_audio.sync_conn_handle,
+                                                 memory_order_acquire)) {
+        return;
+    }
+    unsigned codec = atomic_load_explicit(&s_audio.codec,
+                                          memory_order_acquire);
+    int16_t pcm[BT_HFP_MSBC_FRAME_SAMPLES];
+    bool queued;
+    if (codec == (unsigned)BT_HFP_CODEC_MSBC) {
+        /* The decoder's answer to the zero frame doubles as the output
+         * buffer. */
+        if (!bt_hfp_msbc_decode_zero_frame(pcm)) memset(pcm, 0, sizeof(pcm));
+        if (!bt_hfp_plc_bad_frame(&s_plc, pcm, pcm)) return;
+        queued = hfp_i2s_output_push_pcm16k(pcm, BT_HFP_MSBC_FRAME_SAMPLES,
+                                            generation);
+    } else if (codec == (unsigned)BT_HFP_CODEC_CVSD) {
+        /* The controller decodes CVSD, so there is no decoder tail to blend
+         * from. Nothing is concealed until a full-length frame has been
+         * seen (see the good-frame path). */
+        if (!bt_hfp_plc_bad_frame(&s_plc, NULL, pcm)) return;
+        queued = hfp_i2s_output_push_cvsd(
+            pcm, BT_HFP_PLC_NARROWBAND_FRAME_SAMPLES, generation);
+    } else {
+        return;
+    }
+    if (queued) counter64_add(&s_audio.concealed_frames, 1U);
+}
+
 static void process_incoming(uint16_t sync_conn_handle,
                              const uint8_t *data,
                              size_t data_len,
@@ -399,10 +533,12 @@ static void process_incoming(uint16_t sync_conn_handle,
 {
     counter64_add(&s_audio.incoming_callbacks, 1U);
 
+    /* Codec-independent bounds first; the exact size rule depends on the
+     * codec and is applied once the session's codec is known. */
     if (data == NULL || data_len == 0U || data_len > buffer_capacity ||
-        (data_len % sizeof(int16_t)) != 0U ||
         data_len > HFP_I2S_CVSD_MAX_INPUT_SAMPLES * sizeof(int16_t)) {
         record_drop(&s_audio.invalid_frames, &s_audio.invalid_bytes, data_len);
+        conceal_gap(sync_conn_handle);
         goto out;
     }
 
@@ -431,20 +567,56 @@ static void process_incoming(uint16_t sync_conn_handle,
                     &s_audio.stale_handle_bytes, data_len);
         goto out;
     }
-    if (codec != BT_HFP_CODEC_CVSD) {
+    if (codec != BT_HFP_CODEC_CVSD && codec != BT_HFP_CODEC_MSBC) {
         record_drop(&s_audio.unsupported_codec_frames,
                     &s_audio.unsupported_codec_bytes, data_len);
         goto out;
     }
+    /* CVSD arrives as whole 16-bit PCM samples; mSBC as one encoded frame. */
+    if (codec == BT_HFP_CODEC_CVSD
+            ? (data_len % sizeof(int16_t)) != 0U
+            : (!bad_frame && (data_len < BT_HFP_MSBC_FRAME_BYTES ||
+                              data_len > BT_HFP_MSBC_RX_MAX_BYTES))) {
+        record_drop(&s_audio.invalid_frames, &s_audio.invalid_bytes, data_len);
+        conceal_gap(sync_conn_handle);
+        goto out;
+    }
     if (bad_frame) {
         record_drop(&s_audio.bad_frames, &s_audio.bad_bytes, data_len);
+        conceal_gap(sync_conn_handle);
         goto out;
     }
 
-    int16_t aligned[HFP_I2S_CVSD_MAX_INPUT_SAMPLES];
-    memcpy(aligned, data, data_len);
-    size_t sample_count = data_len / sizeof(aligned[0]);
-    if (!hfp_i2s_output_push_cvsd(aligned, sample_count, generation)) {
+    /* One 240-byte array serves both codecs: the CVSD samples copied to an
+     * aligned buffer, or the 120 samples one mSBC frame decodes to. */
+    int16_t pcm[HFP_I2S_CVSD_MAX_INPUT_SAMPLES];
+    bool queued;
+    if (codec == BT_HFP_CODEC_CVSD) {
+        memcpy(pcm, data, data_len);
+        if (data_len == BT_HFP_PLC_NARROWBAND_FRAME_SAMPLES * sizeof(pcm[0])) {
+            bt_hfp_plc_good_frame(&s_plc, pcm, pcm);
+        } else {
+            /* Concealment works in whole 7.5 ms frames, which is what the
+             * ESP32 controller delivers. Any other length passes through
+             * and concealment starts over. */
+            bt_hfp_plc_reset_narrowband(&s_plc);
+        }
+        queued = hfp_i2s_output_push_cvsd(pcm, data_len / sizeof(pcm[0]),
+                                          generation);
+    } else {
+        const uint8_t *frame = bt_hfp_msbc_find_frame(data, data_len);
+        if (frame == NULL ||
+            !bt_hfp_msbc_decode(frame, BT_HFP_MSBC_FRAME_BYTES, pcm)) {
+            /* The baseband passed it, the decoder did not: corrupt payload. */
+            record_drop(&s_audio.bad_frames, &s_audio.bad_bytes, data_len);
+            conceal_gap(sync_conn_handle);
+            goto out;
+        }
+        bt_hfp_plc_good_frame(&s_plc, pcm, pcm);
+        queued = hfp_i2s_output_push_pcm16k(pcm, BT_HFP_MSBC_FRAME_SAMPLES,
+                                            generation);
+    }
+    if (!queued) {
         record_drop(&s_audio.ring_rejected_frames,
                     &s_audio.ring_rejected_bytes, data_len);
         goto out;
@@ -463,8 +635,7 @@ static void handle_incoming_timed(uint16_t sync_conn_handle,
                                   size_t buffer_capacity,
                                   bool bad_frame)
 {
-    atomic_fetch_add_explicit(&s_audio.active_callbacks, 1U,
-                              memory_order_acq_rel);
+    if (!callback_try_enter()) return;
     int64_t started = platform_now_us();
     process_incoming(sync_conn_handle, data, data_len, buffer_capacity,
                      bad_frame);
@@ -475,8 +646,7 @@ static void handle_incoming_timed(uint16_t sync_conn_handle,
         duration = delta > UINT32_MAX ? UINT32_MAX : (uint32_t)delta;
     }
     update_max_duration(duration);
-    atomic_fetch_sub_explicit(&s_audio.active_callbacks, 1U,
-                              memory_order_acq_rel);
+    callback_exit();
 }
 #endif
 
@@ -485,8 +655,21 @@ static void production_incoming_callback(esp_hf_sync_conn_hdl_t sync_conn_hdl,
                                          esp_hf_audio_buff_t *audio_buf,
                                          bool bad_frame)
 {
-    atomic_fetch_add_explicit(&s_audio.active_callbacks, 1U,
-                              memory_order_acq_rel);
+    /* Every SCO frame, good or bad, is one tick of the link's clock: it paces
+     * the downlink sender. Two atomic stores and a task notification. */
+    bt_hfp_downlink_note_incoming(
+        sync_conn_hdl,
+        (uint16_t)atomic_load_explicit(&s_audio.preferred_frame_size,
+                                       memory_order_relaxed),
+        audio_buf != NULL ? audio_buf->data_len : 0U);
+    if (!callback_try_enter()) {
+        if (audio_buf != NULL) {
+            /* Required by the ESP-IDF HCI callback ownership contract even
+             * when this application rejects an overlapping callback. */
+            esp_hf_ag_audio_buff_free(audio_buf);
+        }
+        return;
+    }
     int64_t started = platform_now_us();
     if (audio_buf == NULL) {
         process_incoming(sync_conn_hdl, NULL, 0U, 0U, bad_frame);
@@ -504,8 +687,7 @@ static void production_incoming_callback(esp_hf_sync_conn_hdl_t sync_conn_hdl,
         duration = delta > UINT32_MAX ? UINT32_MAX : (uint32_t)delta;
     }
     update_max_duration(duration);
-    atomic_fetch_sub_explicit(&s_audio.active_callbacks, 1U,
-                              memory_order_acq_rel);
+    callback_exit();
 }
 #endif
 
@@ -516,7 +698,9 @@ esp_err_t bt_hfp_audio_get_snapshot(bt_hfp_audio_snapshot_t *out)
     if (err != ESP_OK) return err;
     memset(out, 0, sizeof(*out));
     out->initialized = s_audio.initialized;
-    out->callback_registered = s_audio.callback_registered;
+    out->callback_registered = atomic_load_explicit(
+        &s_audio.callback_registration_state, memory_order_acquire) ==
+        (unsigned)BT_HFP_CALLBACK_REGISTERED;
     out->accepting_incoming = atomic_load_explicit(
         &s_audio.accepting_incoming, memory_order_acquire);
     out->generation = atomic_load_explicit(&s_audio.generation,
@@ -534,7 +718,10 @@ esp_err_t bt_hfp_audio_get_snapshot(bt_hfp_audio_snapshot_t *out)
                                                 memory_order_relaxed);
     out->active_callbacks = atomic_load_explicit(&s_audio.active_callbacks,
                                                  memory_order_acquire);
-    out->last_error = s_audio.last_error;
+    out->callback_overlap_rejections = atomic_load_explicit(
+        &s_callback_overlap_rejections, memory_order_relaxed);
+    out->last_error = atomic_load_explicit(&s_audio.last_error,
+                                           memory_order_relaxed);
 #define READ_COUNTER(name) \
     if (!counter64_read(&s_audio.name, &out->name)) err = ESP_ERR_TIMEOUT
     READ_COUNTER(registration_failures);
@@ -556,6 +743,7 @@ esp_err_t bt_hfp_audio_get_snapshot(bt_hfp_audio_snapshot_t *out)
     READ_COUNTER(unsupported_codec_bytes);
     READ_COUNTER(ring_rejected_frames);
     READ_COUNTER(ring_rejected_bytes);
+    READ_COUNTER(concealed_frames);
 #undef READ_COUNTER
     if (!counter64_read(&s_callback_over_budget_lifetime,
                         &out->callback_over_budget)) {
@@ -605,6 +793,9 @@ void bt_hfp_audio_test_reset(void)
     memset(&s_audio, 0, sizeof(s_audio));
     atomic_store_explicit(&s_callback_max_us_lifetime, 0U,
                           memory_order_relaxed);
+    atomic_store_explicit(&s_callback_overlap_rejections, 0U,
+                          memory_order_relaxed);
+    atomic_flag_clear_explicit(&s_callback_gate, memory_order_release);
     counter64_init(&s_callback_over_budget_lifetime);
 }
 

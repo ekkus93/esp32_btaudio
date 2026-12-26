@@ -4,12 +4,12 @@ ESP32 firmware that streams I2S audio to Bluetooth speakers/headphones via A2DP.
 
 ## Prerequisites
 
-- ESP-IDF v5.5.1 installed
+- ESP-IDF v6.1 installed (via EIM)
 - Python tooling: test runners and scripts run under the repo root's
   uv-managed `.venv` (never create a new env for this — reuse it):
 
 ```bash
-. $HOME/esp/v5.5.1/esp-idf/export.sh   # ESP-IDF toolchain and idf.py
+. $HOME/.espressif/tools/activate_idf_v6.1.sh   # ESP-IDF toolchain and idf.py
 . ../.venv/bin/activate
 python tools/run_all_tests.py --port /dev/ttyUSB0
 ```
@@ -66,6 +66,8 @@ Commands are sent over UART (USB console or GPIO16/17 secondary port). Each comm
 | `I2S_RXTEST` | `I2S_RXTEST [TIMEOUT_MS]` | One blocking I2S read | `EVENT\|I2SRXTEST\|RESULT\|ret=0,read_bytes=N` |
 | `I2S_CLKGEN` | `I2S_CLKGEN [MS]` | Bit-bang clock square wave | `EVENT\|I2SCLKGEN\|DONE\|bclk=18,ws=19,ms=4000` |
 | `UARTAUDIO` | `UARTAUDIO START\|STATUS\|STOP` | High-speed serial audio streaming | `OK\|UARTAUDIO\|STARTING\|baud=921600` |
+
+**HFP full-duplex microphone audio (experimental):** the `HFP AUDIO START`/`HFP AUDIO STOP` commands (see `esp_bt_audio_source/docs/ESP_BT_AUDIO_FULL_DUPLEX_SPEC_2026-07-27.md` for the full command/event contract) control the HFP microphone path independently of A2DP playback. **HFP microphone audio never starts automatically** — not at boot, not on SLC connect, not on A2DP connect/autostart. It must be explicitly requested with `HFP AUDIO START` every session. This is unrelated to `AUDIO_AUTOSTART` above, which only affects A2DP playback autostart-on-connect.
 
 **DEBUG Subcommands:**
 | Command | Syntax | Description | Sample Output |

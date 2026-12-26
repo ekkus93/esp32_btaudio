@@ -100,6 +100,8 @@ static const char *policy_reason_wire(bt_duplex_policy_reason_t reason)
     case BT_DUPLEX_POLICY_REASON_WAITING_SCO: return "WAITING_SCO";
     case BT_DUPLEX_POLICY_REASON_HFP_DOWNLINK_NOT_IMPLEMENTED:
         return "HFP_DOWNLINK_NOT_IMPLEMENTED";
+    case BT_DUPLEX_POLICY_REASON_WAITING_A2DP_SUSPEND:
+        return "WAITING_A2DP_SUSPEND";
     case BT_DUPLEX_POLICY_REASON_REMOTE_SUSPENDED_A2DP_DURING_SCO:
         return "REMOTE_SUSPENDED_A2DP_DURING_SCO";
     case BT_DUPLEX_POLICY_REASON_A2DP_STOPPED_DURING_SCO:
@@ -278,6 +280,33 @@ esp_err_t bt_hfp_event_emit_audio(bt_hfp_audio_state_t state,
     return format_and_emit("AUDIO", data, sizeof(data),
                            "%s|%s|%" PRIu32,
                            state_text, codec_text, session_generation);
+}
+
+esp_err_t bt_hfp_event_emit_cvsd_reason(bt_hfp_cvsd_reason_t reason,
+                                        bool rejected,
+                                        uint32_t session_generation)
+{
+    char data[BT_HFP_EVENT_DATA_LEN];
+    if (reason <= BT_HFP_CVSD_REASON_NONE ||
+        reason >= BT_HFP_CVSD_REASON_COUNT || session_generation == 0U ||
+        (rejected && reason == BT_HFP_CVSD_REASON_FORCED)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    const char *reason_text;
+    switch (reason) {
+    case BT_HFP_CVSD_REASON_FORCED: reason_text = "FORCED"; break;
+    case BT_HFP_CVSD_REASON_PEER_NO_CODEC_NEGOTIATION:
+        reason_text = "PEER_NO_CODEC_NEGOTIATION";
+        break;
+    case BT_HFP_CVSD_REASON_PEER_NO_MSBC:
+        reason_text = "PEER_NO_MSBC";
+        break;
+    default: reason_text = "MSBC_SETUP_FAILED"; break;
+    }
+    return format_and_emit("CODEC", data, sizeof(data),
+                           "%s|%s|%" PRIu32,
+                           rejected ? "REJECTED" : "CVSD",
+                           reason_text, session_generation);
 }
 
 esp_err_t bt_hfp_event_emit_mode(bt_duplex_mode_t old_mode,

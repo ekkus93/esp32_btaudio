@@ -60,6 +60,17 @@ esp_err_t beep_overlay_start(const beep_request_t *req, const audio_config_t *cf
 bool beep_overlay_is_active(void);
 void beep_overlay_stop(void);
 
+/* Hold and restart, for throwing away the audio already generated for the
+ * playing beep (the ring drain at beep start) without losing its fade-in.
+ *
+ * beep_overlay_hold() makes every fill leave its buffer alone until the
+ * restart, and a fill already running on another task hands back silence
+ * instead of frames that would land after the drain. beep_overlay_restart()
+ * ends the hold and starts the beep again from its first frame. Call hold,
+ * drain, then restart. Both do nothing when no beep is active. */
+void beep_overlay_hold(void);
+void beep_overlay_restart(void);
+
 /* Start a beep using the supplied audio format; returns ESP_ERR_INVALID_STATE if already playing. */
 esp_err_t beep_manager_play(const beep_request_t *req, const audio_config_t *cfg);
 

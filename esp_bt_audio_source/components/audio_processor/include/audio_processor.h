@@ -59,7 +59,7 @@ typedef struct {
     audio_channel_t channels;
     uint8_t volume;        // 0-100%
     bool mute;
-    i2s_port_t i2s_port;  // I2S port number
+    int i2s_port;  // I2S port number (IDF 6.x removed i2s_port_t; plain int per migration guide)
     /* Optional I2S pin configuration (GPIO numbers). Use GPIO_NUM_NC for unused pins. */
     int i2s_bclk_pin;
     int i2s_ws_pin;
@@ -184,6 +184,27 @@ esp_err_t audio_processor_get_stats(audio_stats_t* stats);
  * @return esp_err_t ESP_OK on success
  */
 esp_err_t audio_processor_read(uint8_t* buffer, size_t size, size_t* bytes_read);
+
+/**
+ * @brief Read playback PCM and learn how much of it the ring really supplied
+ *
+ * Same read as audio_processor_read() (same ring, same reader gate, same
+ * volume), for a reader that must tell audio from padding: the HFP voice tap.
+ * The buffer is still filled to size, but *valid_bytes is the number of
+ * leading bytes that came from the ring, always whole 16-bit stereo frames.
+ * Zero-valued samples the ring supplied are valid audio. Never blocks.
+ */
+esp_err_t audio_processor_read_available(uint8_t* buffer, size_t size,
+                                         size_t* valid_bytes);
+
+/**
+ * @brief Number of reads that found another reader inside audio_processor_read()
+ *
+ * The playback ring has one consumer at a time (the A2DP callback or the HFP
+ * voice tap). A read that meets another one returns silence and is counted
+ * here; a count that keeps rising means both consumers are running.
+ */
+uint32_t audio_processor_get_read_contention_count(void);
 
 /**
  * @brief Drain any queued audio in the ring buffer and reset transient state.

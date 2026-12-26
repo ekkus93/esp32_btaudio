@@ -4,1397 +4,452 @@
 **Implementation branch:** `feature/esp-bt-audio-duplex`  
 **Target:** ESP32-WROOM-32, ESP-IDF v5.5.1  
 **Primary project:** `esp_bt_audio_source/`  
-**Rule:** Implement one task at a time. Do not combine unrelated refactors.
+**Status reconciled:** 2026-07-28  
+**Reviewed review-fix production/test head before final documentation commits:** `392894daa1b930817639da58c4ba2d590f4b8013`  
+**Last verified compile-only implementation head:** `e48341ae665781dd6da6e40c4137bfbead4d1205`
 
-## 0. Instructions for Claude Code or another implementation agent
+## Status rules
 
-Before editing:
+- `[x] Software implemented` means the source change exists and was inspected on the feature branch.
+- `[x] Focused coverage present` means a deterministic host test exists and is wired into a maintained runner.
+- Older phase host/compile results validate only their recorded older SHAs.
+- Production source changed after `e48341ae...`; fresh host CI and fresh ESP-IDF compile-only CI are required for the final documentation head.
+- `[ ] Hardware pending` means no physical-board evidence is claimed.
+- `[ ] Future` means the production capability is not implemented.
+- Do not treat a compile as runtime proof.
+- Do not create the final review-fix closeout until current-head host CI and compile-only CI pass.
 
-- [ ] Read root `CLAUDE.md` completely.
-- [ ] Read `esp_bt_audio_source/CLAUDE.md` completely.
-- [ ] Read the companion specification completely.
-- [ ] Search recent `memory.md` entries for `HFP`, `A2DP`, `I2S`, `WROOM32`, `UARTAUDIO`, and `audio engine`.
-- [ ] Do not read `memory.md` as if every old statement is current; reconcile it with source code.
-- [ ] Do not inspect or modify `archive/`.
-- [ ] Keep `main/main.c` as a clean bootstrap.
-- [ ] Put Bluetooth profile logic in `components/bt_manager`.
-- [ ] Put I2S0 TX and audio conversion logic in `components/audio_processor`.
-- [ ] Do not flash `/dev/ttyUSB0` without explicit user confirmation.
-- [ ] Use TDD or failure injection before each behavioral fix.
-- [ ] Run `idf.py build` after changing any `ESP_PLATFORM` code.
-- [ ] Do not mark a task complete because code compiles.
-- [ ] Do not add quiet fallback, silent data loss, fake success, or unbounded retries.
-- [ ] Update `memory.md` after every meaningful completed phase using an actual UTC timestamp.
-- [ ] Ensure every assistant-created document referenced in a handoff exists at the exact repository path.
+## Authoritative maintained evidence
 
-Recommended commit pattern:
+All referenced assistant-created files below exist at the exact repository paths:
 
-```text
-docs(duplex): add implementation baseline measurements
-feat(hfp): FD-03 add HFP AG profile lifecycle
-feat(audio): FD-05 add bounded HFP microphone ring
-feat(i2s): FD-06 add I2S0 microphone output
-feat(duplex): FD-09 add explicit A2DP/HFP policy
-feat(hfp): FD-11 add mSBC support
-fix(duplex): FD-12 harden failure and shutdown paths
-test(duplex): FD-13 complete hardware/resource acceptance
-```
+- `esp_bt_audio_source/docs/ESP_BT_AUDIO_FULL_DUPLEX_PROGRESS_2026-07-27.md`
+- `esp_bt_audio_source/docs/ESP_BT_AUDIO_FULL_DUPLEX_FD09_CLOSEOUT_2026-07-28.md`
+- `esp_bt_audio_source/docs/ESP_BT_AUDIO_FULL_DUPLEX_FD10_CLOSEOUT_2026-07-28.md`
+- `esp_bt_audio_source/docs/ESP_BT_AUDIO_FULL_DUPLEX_FD11_CLOSEOUT_2026-07-28.md`
+- `esp_bt_audio_source/docs/ESP_BT_AUDIO_FULL_DUPLEX_FD12_CLOSEOUT_2026-07-28.md`
+- `esp_bt_audio_source/docs/ESP_BT_AUDIO_FULL_DUPLEX_FD13_CLOSEOUT_2026-07-28.md`
+- `esp_bt_audio_source/docs/ESP_BT_AUDIO_FULL_DUPLEX_FD16_CLOSEOUT_2026-07-28.md`
+- `esp_bt_audio_source/docs/ESP_BT_AUDIO_FULL_DUPLEX_REVIEW_FIX_TODO_2026-07-28.md`
+- `esp_bt_audio_source/docs/ESP_BT_AUDIO_HFP_CALLBACK_RESOURCE_BUDGET_2026-07-28.md`
 
-Do not use one large commit for the entire implementation.
+Do not reference any generated review, response, template, or closeout file unless it is committed at the exact named path.
 
 ---
 
-# Phase 0 — Baseline, branch integrity, and resource measurements
+# Non-negotiable rules
 
-## FD-00 — Confirm branch and clean scope [P0]
-
-### Required work
-
-- [x] Confirm the current branch is `feature/esp-bt-audio-duplex`.
-- [x] Record its base commit and current head in the implementation notes.
-- [x] Confirm no unrelated local changes will be included.
-- [x] Confirm both documentation files exist:
-  - [x] `esp_bt_audio_source/docs/ESP_BT_AUDIO_FULL_DUPLEX_SPEC_2026-07-27.md`
-  - [x] `esp_bt_audio_source/docs/ESP_BT_AUDIO_FULL_DUPLEX_TODO_2026-07-27.md`
-- [x] Run the existing main-layering check.
-- [x] Do not touch `esp_i2s_source` during this feature unless a separately approved integration task is created.
-
-### Acceptance
-
-- [x] Branch and baseline are written into `memory.md`.
-- [x] No unrelated source or generated files are staged.
-
-## FD-01 — Capture the pre-HFP build and runtime baseline [P0]
-
-### Files/results
-
-- `esp_bt_audio_source/sdkconfig`
-- `esp_bt_audio_source/partitions.csv`
-- build output from `idf.py size` and `idf.py size-components`
-- runtime status and memory logs from existing firmware
-
-### Required work
-
-- [x] Build the unmodified branch using ESP-IDF v5.5.1.
-- [x] Record application binary size.
-- [x] Record application partition size and free bytes.
-- [ ] Record component-level flash/DRAM contributions.
-- [ ] Record free internal heap after boot.
-- [ ] Record minimum-ever free heap after normal A2DP streaming.
-- [ ] Record largest internal free block.
-- [ ] Record stack high-water marks for existing Bluetooth and audio tasks.
-- [ ] Record A2DP underrun/drop counters during a 10-minute existing-path test.
-- [x] Save measurements in `memory.md`; do not commit raw scratch logs unless intentionally converted into a maintained test artifact.
-
-### Commands
-
-```bash
-. $HOME/esp/v5.5.1/esp-idf/export.sh
-cd esp_bt_audio_source
-idf.py build
-idf.py size
-idf.py size-components
-```
-
-### Acceptance
-
-- [x] Existing host suite passes.
-- [x] Existing device application builds.
-- [ ] Baseline numbers are available for before/after comparison.
+- [x] Work directly on `feature/esp-bt-audio-duplex`.
+- [x] Do not create a helper branch or PR without explicit instruction.
+- [x] Keep `main/main.c` as a clean bootstrap.
+- [x] Keep Bluetooth profile, HFP, SCO, state, and policy under `components/bt_manager`.
+- [x] Keep I2S0 TX and voice conversion under `components/audio_processor`.
+- [x] Route command behavior through public manager APIs.
+- [x] Reject quiet fallback, silent data loss, fabricated status, fake success, and unbounded retry.
+- [x] Keep the incoming HFP callback allocation-free, nonblocking, direct-I2S-free, and per-frame-log-free.
+- [x] Make rejected data and failed diagnostics visible through exact errors, stable records, counters, or fault/quarantine state.
+- [x] Do not claim HFP downlink playback before FD-18 and FD-19.
+- [x] Do not flash hardware without explicit user approval.
+- [x] No hardware was flashed during the software or review-fix work recorded here.
 
 ---
 
-# Phase 1 — Kconfig and link-time feasibility
+# Current phase matrix
 
-## FD-02 — Enable HFP AG/HCI configuration without opening audio [P0]
-
-### Files
-
-- `esp_bt_audio_source/sdkconfig.defaults`
-- `esp_bt_audio_source/sdkconfig`
-- relevant test `sdkconfig.defaults` files
-- possibly `esp_bt_audio_source/Kconfig.projbuild`
-
-### Required work
-
-- [x] Verify exact ESP-IDF v5.5.1 symbols in the installed source tree.
-- [x] Enable HFP.
-- [x] Enable Audio Gateway role.
-- [x] Disable Hands-Free client role.
-- [x] Select HCI SCO data path.
-- [x] Set maximum synchronous BR/EDR connections to one.
-- [x] Start with WBS/mSBC disabled.
-- [x] Keep BLE disabled and preserve existing BLE-memory release behavior.
-- [x] Review the entire generated Bluetooth Kconfig diff.
-- [x] Do not initialize HFP APIs yet in this task.
-
-Expected intent:
-
-```text
-CONFIG_BT_HFP_ENABLE=y
-CONFIG_BT_HFP_AG_ENABLE=y
-CONFIG_BT_HFP_CLIENT_ENABLE=n
-CONFIG_BT_HFP_AUDIO_DATA_PATH_HCI=y
-CONFIG_BT_HFP_AUDIO_DATA_PATH_PCM=n
-CONFIG_BT_HFP_WBS_ENABLE=n
-CONFIG_BTDM_CTRL_BR_EDR_MAX_SYNC_CONN=1
-CONFIG_BTDM_CTRL_BR_EDR_SCO_DATA_PATH_HCI=y
-CONFIG_BTDM_CTRL_BR_EDR_SCO_DATA_PATH_PCM=n
-```
-
-### Tests
-
-- [x] Clean `idf.py build` passes.
-- [x] Existing host tests pass after mock/config updates.
-- [x] Existing A2DP symbols remain enabled.
-- [x] No HFP audio is opened at runtime.
-
-### Measurements
-
-- [x] Record binary-size increase.
-- [x] Record static DRAM increase.
-- [x] Confirm at least 256 KiB app-partition headroom remains.
-
-### Stop condition
-
-If the link-time configuration alone violates the flash margin or prevents existing A2DP from building, stop and document the exact component-size delta before continuing.
+| Phase | Current classification | Remaining gate |
+|---|---|---|
+| FD-00 through FD-07 | Software complete; older phase validation recorded | Real profile/SLC hardware behavior |
+| FD-08 | Software and review accounting hardening complete | Fresh CI/compile and physical I2S0 validation |
+| FD-09 | Software, overlap hardening, and registration publication complete | Fresh CI/compile and callback measurements |
+| FD-10 | Software complete at prior phase baseline | Fresh CI and real SCO timing/start-stop behavior |
+| FD-11 | Software plus status-unavailable transport hardening complete | Fresh command CI |
+| FD-12 | Software complete at prior phase baseline | Physical UART validation |
+| FD-13 | Software plus lock-independent health diagnostics complete | Fresh CI and target resource measurements |
+| FD-14 | Hardware pending | I2S0 GPIO/wire-format acceptance |
+| FD-15 | Hardware pending | Real HFP SLC/SCO with earbuds |
+| FD-16 | Software plus `conn_hdl` identity and atomic base-state commit complete | Fresh CI/compile |
+| FD-17 | Hardware pending | Simultaneous A2DP playback and HFP microphone |
+| FD-18 | Implemented (`hfp_downlink.c`); host tests and one hardware run against a Linux HFP peer | A2DP-timing check, earbud validation |
+| FD-19 | Implemented for CVSD (`bt_hfp_downlink.c`); hardware run against a Linux HFP peer | Codec-transition tests (with mSBC), earbud validation |
+| FD-20 | Both directions carried at once on hardware against a Linux HFP peer | Earbuds, AUTO transitions, all playback sources |
+| FD-21 | Future and hardware pending | WBS/mSBC support |
+| FD-22 through FD-24 | Partial | Complete failure/recovery/race matrix |
+| FD-25 | In progress | Current-head host and compile-only workflows |
+| FD-26 | Hardware pending | Runtime resource matrix |
+| FD-27 | Hardware pending | Functional matrix and soak |
+| FD-28 | Partial | Final user/runtime documentation after hardware results |
+| FD-29 | Software review complete; validation pending | CI, compile, then review-fix closeout |
 
 ---
 
-# Phase 2 — Pure data structures, converters, and state logic
+# FD-00 through FD-07 — Foundation and HFP SLC
 
-## FD-03 — Add authoritative duplex types and state snapshot [P0]
+## Software implemented
 
-### Files
+- [x] Branch, layering, configuration, and single-sync-connection controls.
+- [x] HFP AG/HCI profile lifecycle with bounded waits and rollback.
+- [x] Authoritative peer/generation-bound duplex state.
+- [x] Generation-aware bounded SPSC PCM ring.
+- [x] CVSD conversion and stereo-to-mono helpers.
+- [x] Generation-bound HFP SLC connect/disconnect operations.
+- [x] Exact accepted-versus-completed command semantics.
+- [x] Unsafe teardown refusal and quarantine behavior.
 
-- `components/bt_manager/include/bt_duplex_state.h`
-- `components/bt_manager/include/bt_duplex_state_internal.h`
-- `components/bt_manager/bt_duplex_state_core.c`
-- `components/bt_manager/bt_duplex_state_profile.c`
-- `components/bt_manager/bt_duplex_state_transitions.c`
-- `components/bt_manager/bt_duplex_state_strings.c`
-- `components/bt_manager/include/bt_manager.h`
-- host tests
+## Hardware pending
 
-### Required types
-
-Implement typed states equivalent to:
-
-```c
-typedef enum {
-    BT_DUPLEX_MODE_DISABLED = 0,
-    BT_DUPLEX_MODE_A2DP_PLUS_HFP_MIC,
-    BT_DUPLEX_MODE_HFP_FULL_DUPLEX,
-    BT_DUPLEX_MODE_AUTO,
-} bt_duplex_mode_t;
-
-typedef enum {
-    BT_HFP_PROFILE_UNINITIALIZED = 0,
-    BT_HFP_PROFILE_DISCONNECTED,
-    BT_HFP_PROFILE_CONNECTING,
-    BT_HFP_PROFILE_SLC_CONNECTED,
-    BT_HFP_PROFILE_DISCONNECTING,
-    BT_HFP_PROFILE_FAULTED,
-} bt_hfp_profile_state_t;
-
-typedef enum {
-    BT_HFP_AUDIO_DISCONNECTED = 0,
-    BT_HFP_AUDIO_CONNECTING,
-    BT_HFP_AUDIO_CONNECTED_CVSD,
-    BT_HFP_AUDIO_CONNECTED_MSBC,
-    BT_HFP_AUDIO_DISCONNECTING,
-    BT_HFP_AUDIO_FAULTED,
-} bt_hfp_audio_state_t;
-
-typedef enum {
-    BT_AUDIO_HEALTH_OK = 0,
-    BT_AUDIO_HEALTH_DEGRADED,
-    BT_AUDIO_HEALTH_FAULTED,
-    BT_AUDIO_HEALTH_QUARANTINED,
-} bt_audio_health_t;
-```
-
-Create one thread-safe snapshot containing:
-
-- [x] Peer address and validity flag.
-- [x] Session generation ID.
-- [x] Requested duplex mode.
-- [x] Effective duplex mode.
-- [x] A2DP connection/audio state.
-- [x] HFP profile state.
-- [x] HFP audio state.
-- [x] Negotiated codec.
-- [x] I2S output state.
-- [x] Health state.
-- [x] Last error.
-- [x] Counters required by the spec.
-
-### Synchronization
-
-- [x] Use one documented lock or validated sequence counter for snapshot copies.
-- [x] Protect all 64-bit counters on the 32-bit ESP32.
-- [x] Never invoke external callbacks while holding the state lock.
-- [x] Do not use `volatile` as synchronization.
-
-### Host tests
-
-- [x] Initial state is deterministic.
-- [x] Legal transitions succeed.
-- [x] Illegal transitions return `ESP_ERR_INVALID_STATE`.
-- [x] Same-peer enforcement works.
-- [x] Stale generation events are ignored and counted.
-- [x] Snapshot fields cannot be observed partially updated.
-- [x] Mode strings and event strings are stable and exhaustive.
-
-### Validation
-
-- [x] Focused state suite: 13 tests pass under AddressSanitizer and UndefinedBehaviorSanitizer.
-- [x] Strict host CI run 573 passes.
-- [x] ESP-IDF v5.5.1 device-build run 474 passes.
-- [x] No hardware was flashed.
-
-## FD-04 — Add reusable bounded SPSC PCM ring [P0]
-
-### Placement
-
-Prefer a new audio-owned pure module if the existing playback ring cannot be reused without violating ownership:
-
-```text
-components/audio_processor/hfp_pcm_ring.c
-components/audio_processor/include/hfp_pcm_ring.h
-```
-
-### Required semantics
-
-- [x] Fixed-capacity storage.
-- [x] No allocation after initialization.
-- [x] Single producer and single consumer.
-- [x] Whole-frame all-or-nothing write API.
-- [x] No overwrite of unread bytes.
-- [x] Nonblocking read/write.
-- [x] Wraparound-safe copies.
-- [x] Current, capacity, peak, total read/write, overflow, and underflow counters.
-- [x] Explicit reset that requires the caller to prove producers/consumers are stopped or generation-isolated.
-
-Suggested API:
-
-```c
-typedef struct hfp_pcm_ring hfp_pcm_ring_t;
-
-esp_err_t hfp_pcm_ring_init(hfp_pcm_ring_t *ring,
-                            uint8_t *storage,
-                            size_t capacity);
-
-bool hfp_pcm_ring_write_frame(hfp_pcm_ring_t *ring,
-                              const void *src,
-                              size_t frame_bytes);
-
-size_t hfp_pcm_ring_read(hfp_pcm_ring_t *ring,
-                         void *dst,
-                         size_t requested_bytes);
-
-void hfp_pcm_ring_reset(hfp_pcm_ring_t *ring);
-```
-
-Reference all-or-nothing pattern:
-
-```c
-bool hfp_pcm_ring_write_frame(hfp_pcm_ring_t *rb,
-                              const void *src,
-                              size_t len)
-{
-    if (!rb || !src || len == 0 || len > rb->capacity) {
-        return false;
-    }
-
-    portENTER_CRITICAL(&rb->mux);
-    if ((rb->capacity - rb->used) < len) {
-        rb->overflow_frames++;
-        rb->overflow_bytes += len;
-        portEXIT_CRITICAL(&rb->mux);
-        return false;
-    }
-
-    size_t first = MIN(len, rb->capacity - rb->head);
-    memcpy(rb->storage + rb->head, src, first);
-    memcpy(rb->storage, (const uint8_t *)src + first, len - first);
-    rb->head = (rb->head + len) % rb->capacity;
-    rb->used += len;
-    rb->total_written += len;
-    if (rb->used > rb->peak_used) rb->peak_used = rb->used;
-    portEXIT_CRITICAL(&rb->mux);
-    return true;
-}
-```
-
-Adapt counter protection for 64-bit correctness; do not copy this blindly if it creates long critical sections.
-
-### Host tests
-
-- [x] Initialize/invalid arguments.
-- [x] Simple write/read.
-- [x] Exact-full state.
-- [x] Wraparound write/read.
-- [x] Whole-frame rejection when insufficient space exists.
-- [x] No partial frame is visible after rejection.
-- [x] Peak and totals are correct.
-- [x] Reset behavior is correct.
-- [x] Producer/consumer stress test.
-- [x] Sanitizer/Valgrind clean where supported.
-
-### Validation
-
-- [x] Focused ring suite: 8 tests pass under AddressSanitizer and UndefinedBehaviorSanitizer.
-- [x] Includes a 50,000-frame producer/consumer order-preservation stress test.
-- [x] Strict host CI run 605 passes.
-- [x] ESP-IDF v5.5.1 device-build run 505 passes.
-- [x] No hardware was flashed.
-
-## FD-05 — Add voice PCM conversion helpers [P0]
-
-### Files
-
-```text
-components/audio_processor/hfp_voice_convert.c
-components/audio_processor/include/hfp_voice_convert.h
-```
-
-### Required helpers
-
-- [x] CVSD PCM 8 kHz to I2S PCM 16 kHz using sample duplication.
-- [x] Stereo signed PCM to mono using saturating arithmetic.
-- [x] Stateful canonical-rate to 8 kHz conversion.
-- [x] Stateful canonical-rate to 16 kHz conversion.
-- [x] Chunk-boundary continuity.
-- [x] Explicit reset on session/codec generation changes.
-
-Reference CVSD upsample helper:
-
-```c
-size_t hfp_cvsd_8k_to_16k(const int16_t *src,
-                          size_t src_samples,
-                          int16_t *dst,
-                          size_t dst_capacity_samples)
-{
-    if (!src || !dst || dst_capacity_samples < src_samples * 2U) {
-        return 0;
-    }
-
-    for (size_t i = 0; i < src_samples; ++i) {
-        dst[2U * i] = src[i];
-        dst[2U * i + 1U] = src[i];
-    }
-    return src_samples * 2U;
-}
-```
-
-Reference saturating downmix intent:
-
-```c
-static int16_t stereo_to_mono(int16_t left, int16_t right)
-{
-    int32_t sum = (int32_t)left + (int32_t)right;
-    return (int16_t)(sum / 2);
-}
-```
-
-If source samples are wider than 16 bits, perform explicit scaling and saturation before narrowing.
-
-### Host tests
-
-- [x] Empty/invalid input.
-- [x] Exact sample duplication.
-- [x] Positive/negative extremes.
-- [x] Stereo cancellation and saturation cases.
-- [x] Resampler phase continuity over arbitrary chunk boundaries.
-- [x] Output count never exceeds capacity.
-- [x] Reset removes previous-session phase.
-
-### Validation
-
-- [x] Focused conversion suite: 11 tests pass under AddressSanitizer and UndefinedBehaviorSanitizer.
-- [x] Strict host CI run 621 passes.
-- [x] ESP-IDF v5.5.1 device-build run 520 passes.
-- [x] No hardware was flashed.
+- [ ] Confirm HFP AG profile events on a real target.
+- [ ] Confirm SLC connect/disconnect, reject, timeout, reconnect, and earbud power-cycle behavior.
+- [ ] Capture baseline heap, largest block, and task stack measurements.
 
 ---
 
-# Phase 3 — HFP AG profile lifecycle without SCO data flow
+# FD-08 — I2S0 microphone output
 
-## FD-06 — Add HFP AG profile module [P0]
+## Software implemented
 
-### Files
+- [x] Validate port, pins, collisions, and unsupported configurations; never silently substitute defaults.
+- [x] Configure GPIO32 BCLK, GPIO33 WS/LRCLK, and GPIO27 DOUT for 16 kHz signed 16-bit mono Philips I2S.
+- [x] Allocate bounded ring/writer resources before runtime.
+- [x] Use one cooperatively stopped writer task.
+- [x] Roll back partial initialization in reverse order.
+- [x] Quarantine incomplete stop/cleanup rather than deleting a live task.
+- [x] Count ring overflow/underflow, inserted silence, short writes, lost bytes, timeout, and quarantine.
+- [x] Keep ring consumption, zero-fill, bounded I2S write, and accounting in one writer critical section.
+- [x] Do not consume PCM or manufacture uncounted silence when the accounting lock cannot be acquired.
+- [x] Require a finite nonzero I2S write timeout; current default is 20 ms.
 
-```text
-components/bt_manager/bt_hfp_ag_lifecycle.c
-components/bt_manager/bt_hfp_ag_events.c
-components/bt_manager/include/bt_hfp_ag.h
-components/bt_manager/include/bt_hfp_ag_internal.h
-components/bt_manager/CMakeLists.txt
-components/bt_manager/bt_manager.c
-```
+## Validation pending
 
-### Required work
-
-- [x] Initialize HFP AG after Bluedroid is enabled and existing Bluetooth core initialization is ready.
-- [x] Register the HFP AG event callback.
-- [x] Deinitialize in reverse order.
-- [x] Propagate initialization failure to `bt_manager_init()`.
-- [x] Add complete rollback when HFP initialization fails after A2DP setup.
-- [x] Do not report Bluetooth manager ready if required HFP initialization failed while full-duplex support is enabled.
-- [x] Keep HFP audio disconnected by default.
-- [x] Correlate profile events with the active peer address and generation.
-
-Conceptual initialization sequence; verify exact ESP-IDF v5.5.1 signatures:
-
-```c
-esp_err_t bt_hfp_ag_profile_init(void)
-{
-    esp_err_t err = esp_hf_ag_register_callback(bt_hfp_ag_event_cb);
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    err = esp_hf_ag_init();
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    return ESP_OK;
-}
-```
-
-### HFP event handling
-
-Handle and test at least:
-
-- [x] Profile init/deinit complete.
-- [x] Service-level connection state.
-- [x] Audio-link state.
-- [x] Codec negotiation/WBS events.
-- [x] Volume events.
-- [x] Unknown AT command events without crashing.
-- [x] Remote disconnect.
-- [x] Events for the wrong address.
-- Operation-generation rejection is implemented in FD-07, where connect/disconnect requests own the generation token; the ESP-IDF HFP callback itself carries only peer and state.
-
-### Host/device tests
-
-- [x] Callback registration failure rolls back.
-- [x] HFP init failure rolls back.
-- [x] Repeated init returns deterministic state/error.
-- [x] Deinit while disconnected succeeds.
-- [x] Deinit failure remains visible.
-- [x] Wrong-peer events are ignored and counted.
-- [x] Existing A2DP tests remain green.
-
-### Validation
-
-- [x] HFP AG lifecycle/event suite passes under AddressSanitizer and UndefinedBehaviorSanitizer.
-- [x] Manager profile-init/rollback suite passes under AddressSanitizer and UndefinedBehaviorSanitizer.
-- [x] Strict host CI run 679 passes, including changed-Python lint, Python unit tests, and full CTest.
-- [x] ESP-IDF v5.5.1 device-build run 574 passes.
-- [x] HFP audio remains disconnected by default; no SCO data callbacks are registered in this phase.
-- [x] No hardware was flashed. On-device profile-event confirmation remains hardware-gated.
-
-## FD-07 — Add HFP connect/disconnect public APIs [P0]
-
-### Files
-
-```text
-components/bt_manager/bt_hfp_connection.c
-components/bt_manager/include/bt_hfp_connection.h
-components/bt_manager/include/bt_manager.h
-components/bt_manager/bt_hfp_ag_events.c
-components/bt_manager/bt_hfp_ag_lifecycle.c
-components/bt_manager/bt_duplex_state_events.c
-components/bt_manager/CMakeLists.txt
-```
-
-### Public API
-
-Implemented public API:
-
-```c
-esp_err_t bt_hfp_connect(const char *mac);
-esp_err_t bt_hfp_disconnect(void);
-esp_err_t bt_duplex_get_snapshot(bt_duplex_snapshot_t *out);
-```
-
-### Required work
-
-- [x] Parse and validate the Bluetooth address using existing helpers.
-- [x] Require the HFP peer to match the active A2DP/ACL peer.
-- [x] Reject a second remote peer.
-- [x] Use the existing BtAppTask/event-dispatch ownership model where required.
-- [x] Do not call profile APIs from arbitrary command task context if the existing architecture requires dispatch.
-- [x] Separate accepted operation from confirmed completion.
-- [x] Bind each accepted connect/disconnect operation to the active session generation.
-- [x] Reject and count completion/events associated with a stale operation generation.
-- [x] Add bounded connect/disconnect watchdogs.
-- [x] Do not start SCO in this task.
-
-### Tests
-
-- [x] Invalid MAC.
-- [x] Manager not initialized.
-- [x] Same peer accepted.
-- [x] Different peer rejected.
-- [x] Already connected is idempotent or specifically reported.
-- [x] Connect API immediate failure is returned.
-- [x] Remote rejection is delivered asynchronously as failure event.
-- [x] Late same-peer completion/event for an old generation is ignored and counted.
-- [x] Timeout does not fabricate disconnected state.
-
-### Validation
-
-- [x] Focused HFP SLC operation suite passes under AddressSanitizer and UndefinedBehaviorSanitizer.
-- [x] Public HFP connect/disconnect declarations are exported through `bt_manager.h`.
-- [x] FD-07 timer, semaphore, and mutex cleanup is chained to the verified post-Bluedroid HFP cleanup boundary.
-- [x] Strict host CI run 721 passes all focused sanitizer suites, changed-Python lint, Python unit tests, and full CTest.
-- [x] ESP-IDF v5.5.1 device-build run 615 passes.
-- [x] HFP audio/SCO is never started by FD-07.
-- [x] No hardware was flashed. Real WROOM32 SLC event confirmation remains hardware-gated.
+- [ ] Pass final HFP I2S output host tests.
+- [ ] Pass current-head ESP-IDF compile-only build.
+- [ ] Verify clocks and PCM electrically on GPIO32/33/27.
+- [ ] Verify receiver mono-slot interpretation and microphone intelligibility.
+- [ ] Verify I2S0 does not disturb I2S1, UART2, or A2DP.
+- [ ] Measure writer stack, heap, ring, underflow, timeout, and stop behavior.
 
 ---
 
-# Phase 4 — I2S0 microphone output and CVSD data flow
+# FD-09 — HFP incoming HCI callback and CVSD routing
 
-## FD-08 — Add I2S0 TX output component [P0]
+## Software implemented
 
-### Files
+- [x] Register the ESP-IDF incoming HCI callback only after AG profile readiness.
+- [x] Publish callback registration through an atomic `UNREGISTERED` → `REGISTERING` → `REGISTERED` state machine.
+- [x] Eliminate the former lower-success/post-registration-mutex-reacquire bookkeeping failure.
+- [x] Reject reentrant or concurrent registration while publication is pending; never call the lower API twice.
+- [x] On lower registration failure, record the exact error, increment failure count, and return to retryable `UNREGISTERED` state.
+- [x] Bind accepted PCM to peer, generation, synchronous handle, codec, SLC, and running I2S state.
+- [x] Reject null, zero, odd, oversize, inactive, stale, bad-frame, capacity, ring, and unsupported-codec input visibly.
+- [x] Use alignment-safe bounded copy and fixed-size conversion arrays.
+- [x] Push one whole converted frame to the generation-bound ring.
+- [x] Release each non-null ESP-IDF-owned buffer exactly once.
+- [x] Reject mSBC visibly until FD-21. (FD-21 landed 2026-12-25: mSBC is now decoded; see FD-21.)
+- [x] Use a nonblocking overlap gate and saturating overlap counter.
+- [x] Keep ordinary callback counters single-writer.
+- [x] Expose overlap through `HFP STATS`.
+- [x] Enforce 720 bytes of fixed callback audio arrays under a 1024-byte compile-time ceiling.
+- [x] Maintain process-lifetime callback maximum and over-budget diagnostics.
 
-```text
-components/audio_processor/hfp_i2s_output.c
-components/audio_processor/include/hfp_i2s_output.h
-components/audio_processor/CMakeLists.txt
-components/audio_processor/Kconfig.projbuild
-```
+## Focused coverage present
 
-### Kconfig defaults
+- [x] Registration success, idempotence, lower failure, exact error, and failure count.
+- [x] Reentrant registration is rejected until successful publication completes.
+- [x] Callback overlap rejection and exact accounting.
+- [x] Invalid/stale/bad/unsupported/ring-rejected frame paths.
+- [x] Callback timing and lifetime metrics.
 
-```text
-CONFIG_HFP_I2S_PORT=0
-CONFIG_HFP_I2S_BCLK_GPIO=32
-CONFIG_HFP_I2S_WS_GPIO=33
-CONFIG_HFP_I2S_DOUT_GPIO=27
-CONFIG_HFP_I2S_SAMPLE_RATE=16000
-CONFIG_HFP_I2S_RING_BYTES=4096
-```
+## Validation pending
 
-- [ ] Validate port and pins at startup.
-- [ ] Reject GPIO conflicts with existing I2S1 and UART2 defaults.
-- [ ] Reject input-only or flash-connected pins.
-- [ ] Warn or reject boot-strapping pins according to explicit policy.
-- [ ] Do not silently replace invalid configured pins with defaults.
-
-### I2S configuration intent
-
-```c
-i2s_chan_config_t chan_cfg =
-    I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-
-chan_cfg.dma_desc_num = CONFIG_HFP_I2S_DMA_DESC_NUM;
-chan_cfg.dma_frame_num = CONFIG_HFP_I2S_DMA_FRAME_NUM;
-chan_cfg.auto_clear = true;
-
-i2s_std_config_t std_cfg = {
-    .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(16000),
-    .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(
-        I2S_DATA_BIT_WIDTH_16BIT,
-        I2S_SLOT_MODE_MONO),
-    .gpio_cfg = {
-        .mclk = I2S_GPIO_UNUSED,
-        .bclk = GPIO_NUM_32,
-        .ws = GPIO_NUM_33,
-        .dout = GPIO_NUM_27,
-        .din = I2S_GPIO_UNUSED,
-        .invert_flags = {
-            .mclk_inv = false,
-            .bclk_inv = false,
-            .ws_inv = false,
-        },
-    },
-};
-```
-
-Verify mono slot mask and wire behavior using the installed driver and logic analyzer. Do not assume the receiver interprets mono exactly as the host tests do.
-
-### Lifecycle
-
-- [ ] Allocate ring and conversion scratch storage during init/start.
-- [ ] Create one writer task.
-- [ ] Enable I2S only after complete initialization.
-- [ ] Roll back channel/task/buffer failures completely.
-- [ ] Stop writer cooperatively.
-- [ ] Wait for explicit stopped confirmation.
-- [ ] On stop timeout, return `ESP_ERR_TIMEOUT` and quarantine the component.
-- [ ] Never externally delete a live task as a normal shutdown shortcut.
-
-### Writer loop pattern
-
-```c
-for (;;) {
-    if (stop_requested()) {
-        break;
-    }
-
-    size_t samples = hfp_pcm_ring_read(&s_ring,
-                                       local_pcm,
-                                       ARRAY_SIZE(local_pcm) * sizeof(local_pcm[0]))
-                     / sizeof(local_pcm[0]);
-
-    if (samples == 0) {
-        memset(local_pcm, 0, sizeof(local_pcm));
-        samples = ARRAY_SIZE(local_pcm);
-        stats_record_silence(samples);
-    }
-
-    size_t bytes_written = 0;
-    esp_err_t err = i2s_channel_write(s_tx,
-                                      local_pcm,
-                                      samples * sizeof(local_pcm[0]),
-                                      &bytes_written,
-                                      pdMS_TO_TICKS(HFP_I2S_WRITE_TIMEOUT_MS));
-    if (err != ESP_OK || bytes_written != samples * sizeof(local_pcm[0])) {
-        record_i2s_failure(err, bytes_written);
-        if (failure_threshold_reached()) {
-            enter_faulted_state(err);
-            break;
-        }
-    }
-}
-```
-
-This is an ownership pattern, not permission to hide sustained underflow with silence. Every inserted silence interval must be counted and threshold-reported.
-
-### Host tests
-
-- [ ] Invalid config.
-- [ ] Ring allocation failure.
-- [ ] Channel allocation failure.
-- [ ] Mode-init failure.
-- [ ] Task-create failure.
-- [ ] Channel-enable failure.
-- [ ] Full rollback after each injected failure.
-- [ ] Start/stop idempotence.
-- [ ] Stop timeout -> quarantined.
-- [ ] Session generation rejects stale pushes.
-- [ ] CVSD data is duplicated to 16 kHz correctly.
-- [ ] No partial callback frame is accepted.
-
-### Device build
-
-- [ ] Run `idf.py build` immediately after ESP driver code is added.
-
-## FD-09 — Add HFP HCI incoming callback and CVSD routing [P0]
-
-### Files
-
-```text
-components/bt_manager/bt_hfp_audio.c
-components/bt_manager/include/bt_hfp_audio.h
-components/bt_manager/bt_hfp_ag.c
-```
-
-### Required work
-
-- [ ] Register HFP incoming/outgoing audio callbacks only in valid profile/audio states.
-- [ ] Incoming callback validates pointer, size, peer/session, and active codec.
-- [ ] Incoming callback performs no allocation.
-- [ ] Incoming callback performs no blocking wait.
-- [ ] Incoming callback performs no I2S calls.
-- [ ] Incoming callback copies one whole PCM frame into the I2S output ring.
-- [ ] Ring-full rejection increments frame and byte counters.
-- [ ] Callback timing is measured without per-frame logs.
-- [ ] CVSD is the only accepted codec in this phase.
-- [ ] Unexpected mSBC state is rejected visibly until Phase 8.
-
-Reference pattern:
-
-```c
-static void hfp_incoming_cb(const uint8_t *data, uint32_t bytes)
-{
-    int64_t start_us = esp_timer_get_time();
-
-    if (!data || bytes == 0 || (bytes % sizeof(int16_t)) != 0) {
-        duplex_stats_record_invalid_incoming(bytes);
-        return;
-    }
-
-    bt_duplex_fast_state_t fast = bt_duplex_fast_state_snapshot();
-    if (!fast.audio_active || fast.codec != BT_HFP_CODEC_CVSD) {
-        duplex_stats_record_unexpected_incoming(bytes);
-        return;
-    }
-
-    bool accepted = hfp_i2s_out_push_cvsd(
-        (const int16_t *)data,
-        bytes / sizeof(int16_t),
-        fast.session_id);
-
-    if (!accepted) {
-        duplex_stats_record_incoming_drop(bytes);
-    }
-
-    duplex_stats_record_callback_time(esp_timer_get_time() - start_us);
-}
-```
-
-Make alignment-safe copies if the ESP-IDF callback does not guarantee `int16_t` alignment.
-
-### Tests
-
-- [ ] Null/zero/odd-byte input.
-- [ ] Inactive session.
-- [ ] Wrong codec.
-- [ ] Stale session.
-- [ ] Ring full.
-- [ ] Valid frame accepted.
-- [ ] No allocation function is reachable from callback path.
-- [ ] Callback maximum-work bounds are testable.
-
-## FD-10 — Add explicit HFP audio start/stop [P0]
-
-### Public API
-
-```c
-esp_err_t bt_hfp_audio_start(void);
-esp_err_t bt_hfp_audio_stop(void);
-```
-
-### Start requirements
-
-- [ ] Duplex mode is not disabled.
-- [ ] HFP SLC is connected to the active peer.
-- [ ] No old audio generation is starting/stopping/running.
-- [ ] I2S0 output starts before requesting SCO/eSCO.
-- [ ] A new session generation is allocated.
-- [ ] Transient rings/converters reset for that generation.
-- [ ] SCO connect request immediate errors trigger I2S rollback.
-- [ ] `AUDIO START` is not reported complete until the HFP audio-connected event arrives.
-
-### Stop requirements
-
-- [ ] Reject new callback data for the old generation.
-- [ ] Request SCO/eSCO disconnect.
-- [ ] Wait bounded time for profile event or transition to explicit fault.
-- [ ] Stop I2S0 writer cooperatively.
-- [ ] Preserve counters and last error.
-- [ ] Do not clear peer identity prematurely.
-
-### Tests
-
-- [ ] Start without SLC.
-- [ ] Duplicate start.
-- [ ] I2S start failure prevents SCO request.
-- [ ] SCO request immediate failure rolls back I2S.
-- [ ] Confirmed audio-connected marks active.
-- [ ] Stop while connecting.
-- [ ] Stop while connected.
-- [ ] SCO disconnect timeout.
-- [ ] I2S stop timeout.
-- [ ] Late old-session audio-connected event ignored.
+- [ ] Pass incoming-audio sanitizer and allocation-symbol gates at the final head.
+- [ ] Pass ESP-IDF v5.5.1 compile-only validation for atomics and callback API.
+- [ ] Measure real callback cadence, p99/max duration, overlap, and stack margin.
 
 ---
 
-# Phase 5 — Commands, events, and diagnostics
+# FD-10 — HFP audio start/stop
 
-## FD-11 — Add HFP command handlers [P1]
+## Software implemented
 
-### Files
+- [x] Require enabled mode, same-peer SLC, and clean transient state.
+- [x] Rotate the audio generation.
+- [x] Start I2S before requesting SCO/eSCO.
+- [x] Require the matching completion event before claiming startup complete.
+- [x] Close callback acceptance before stopping the old generation.
+- [x] Use bounded disconnect/cleanup waits.
+- [x] Fault or quarantine incomplete cleanup rather than returning fake success.
+- [x] Preserve the primary failure while making secondary health-report failures visible.
 
-- `components/command_interface/commands.c` or current command table
-- new or existing HFP command handler file
-- command mocks/tests
+## Validation pending
 
-### Required commands
-
-```text
-HFP STATUS
-HFP CONNECT <mac>
-HFP DISCONNECT
-HFP AUDIO START
-HFP AUDIO STOP
-HFP MODE DISABLED
-HFP MODE A2DP_MIC
-HFP MODE HFP_FULL
-HFP MODE AUTO
-HFP CODEC
-HFP STATS
-HFP RESETSTATS
-```
-
-### Required work
-
-- [ ] Follow existing response conventions.
-- [ ] Route all Bluetooth work through public `bt_manager` APIs.
-- [ ] No direct ESP HFP API includes in command component.
-- [ ] Distinguish accepted from completed asynchronous operations.
-- [ ] Return exact errors.
-- [ ] Reject unknown mode strings.
-- [ ] Make `HFP STATUS` a consistent single snapshot.
-- [ ] Make `HFP RESETSTATS` explicit and safe while streaming.
-
-### Host tests
-
-- [ ] Every command valid form.
-- [ ] Every command invalid form.
-- [ ] Exact mode parsing.
-- [ ] Exact error mapping.
-- [ ] Async accepted response does not claim connected.
-- [ ] Status snapshot cannot mix generations.
-
-## FD-12 — Add HFP event contract [P1]
-
-### Events
-
-```text
-EVENT|HFP|PROFILE|<state>|<mac>|<session>
-EVENT|HFP|AUDIO|<state>|<codec>|<session>
-EVENT|HFP|MODE|<old>|<new>|<reason>|<session>
-EVENT|HFP|I2S|<state>|<error>|<session>
-EVENT|HFP|HEALTH|<severity>|<reason>|<count>|<session>
-```
-
-### Required work
-
-- [ ] Emit only on meaningful state transitions or threshold crossings.
-- [ ] Do not log one event per PCM frame.
-- [ ] Escape/sanitize string fields according to command protocol rules.
-- [ ] Include stable reason strings, not raw enum integers.
-- [ ] Include session generation.
-- [ ] Avoid duplicate transition events.
-- [ ] Test UART0 and UART2 event delivery according to existing broadcast rules.
-
-## FD-13 — Add memory, timing, and stack diagnostics [P1]
-
-### Required work
-
-- [ ] Capture free internal heap.
-- [ ] Capture minimum-ever free heap.
-- [ ] Capture largest internal free block.
-- [ ] Capture HFP/I2S task stack high-water marks.
-- [ ] Capture callback current/max and threshold counts.
-- [ ] Capture firmware size in validation notes.
-- [ ] Add diagnostics to `HFP STATS` or a stable status command.
-- [ ] Do not reset minimum-ever heap or historical counters implicitly.
-
-Reference snapshot helper:
-
-```c
-snapshot.free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-snapshot.largest_internal = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
-snapshot.minimum_free = esp_get_minimum_free_heap_size();
-```
+- [ ] Pass final audio-control sanitizer tests.
+- [ ] Validate real SCO request/event timing and repeated start/stop behavior.
 
 ---
 
-# Phase 6 — CVSD hardware bring-up
+# FD-11 — HFP commands
 
-## FD-14 — Validate GPIO32/33/27 I2S0 output [P0 hardware gate]
+## Software implemented
 
-### Prerequisites
+- [x] `STATUS`, `CONNECT`, `DISCONNECT`, `AUDIO START`, `AUDIO STOP`, `MODE`, `CODEC`, `STATS`, and `RESETSTATS`.
+- [x] Exact mode parsing for `DISABLED`, `A2DP_MIC`, `HFP_FULL`, and `AUTO`.
+- [x] Consistent status snapshots and baseline-relative statistics reset.
+- [x] Exact backend errors and explicit accepted-versus-completed semantics.
+- [x] When lower audio start/stop succeeds but status retrieval fails, emit `AUDIO_STATUS_UNAVAILABLE`, `LOWER_OPERATION=SUCCEEDED`, and the exact status error.
+- [x] Do not fabricate status fields.
+- [x] Propagate command/UART transport failure from the status-unavailable response.
 
-- [ ] Obtain explicit user approval before flashing.
-- [ ] Connect common ground.
-- [ ] Connect GPIO32 BCLK.
-- [ ] Connect GPIO33 WS/LRCLK.
-- [ ] Connect GPIO27 DOUT.
-- [ ] Configure receiver as 16 kHz, 16-bit mono Philips I2S slave.
+## Validation pending
 
-### Tests
+- [ ] Pass the final HFP command suite, including forced UART write failure.
 
-- [ ] Verify BCLK frequency and duty cycle.
-- [ ] Verify WS/LRCLK is 16 kHz.
-- [ ] Verify DOUT changes with microphone input.
-- [ ] Confirm no output appears on the existing I2S1 pins due to accidental reconfiguration.
-- [ ] Confirm I2S0 uses default clock source and does not disturb I2S1 APLL.
-- [ ] Capture received PCM and verify intelligible microphone audio.
+---
+
+# FD-12 — Event contract
+
+## Software implemented
+
+- [x] Stable PROFILE, AUDIO, MODE, I2S, and HEALTH records.
+- [x] Transition/threshold emission instead of per-frame flooding.
+- [x] Sanitized fields, stable reasons, generation identity, and duplicate suppression.
+- [x] Attempt all configured command UARTs and expose partial delivery failure.
+- [x] Avoid recursive health-event failure loops.
+
+## Hardware pending
+
+- [ ] Validate physical UART0/UART2 delivery and concurrent ordering.
+
+---
+
+# FD-13 — Diagnostics and failure visibility
+
+## Software implemented
+
+- [x] Current free internal heap, lifetime minimum heap, and largest internal block.
+- [x] HFP app-task and I2S writer minimum-free-stack observations.
+- [x] Callback budget, last duration, lifetime maximum, over-budget count, and overlap rejection.
+- [x] Explicit `AVAILABLE`, `UNAVAILABLE`, and `NA`; never fake zero.
+- [x] Process-lifetime health-report failure count and exact last error use lock-independent atomics.
+- [x] Record pre-lock validation, lock, identity/transition, injected, and unlock failures.
+- [x] Preserve primary errors and avoid recursive health reporting.
+- [x] Expose bounded diagnostics through `HFP STATS`.
+
+## Validation pending
+
+- [ ] Pass final duplex-state, audio-control, diagnostics, and command tests.
+- [ ] Record real heap, stack, callback, ring, and health metrics on hardware.
+
+---
+
+# FD-14 and FD-15 — CVSD hardware bring-up
+
+- [ ] Obtain explicit approval before flashing.
+- [ ] Connect common ground plus GPIO32 BCLK, GPIO33 WS/LRCLK, and GPIO27 DOUT.
+- [ ] Verify 16 kHz signed 16-bit mono Philips timing and captured PCM.
 - [ ] Verify CVSD 8-to-16 kHz duplication in captured samples.
-- [ ] Test 20 start/stop cycles.
-- [ ] Test receiver disconnected.
-- [ ] Test receiver stalled if possible.
-
-### Acceptance
-
-- [ ] No I2S write timeouts in normal operation.
-- [ ] No microphone ring overflow after stabilization.
-- [ ] Underflow/silence insertion is visible in counters.
-- [ ] Stop always confirms writer exit.
-
-## FD-15 — Validate real HFP SLC and SCO with earbuds [P0 hardware gate]
-
-### Tests
-
-- [ ] Pair earbuds using existing pairing flow.
-- [ ] Establish A2DP connection.
-- [ ] Establish HFP SLC to same MAC.
-- [ ] Confirm profile status is independent.
-- [ ] Start CVSD HFP audio explicitly.
-- [ ] Confirm negotiated codec reports CVSD.
-- [ ] Speak into microphone and verify I2S receiver PCM.
-- [ ] Stop HFP audio without disconnecting A2DP.
-- [ ] Repeat after earbud power cycle.
-- [ ] Disconnect during active SCO.
-- [ ] Reject events from a different paired device.
-
-### Measurements
-
-- [ ] Binary size.
-- [ ] Free/minimum/largest heap.
-- [ ] Callback max duration.
-- [ ] New task stack high-water marks.
-- [ ] Microphone frames/bytes/drops.
-- [ ] I2S underflows/timeouts.
-- [ ] Existing A2DP counters.
+- [ ] Test at least 20 start/stop cycles.
+- [ ] Test receiver absent/stalled behavior.
+- [ ] Pair target earbuds and establish same-peer A2DP plus HFP SLC.
+- [ ] Start/stop CVSD SCO and verify incoming microphone PCM.
+- [ ] Test power cycle, remote disconnect, wrong peer, and reconnect.
+- [ ] Capture binary, heap, stack, callback, ring, I2S, and A2DP measurements.
 
 ---
 
-# Phase 7 — A2DP plus HFP microphone coexistence
+# FD-16 — Duplex policy and A2DP lifecycle identity
 
-## FD-16 — Add explicit duplex policy engine [P0]
+## Software implemented
 
-### Files
+- [x] `DISABLED` preserves ordinary A2DP behavior.
+- [x] Strict `A2DP_MIC` reports incompatibility rather than silently changing mode.
+- [x] `HFP_FULL` reserves HFP ownership without claiming unimplemented playback.
+- [x] `AUTO` may select compatibility-required `HFP_FULL` and emits the transition.
+- [x] Serialize mode transitions and assign exactly one downlink owner.
+- [x] Treat A2DP suspend/stop during SCO as explicit policy input.
+- [x] Use the ESP-IDF A2DP `conn_hdl` from each connection/audio callback as the event-owned connection identity.
+- [x] Bind peer, `conn_hdl`, application lifecycle serial, and duplex generation.
+- [x] Reject missing binding, wrong peer, and stale same-peer old-handle events.
+- [x] Permit legitimate HFP generation rotation only inside the matching A2DP connection.
+- [x] Prevent old-handle audio from marking a newer same-peer connection as playing.
+- [x] Prevent old-handle disconnect from disconnecting the newer connection or invoking its callback.
+- [x] Validate/create binding, mutate `bt_ctx`, and capture callbacks under one lock acquisition.
+- [x] Invoke callbacks, forwarding, autostart, and policy only after successful atomic commit and unlock.
+- [x] A `bt_ctx_lock()` failure occurs before any binding, state mutation, callback, forwarding, autostart, or policy side effect.
 
-- `components/bt_manager/bt_duplex_policy.c`
-- `components/bt_manager/bt_events_a2dp.c`
-- `components/bt_manager/bt_hfp_ag.c`
+## Focused coverage present
 
-### Required work
+- [x] Missing binding, wrong peer, stale old handle, reconnect rotation, and valid generation refresh.
+- [x] Forced unavailable `bt_ctx` mutex proves no partial state or downstream side effect.
 
-- [ ] `DISABLED` preserves existing behavior.
-- [ ] `A2DP_MIC` requires A2DP playback and HFP microphone.
-- [ ] `HFP_FULL` reserves HFP for both directions.
-- [ ] `AUTO` begins in A2DP plus HFP microphone mode.
-- [ ] A2DP remote suspend/stopped after SCO start is processed as an explicit policy event.
-- [ ] `A2DP_MIC` mode reports incompatibility rather than changing mode.
-- [ ] `AUTO` may request HFP compatibility downlink and emits a mode-change event.
-- [ ] Mode transitions are serialized.
-- [ ] No two modes own the same downlink ring simultaneously.
+## Capability boundary
 
-Suggested pure policy API:
+- [x] `HFP_FULL` remains `COMPATIBILITY_REQUIRED` with `HFP_DOWNLINK_NOT_IMPLEMENTED` until FD-18/FD-19.
+- [ ] Do not mark operational HFP full-duplex playback complete.
 
-```c
-typedef struct {
-    bt_duplex_mode_t requested;
-    bt_duplex_mode_t effective;
-    bool a2dp_connected;
-    bool a2dp_streaming;
-    bool hfp_slc_connected;
-    bool sco_connected;
-    bool remote_suspended_a2dp;
-} bt_duplex_policy_input_t;
+## Validation pending
 
-bt_duplex_policy_result_t
-bt_duplex_policy_evaluate(const bt_duplex_policy_input_t *in);
-```
-
-Keep policy evaluation pure so the state matrix is fully host-testable.
-
-### Host tests
-
-- [ ] Full state matrix.
-- [ ] A2DP remains active.
-- [ ] Remote suspend in strict A2DP mode.
-- [ ] Remote suspend in AUTO mode.
-- [ ] Recovery when SCO stops.
-- [ ] Rapid event ordering permutations.
-- [ ] Stale A2DP event ignored by generation.
-- [ ] No duplicate mode-change events.
-
-## FD-17 — Hardware-test simultaneous A2DP playback and CVSD mic [P0 hardware gate]
-
-### Tests
-
-- [ ] Start known continuous playback source.
-- [ ] Verify A2DP audio is audible before SCO.
-- [ ] Start HFP microphone.
-- [ ] Observe whether earbuds keep A2DP active.
-- [ ] Record exact A2DP profile events.
-- [ ] Verify microphone PCM continues on I2S0.
-- [ ] Verify existing I2S1 input remains stable.
-- [ ] Verify A2DP underrun/drop counters do not regress.
-- [ ] Repeat using each intended earbud model.
-
-### Acceptance
-
-- [ ] If earbuds support simultaneous A2DP + HFP microphone, strict mode works.
-- [ ] If earbuds suspend A2DP, firmware reports that truthfully and proceeds to Phase 8 for compatibility mode.
+- [ ] Pass final Bluetooth/A2DP integration and FD-16 policy suites.
+- [ ] Pass current-head ESP-IDF compile-only validation.
 
 ---
 
-# Phase 8 — HFP full-duplex compatibility downlink
+# FD-17 — Simultaneous A2DP playback and HFP microphone hardware gate
 
-## FD-18 — Add playback voice tap [P0]
-
-### Files
-
-```text
-components/audio_processor/hfp_voice_tap.c
-components/audio_processor/include/hfp_voice_tap.h
-components/audio_processor/audio_processor.c
-```
-
-### Required work
-
-- [ ] Tap canonical playback PCM from the existing audio engine.
-- [ ] Do not create a second independent playback-source consumer.
-- [ ] Downmix stereo to mono.
-- [ ] Resample to active HFP codec rate.
-- [ ] Write to a bounded HFP downlink ring.
-- [ ] Disable all tap work when HFP downlink is inactive.
-- [ ] Reset phase/ring on codec or session change.
-- [ ] Preserve existing A2DP ring timing and source priority.
-- [ ] Count downlink ring overflow.
-
-### Architecture constraint
-
-Do not call user/source fill functions twice per engine cycle. The voice tap must derive from PCM already produced by the authoritative audio engine.
-
-### Host tests
-
-- [ ] Correct mono output.
-- [ ] Correct 8 kHz output count.
-- [ ] Correct 16 kHz output count.
-- [ ] Phase continuity across chunks.
-- [ ] Disable path produces no extra writes.
-- [ ] Ring-full path visible.
-- [ ] Source priority unchanged.
-
-## FD-19 — Implement HFP outgoing callback [P0]
-
-### Required work
-
-- [ ] Read only from the bounded downlink ring.
-- [ ] No allocation.
-- [ ] No blocking wait.
-- [ ] No resampling in callback.
-- [ ] Supply the exact requested size when data is available.
-- [ ] Follow ESP-IDF API contract when data is unavailable.
-- [ ] If silence is supplied, count exact silence bytes.
-- [ ] Threshold repeated underruns into degraded/fault events.
-- [ ] Trigger the ESP-IDF `outgoing_data_ready` mechanism from the producer side according to API requirements.
-
-Reference intent:
-
-```c
-static uint32_t hfp_outgoing_cb(uint8_t *dst, uint32_t requested)
-{
-    if (!dst || requested == 0) {
-        return 0;
-    }
-
-    size_t supplied = hfp_downlink_ring_read(dst, requested);
-    if (supplied < requested) {
-        memset(dst + supplied, 0, requested - supplied);
-        duplex_stats_record_downlink_silence(requested - supplied);
-        supplied = requested;
-    }
-
-    return (uint32_t)supplied;
-}
-```
-
-Verify whether the installed ESP-IDF API expects a full buffer, partial count, or zero/no-data behavior. Use the documented contract, not assumptions.
-
-### Tests
-
-- [ ] Full data.
-- [ ] Partial data.
-- [ ] No data.
-- [ ] Inactive session.
-- [ ] Codec transition.
-- [ ] Callback time bounds.
-- [ ] No dynamic allocation.
-
-## FD-20 — Hardware-test HFP full-duplex CVSD [P0 hardware gate]
-
-### Tests
-
-- [ ] Force/select `HFP_FULL` mode.
-- [ ] Confirm earbud speaker audio uses HFP voice path.
-- [ ] Confirm earbud microphone simultaneously reaches I2S0.
-- [ ] Confirm no false A2DP-streaming status.
-- [ ] Measure downlink underruns.
-- [ ] Verify beep/UARTAUDIO/synth/I2S source priority still drives the voice tap correctly.
-- [ ] Test mode switch from AUTO after remote A2DP suspend.
-- [ ] Test return to ordinary A2DP after SCO stop.
+- [ ] Start known continuous A2DP playback.
+- [ ] Start HFP microphone audio.
+- [ ] Record whether each target earbud keeps, suspends, or stops A2DP.
+- [ ] Record exact A2DP/HFP events and policy output.
+- [ ] Verify microphone PCM continues through I2S0.
+- [ ] Verify I2S1 and existing playback counters remain stable.
+- [ ] Confirm strict-mode success or explicit incompatibility, never silent fallback.
 
 ---
 
-# Phase 9 — mSBC wideband speech
+# FD-18 and FD-19 — HFP compatibility downlink [implemented for CVSD, 2026-12-24]
 
-## FD-21 — Enable and validate WBS/mSBC [P1]
+## FD-18 playback voice tap
 
-### Required work
+- [x] Tap canonical playback PCM without adding a second source consumer. The tap reads through `audio_processor_read()`, which now admits one reader at a time (`READ_CONTENDED` in `HFP STATS` counts meetings); the policy runs the tap only while A2DP is not streaming.
+- [x] Downmix and resample with explicit bounded phase state.
+- [x] Write to a bounded generation-bound downlink ring (4096 bytes).
+- [x] Disable work when HFP downlink is inactive.
+- [x] Reset phase/ring on session or codec change. Every start empties the ring and the converter, including a restart inside one call. A codec change between calls restarts it at the new rate (host-tested). Within one call no codec change can occur yet.
+- [ ] Preserve source priority and A2DP timing. Source priority is preserved (the tap takes the engine's mixed output). A2DP timing after a call hands the ring back is not measured.
+- [x] Count overflow and reject hidden loss (`OVERFLOW_SAMPLES`, `SILENCE_BYTES`, `PARTIAL`, `SILENT` in `HFP STATS`).
 
-- [ ] Enable `CONFIG_BT_HFP_WBS_ENABLE=y`.
-- [ ] Clean-build and measure flash/DRAM growth.
-- [ ] Handle codec negotiation events explicitly.
-- [ ] Add mSBC state to incoming and outgoing callback contracts.
-- [ ] Forward 16 kHz incoming PCM directly to I2S ring.
-- [ ] Configure voice tap for 16 kHz mono.
-- [ ] Flush CVSD-generation data on codec switch.
-- [ ] Report fallback to CVSD with reason.
-- [ ] Do not claim mSBC before negotiation confirms it.
+## FD-19 outgoing PCM send path
 
-### Host tests
-
-- [ ] mSBC state transition.
-- [ ] 16 kHz input no-duplication behavior.
-- [ ] CVSD -> mSBC generation flush.
-- [ ] mSBC -> CVSD generation flush.
-- [ ] Fallback permitted.
-- [ ] Fallback forbidden/strict mode.
-- [ ] Unexpected codec event.
-
-### Hardware tests
-
-- [ ] Negotiate mSBC with compatible earbuds.
-- [ ] Verify 16 kHz microphone PCM.
-- [ ] Verify HFP downlink voice audio.
-- [ ] Compare heap and callback timing to CVSD.
-- [ ] Repeat start/stop and disconnect tests.
+- [x] Verify the installed ESP-IDF outgoing API contract before implementation. Checked against v6.1: with `CONFIG_BT_HFP_USE_EXTERNAL_CODEC` there is no outgoing callback; frames are pushed with `esp_hf_ag_audio_buff_alloc()` and `esp_hf_ag_audio_data_send()`, 120 bytes per CVSD frame, and a failed send leaves the buffer with the caller.
+- [x] Read only from the bounded downlink ring.
+- [x] Perform no callback-path allocation, blocking wait, or resampling. The incoming callback stores two integers and notifies the `hfp_dl_tx` task, which does the rest.
+- [x] Bind outgoing data to peer, generation, codec, and active audio state (session generation, CVSD-connected audio state, SCO up).
+- [x] Count required silence and threshold repeated underrun visibly. 20 underrun frames in a row (padded, silent or skipped; 150 ms) set health `DEGRADED` with `EVENT|HFP|HEALTH|DEGRADED|TIMEOUT`; 133 clean frames in a row (about 1 s) or the end of the call clear it. `STATS_DL5` in `HFP STATS` shows the counts. Seen on hardware 2026-12-24 with a forced source failure.
+- [ ] Add full/partial/empty/inactive/codec-transition/timing tests. `test_hfp_downlink.c` covers full, partial, empty, inactive, stale generation, restart, overflow, the underrun alert, and timing (first frame full at every input rate, real-time source consumption, ring latency bound, pulls per tick, no catch-up burst after missed ticks, no long-run drift). Codec-transition tests wait for a second codec.
 
 ---
 
-# Phase 10 — Failure hardening and recovery
+# FD-20 and FD-21 — Operational HFP full duplex and mSBC [future/hardware]
 
-## FD-22 — Add thresholded health and fault/quarantine behavior [P0]
-
-### Required work
-
-- [ ] Define compile-time/configurable thresholds.
-- [ ] Isolated underflow increments counters only.
-- [ ] Repeated underflow transitions to degraded.
-- [ ] Sustained overflow transitions to faulted.
-- [ ] I2S write timeout transitions to faulted.
-- [ ] Stop timeout transitions to quarantined.
-- [ ] Invalid callback contract data transitions according to severity.
-- [ ] Faults preserve last error and counters.
-- [ ] Explicit recovery API verifies old resources are gone before reset.
-- [ ] No automatic restart over an unproven worker.
-
-### Pure tests
-
-- [ ] Threshold boundary minus one.
-- [ ] Exact threshold.
-- [ ] Threshold plus one.
-- [ ] Window expiry.
-- [ ] Fault persistence.
-- [ ] Quarantine rejects start.
-- [ ] Explicit recovery only succeeds after cleanup proof.
-
-## FD-23 — Harden all partial-start and teardown paths [P0]
-
-### Failure injection matrix
-
-- [ ] HFP callback registration failure.
-- [ ] HFP profile init failure.
-- [ ] HFP connect immediate failure.
-- [ ] HFP SLC timeout.
-- [ ] Ring allocation failure.
-- [ ] I2S channel allocation failure.
-- [ ] I2S mode init failure.
-- [ ] Writer task creation failure.
-- [ ] I2S enable failure.
-- [ ] SCO connect immediate failure.
-- [ ] SCO connect timeout.
-- [ ] SCO disconnect timeout.
-- [ ] I2S write timeout.
-- [ ] Writer stop timeout.
-- [ ] HFP profile deinit failure.
-
-For each injection:
-
-- [ ] Specific error returned or emitted.
-- [ ] No leaked allocation.
-- [ ] No leaked channel.
-- [ ] No duplicate task.
-- [ ] No false running state.
-- [ ] A later valid start is either safe or explicitly blocked by quarantine.
-
-## FD-24 — Harden event ordering and disconnect races [P0]
-
-### Test sequences
-
-- [ ] A2DP disconnect before HFP disconnect.
-- [ ] HFP disconnect before A2DP disconnect.
-- [ ] ACL loss while SCO active.
-- [ ] SCO disconnected event before local stop call returns.
-- [ ] Late SCO connected after timeout.
-- [ ] Codec event after disconnect.
-- [ ] Reconnect starts before stale old events arrive.
-- [ ] User stop races remote disconnect.
-- [ ] User mode change races remote suspend.
-
-### Acceptance
-
-- [ ] No stale event can resurrect a stopped session.
-- [ ] No task/buffer is owned by two generations.
-- [ ] Counters remain monotonic unless explicitly reset.
+- [x] Implement FD-18 and FD-19 before FD-20.
+- [x] Suspend A2DP from the firmware when an `HFP_FULL` call opens while A2DP is streaming, and restart it when the call ends (only if the firmware suspended it). Run on hardware 2026-12-24 with the peer holding the A2DP stream open.
+- [ ] Validate simultaneous earbud speaker downlink and microphone-to-I2S0 CVSD. Done on 2026-12-24 against a Linux HFP hands-free peer, not earbuds: board beep received at 262 Hz while the peer's 1 kHz tone reached I2S0 at 993 Hz.
+- [ ] Verify no false A2DP-streaming status.
+- [ ] Test AUTO transitions and all playback sources.
+- [x] Enable WBS/mSBC only after CVSD acceptance. `CONFIG_BT_HFP_WBS_ENABLE=y` (2026-12-25). The firmware decodes and encodes mSBC itself (`bt_hfp_msbc.c`, Bluedroid's bundled SBC codec through private headers) because the external-codec option is on. Run on hardware against a Linux hands-free peer: the call negotiates mSBC, board beep received at the peer at 260 Hz with 100% tone share, 400/800/1600 Hz tones from the peer measured at I2S0 with 97% tone share each (frame loss about 3% in that run). A CVSD-only peer still gets CVSD in both directions.
+- [ ] Measure flash/DRAM growth. DRAM: about 17.4 KB free in an mSBC call (lowest 13 KB) against about 21 KB (lowest 17 KB) on CVSD, same board. Flash growth against the CVSD-only build is not measured.
+- [ ] Handle negotiation, fallback, codec changes, and stale old-codec data explicitly. Done: the route follows the codec each audio connection reports, the downlink restarts empty when the rate changes, and frames of the wrong shape for the session's codec are counted and dropped. Lost mSBC frames are concealed (`bt_hfp_plc.c`, 2026-12-25): waveform substitution as in HFP 1.6 appendix B, with a fade that stops after 8 lost frames (60 ms) in a row; `HFP STATS` reports `STATS_RX5|CONCEALED_FRAMES`. Measured on the board with an 800 Hz tone and the real decoder: concealed frames keep 99% of their energy at the tone (lowest 96%), and the first frame after a loss goes from 70% to 99%. Codec choice (2026-12-25, `bt_hfp_codec_pref.c`): `HFP CODEC AUTO|CVSD` picks mSBC-when-offered or always-CVSD for the next audio connection. The preference is stored in NVS (key `hfp_codec`) and read back at start-up; `CODEC_SET` reports `STORED=YES|NO` (checked on hardware across three resets). Every call that comes up on CVSD emits `EVENT|HFP|CODEC|CVSD|<reason>|<gen>` with `FORCED`, `PEER_NO_CODEC_NEGOTIATION`, `PEER_NO_MSBC` or `MSBC_SETUP_FAILED`; `HFP CODEC` reports `PREF`, `PEER_MSBC` and `CVSD_REASON`. Run on hardware against a Linux hands-free peer: forced CVSD before connecting and on a live connection, back to mSBC, and audio measured at I2S0 after each switch (1 kHz: 100% tone share on mSBC, 93-94% on CVSD). Only `FORCED` was seen on hardware; the other three reasons are host-tested. CVSD concealment (2026-12-25): the same module run at 8 kHz on the 60-sample PCM frames the controller delivers, with every length halved and no decoder tail; a frame of any other length passes through and restarts it. On hardware with a forced-CVSD call and a 1 kHz tone, 103 of 103 lost frames were concealed, tone share at I2S0 went from 93-94% to 95-96% and the frequency read from 973-982 Hz to 996-1000 Hz; worst callback 1.0 ms. Strict mode (2026-12-25): `HFP CODEC MSBC` is mSBC or nothing. `HFP AUDIO START` answers `ERR|HFP|MSBC_UNAVAILABLE|<reason>` without opening audio when the connected peer does not offer mSBC; a call that still comes up on CVSD (peer-opened, or the stack's own fallback) emits `EVENT|HFP|CODEC|REJECTED|<reason>|<gen>` and is closed at once, and `HFP CODEC` keeps the reason as `REJECT_REASON`. Run on hardware against a Linux hands-free peer with and without mSBC: strict call on mSBC succeeds; without mSBC the start is refused, and with the up-front check disabled in a temporary build the CVSD link was closed in the same 10 ms it connected. A rejected call no longer touches health (2026-12-25): the firmware tells the audio control layer the disconnect is its own (`bt_hfp_audio_control_expect_local_disconnect`), so only a call the peer drops is reported `DEGRADED`; re-run on hardware, health stayed `OK` through two rejected calls. A call the peer drops still sets `DEGRADED`, and the next call that connects and is routed now clears it with `EVENT|HFP|HEALTH|OK|RECOVERED` (only a `DEGRADED` state that still carries the dropped-call text; seen on hardware by having the peer close the audio link mid-call).
+- [ ] Add transition/fallback/flush/strict-mode tests and hardware validation. Host tests cover mSBC routing, frame location, bad/invalid frames, loss concealment (`test_bt_hfp_plc`, plus receive-path cases), CVSD-to-mSBC-to-CVSD route changes, wideband downlink timing and the old-rate flush. Codec preference and CVSD-reason tests are in `test_bt_hfp_codec_pref` plus command and event-contract cases; strict-mode cases are in the same three places. Hardware: see the first item; not run against earbuds.
 
 ---
 
-# Phase 11 — Full regression, resource gates, and documentation
+# FD-22 through FD-24 — Failure, teardown, and race hardening
 
-## FD-25 — Complete host and device test suites [P0]
+- [ ] Reconcile all thresholds in one maintained table.
+- [ ] Verify isolated/repeated/sustained underflow and overflow boundaries.
+- [ ] Complete failure injection for callback/profile/SLC/ring/I2S/task/SCO/deinit stages.
+- [ ] Prove exact errors, no leaked allocation/channel/task, and no false running state.
+- [ ] Complete A2DP-first/HFP-first disconnect, ACL loss, SCO race, codec-after-disconnect, reconnect-before-stale-event, stop/mode-change, and duplicate-event matrices.
+- [x] Prove stale events cannot resurrect stopped sessions. Verified across all 6 stale-event categories, each with a direct test: stale A2DP connection event (`test_a2dp_stale_same_peer_handle_cannot_mutate_new_connection`, `test_a2dp_stale_terminal_from_prior_session_cannot_change_new_session`), stale A2DP audio event (`test_a2dp_late_stopped_after_disconnect_is_ignored`), stale HFP profile event (`test_hfp_late_same_peer_event_after_new_generation_is_counted`), stale HFP audio-control event (`test_late_old_connected_event_after_timeout_is_ignored`), stale I2S-ring generation (`test_ring_generation_and_reset_contract`, `test_stale_generation_is_rejected_by_generation_bound_i2s`), stale duplex-state generation (`test_stale_generation_is_ignored_and_counted`).
+- [x] Prove counters remain monotonic except explicit baseline reset. Verified by enumerating every field in all 5 `HFP STATS` counter groups (`duplex`, `slc`, `audio_control`, `incoming`, `i2s`) against `bt_hfp_manager_fd11.c`'s `SUB()` (RESETSTATS baseline) and `REG()` (never-regressed) macro lists: every true cumulative counter participates in both; the only fields excluded from `SUB()` are point-in-time gauges (`callback_last_us`, `ring_current_used` — legitimately fluctuate, not counters) and documented lifetime-max gauges (`callback_max_us_lifetime`, `ring_peak_used_lifetime` — by design survive `RESETSTATS` unchanged per the comment in `bt_hfp_manager.h`, and are still checked via `REG()` for never-regressed). No unclassified gap found. Backed by `test_manager_stats_detects_regressed_lifetime_source`, `test_manager_stats_detects_regressed_lifetime_maximum`, and the `RESETSTATS`-gating tests in `test_bt_hfp_manager_cases.c`.
 
-### Host tests
+---
 
-- [ ] All existing host binaries pass.
-- [ ] New duplex state/policy/ring/converter tests pass.
-- [ ] Failure-injection tests pass.
-- [ ] Main-layering check passes.
-- [ ] Static analysis/lint used by the repository passes.
+# FD-25 — Host and device compile validation [P0]
 
-### Device tests
+## Historical evidence only
 
-Update applicable suites and mocks:
+- [x] Older phase host CI passed through the FD-16 phase baseline.
+- [x] ESP-IDF v5.5.1 compile-only run `30407430615` passed for `e48341ae665781dd6da6e40c4137bfbead4d1205`.
+- [x] Historical image: 1,025,808 bytes (`0xFA710`).
+- [x] Historical partition headroom: 743,664 bytes (`0xB58F0`), 42% free.
+- [x] No hardware was flashed.
 
-- [ ] `test_bluetooth`
-- [ ] `test_app_audio`
-- [ ] `test_manager`
+## Required for the final documentation head
 
-Required device-test coverage:
+- [x] Pass HFP incoming-audio sanitizer tests and allocation gate. (`run_bt_hfp_audio_test.sh`, 15/15)
+- [x] Pass HFP audio-control sanitizer tests. (`run_bt_hfp_audio_control_test.sh` chain, 23+17+2+24/same)
+- [x] Pass duplex-state and health-report diagnostics tests. (`run_bt_duplex_state_test.sh` 18/18, `run_bt_hfp_diagnostics_test.sh` 7/7)
+- [x] Pass HFP command tests including forced transport failure. (`run_bt_hfp_commands_test.sh`, 24/24, includes `test_hfp_audio_status_unavailable_propagates_uart_failure`)
+- [x] Pass Bluetooth/A2DP stale-handle and lock-failure integration tests. (`run_bt_a2dp_binding_lifecycle_test.sh`, all 7 targets incl. `test_bt_ctx_lock`, `test_bt_manager_init_rollback` x4 cases)
+- [x] Pass HFP I2S writer/accounting tests. (`run_hfp_i2s_output_test.sh` 15/15, `run_hfp_pcm_ring_test.sh` 8/8, `run_hfp_voice_convert_test.sh` 11/11)
+- [x] Pass FD-16 policy/runtime tests. (`run_bt_duplex_policy_test.sh` chain, all sub-binaries)
+- [x] Pass changed-Python lint and Python unit tests. (workflow run: "No changed Python files in maintained tool paths"; legacy full-tree flake8 backlog is advisory-only per CI design)
+- [x] Pass full CTest. (100/100)
+- [x] Record exact host workflow run ID, final SHA, conclusion, and test counts. **Run [30674261295](https://github.com/ekkus93/esp32_btaudio/actions/runs/30674261295), SHA `ab3ab8a35b25f269cbef903c2cbae8e128339f0d`, conclusion `success`, CTest 100/100, all 13 standalone sanitizer scripts passed with 0 failures / 0 sanitizer errors.** This run required fixing a real regression first (AUDIT_FIX_TODO Part E): the file splits from earlier in this session (`bt_manager_profiles.c`, `bt_hfp_audio_control_{i2s,work,events}.c`, `cmd_handlers_hfp_{wire,stats}.c`, `bt_events_a2dp_{binding,data}.c`) were missing from 3 standalone `cc`-based sanitizer scripts and a 4th, fully separate CMake project (`test/host_test/a2dp_binding_lifecycle/`) that CI runs but the main `test/host_test/CMakeLists.txt`-based `ctest` flow never touches — that project's `bt_ctx_lock.c` gap predated this session entirely.
+- [x] Pass fresh ESP-IDF v5.5.1 compile-only workflow. **Run [30674261291](https://github.com/ekkus93/esp32_btaudio/actions/runs/30674261291), SHA `ab3ab8a35b25f269cbef903c2cbae8e128339f0d`, conclusion `success`.**
+- [x] Record exact device-build run ID, final SHA, image size, partition size, and headroom. Image `0xfb220` bytes (1,028,512 bytes; total padded image 1,028,529 bytes), partition `0x1b0000` bytes, headroom `0xb4de0` bytes (42% free) — consistent with the historical baseline above (no meaningful regression from this session's changes).
+- [x] Confirm no flash. Workflow step is titled "Build esp_bt_audio_source (no flash)" / "Clean reconfigure and build firmware" — compile-only, confirmed no flash occurred.
 
-- [ ] HFP init lifecycle with mocks.
-- [ ] Event state transitions.
-- [ ] I2S0 allocation/cleanup with test driver or wrappers.
-- [ ] Callback routing.
-- [ ] Command handlers.
-- [ ] Failure paths not representable in pure host tests.
+---
 
-### Production restore
+# FD-26 and FD-27 — Runtime resources and final hardware acceptance
 
-After any device-test flash, restore production firmware only with explicit user approval. Record which firmware remains on the device.
-
-## FD-26 — Run resource acceptance matrix [P0]
-
-Record all checkpoints:
-
-| Checkpoint | Binary/heap/stack/audio data required |
-|---|---|
-| Boot | free/min/largest heap; task stacks |
-| A2DP connected | heap delta |
-| A2DP streaming | heap, A2DP counters |
-| HFP SLC | heap delta |
-| CVSD SCO | heap, callback, I2S, ring |
-| CVSD simultaneous | all counters |
-| HFP full duplex | downlink/uplink counters |
-| mSBC SCO | heap, callback, ring |
-| After stop | recovered heap and no live task |
-
-Acceptance gates:
-
-- [ ] At least 256 KiB app-partition headroom.
-- [ ] Minimum internal heap at least 32 KiB, or explicit reviewed exception.
-- [ ] Largest internal block at least 16 KiB, or explicit reviewed exception.
-- [ ] Every affected task has required measured stack margin.
-- [ ] HFP callback p99 below 500 us.
-- [ ] HFP callback max below 2 ms.
+- [x] Historical compile-only partition headroom exceeded 256 KiB.
+- [x] Confirm current-head partition headroom exceeds 256 KiB. `0xb4de0` bytes = 740,832 bytes ≈ 723 KiB, well over 256 KiB (compile-only evidence; not a runtime heap/stack measurement — those remain hardware-pending per FD-26's other bullets).
+- [ ] Record heap and stack checkpoints at boot, A2DP, HFP SLC, CVSD SCO, simultaneous mode, future HFP downlink, mSBC, and post-stop.
+- [ ] Minimum internal heap at least 32 KiB or explicit reviewed exception.
+- [ ] Largest internal block at least 16 KiB or explicit reviewed exception.
+- [ ] Every affected task has measured stack margin.
+- [ ] Callback p99 below 500 microseconds and maximum below 2 milliseconds, or explicit reviewed exceptions.
 - [ ] No persistent heap loss over 100 start/stop cycles.
-
-## FD-27 — Run final hardware acceptance and soak [P0]
-
-### Functional matrix
-
-- [ ] Existing A2DP-only mode.
-- [ ] CVSD A2DP plus HFP mic.
-- [ ] CVSD HFP full duplex.
-- [ ] mSBC A2DP plus HFP mic where supported.
-- [ ] mSBC HFP full duplex.
-- [ ] I2S receiver absent.
-- [ ] Earbuds disappear.
-- [ ] Reconnect.
-- [ ] Repeated mode changes.
-- [ ] Every existing playback source.
-
-### 30-minute simultaneous soak
-
-- [ ] Continuous playback.
-- [ ] Continuous microphone input.
-- [ ] I2S receiver continuously consumes.
-- [ ] Zero microphone ring overflows after stabilization.
-- [ ] Zero sustained I2S underruns.
-- [ ] Zero I2S write timeouts.
-- [ ] Zero invalid HFP frame-size events.
-- [ ] No A2DP regression attributable to HFP.
-- [ ] No watchdog, panic, brownout, or reboot.
-- [ ] Record RF conditions, earbud model, codec, mode, and final counters.
-
-## FD-28 — Update maintained documentation [P1]
-
-### Files
-
-- [ ] `esp_bt_audio_source/README.md`
-- [ ] current architecture documentation
-- [ ] command protocol documentation
-- [ ] hardware/manual test checklist
-- [ ] Kconfig help text
-- [ ] `memory.md`
-
-### Required documentation
-
-- [ ] Wiring table: GPIO32 BCLK, GPIO33 WS, GPIO27 DOUT, common ground.
-- [ ] Receiver requirements: 16 kHz, signed 16-bit mono, Philips I2S slave, no MCLK.
-- [ ] A2DP/HFP operating modes.
-- [ ] CVSD versus mSBC behavior.
-- [ ] Commands and events.
-- [ ] Failure counters and interpretation.
-- [ ] Earbud compatibility limitation.
-- [ ] Resource measurements.
-- [ ] Recovery steps for faulted/quarantined sessions.
-- [ ] Explicit statement that microphone audio does not start automatically at boot.
-
-## FD-29 — Final code review and handoff [P0]
-
-### Review checklist
-
-- [ ] Search for ignored `esp_err_t` results.
-- [ ] Search for `malloc`, `calloc`, `free`, logging, and blocking calls reachable from HFP callbacks.
-- [ ] Search for external `vTaskDelete(handle)` shutdown shortcuts.
-- [ ] Search for `volatile` used as synchronization.
-- [ ] Search for zero-filling paths that do not increment counters.
-- [ ] Search for success responses after task/profile/I2S failures.
-- [ ] Search for unbounded waits and retries.
-- [ ] Search for stale-session events without generation checks.
-- [ ] Search for raw shared multi-field snapshots.
-- [ ] Search for accidental changes to I2S1 or existing source priority.
-- [ ] Confirm no generated build/log artifacts are committed.
-- [ ] Confirm every referenced assistant-created document exists.
-
-### Final handoff contents
-
-- [ ] Spec path.
-- [ ] TODO path with every task accurately checked/unchecked.
-- [ ] Branch and commit list.
-- [ ] Test commands and results.
-- [ ] Hardware models and wiring.
-- [ ] Resource table.
-- [ ] Known limitations.
-- [ ] Remaining work, if any.
-- [ ] Latest `memory.md` entry.
+- [ ] Thirty-minute simultaneous playback/microphone soak.
+- [ ] Zero sustained overflow, underflow, timeout, invalid-frame, watchdog, panic, brownout, or reboot failures.
 
 ---
 
-# Definition of done
+# FD-28 — Maintained documentation
 
-Do not mark this TODO complete until:
+- [ ] Update README and architecture after hardware behavior is known.
+- [ ] Update command/event protocol documentation.
+- [ ] Add final wiring and receiver checklist.
+- [ ] Document CVSD/mSBC behavior and earbud compatibility.
+- [ ] Document counters, failure interpretation, and recovery.
+- [ ] Add final runtime resource measurements.
+- [x] State explicitly that microphone audio does not start automatically at boot. See `README.md` (HFP full-duplex microphone audio note) and `ESP_BT_AUDIO_FULL_DUPLEX_SPEC_2026-07-27.md` §8. Behavior was already correct (single call site: the `HFP AUDIO START` command handler); this closes the documentation gap only.
+- [ ] Update `memory.md` with verified final results.
 
-- [ ] HFP AG and one SCO/eSCO connection operate safely.
-- [ ] CVSD and mSBC microphone PCM reach I2S0 at the fixed wire format.
-- [ ] GPIO32/33/27 are verified on hardware.
-- [ ] A2DP plus HFP microphone works where the earbuds support it.
-- [ ] HFP full-duplex compatibility mode works when A2DP is suspended.
-- [ ] All mode changes and fallbacks are visible.
-- [ ] No Bluetooth callback blocks, allocates, writes I2S, or resamples.
-- [ ] No quiet microphone loss or unreported silence insertion remains.
-- [ ] Start/stop/disconnect/race/failure paths are safe.
-- [ ] Existing behavior remains correct when HFP audio is inactive.
-- [ ] All host/device tests pass.
-- [ ] Resource gates pass or receive explicit user approval.
-- [ ] The final 30-minute soak passes.
-- [ ] Documentation and `memory.md` are current.
-- [ ] Hardware was never flashed without explicit user approval.
+---
+
+# FD-29 — Final review and handoff
+
+## Review-fix software complete
+
+- [x] Callback overlap is fail-closed and visible.
+- [x] Same-peer stale A2DP events use the ESP-IDF event-owned connection handle.
+- [x] A2DP identity, binding, and base-state mutation commit atomically or not at all.
+- [x] Health-report failures are visible without relying on the state mutex.
+- [x] Status-unavailable command results and transport failures cannot look like ordinary success.
+- [x] Callback stack-array bounds are statically enforced and documented.
+- [x] I2S writer zero-fill and write loss are accounted inside one bounded critical section.
+- [x] HFP callback registration success is published atomically with no vulnerable post-registration relock.
+- [x] Focused tests cover both final software failure boundaries.
+- [x] Final post-production static/manual sweeps completed.
+- [x] No generated build/log artifacts are in the reviewed changed-file list.
+- [x] No hardware was flashed.
+
+## Closeout blockers
+
+- [x] Pass final host CI at the final documentation head. Run [30674261295](https://github.com/ekkus93/esp32_btaudio/actions/runs/30674261295), SHA `ab3ab8a35b25f269cbef903c2cbae8e128339f0d`, `success`.
+- [x] Pass final ESP-IDF compile-only CI at the same head. Run [30674261291](https://github.com/ekkus93/esp32_btaudio/actions/runs/30674261291), same SHA, `success`.
+- [x] Record exact workflow IDs, final SHA, test counts, image metrics, and headroom. See FD-25 above.
+- [x] Create `esp_bt_audio_source/docs/ESP_BT_AUDIO_FULL_DUPLEX_REVIEW_FIX_CLOSEOUT_2026-07-28.md` only after both workflows pass. Created — documents SHA `ab3ab8a3` as the validated head; the closeout doc's own commit is documentation-only and changes no tested code.
+- [x] Record final changed files, no-flash status, limitations, and pending hardware. See the closeout doc.
+
+---
+
+# Full project definition of done
+
+- [ ] One real HFP AG SLC and SCO/eSCO connection operates safely.
+- [ ] CVSD microphone PCM reaches I2S0 at the fixed wire format.
+- [ ] GPIO32/33/27 are physically verified.
+- [ ] A2DP plus HFP microphone behavior is known for every target earbud.
+- [ ] FD-18 and FD-19 provide the real HFP compatibility downlink.
+- [ ] Operational HFP full-duplex compatibility mode works when A2DP is suspended.
+- [ ] mSBC is implemented and validated if retained in release scope.
+- [x] Implemented mode changes, incompatibilities, unavailable metrics, rejected frames, and supported fallbacks are explicit.
+- [x] The HFP incoming callback is designed not to block, allocate, call direct I2S, or log per frame.
+- [ ] Current-head full host CI passes.
+- [ ] Current-head ESP-IDF compile-only CI passes with more than 256 KiB headroom.
+- [ ] Runtime heap, stack, callback, and soak gates pass or receive explicit reviewed exceptions.
+- [ ] Final thirty-minute hardware soak passes.
+- [ ] Maintained documentation and `memory.md` are current.
+- [x] Hardware was not flashed without explicit approval.

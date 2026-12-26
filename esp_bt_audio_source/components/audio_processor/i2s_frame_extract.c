@@ -80,6 +80,23 @@ size_t i2s_frame_extract(const uint16_t *halves, size_t nhalves, int phase,
 	return nframes * 2;
 }
 
+size_t i2s_frame_extract_or_silence(const uint16_t *halves, size_t nhalves,
+                                    int phase, int16_t *out)
+{
+	if (halves == NULL || out == NULL) {
+		return 0;
+	}
+	size_t nsamp = i2s_frame_extract(halves, nhalves, phase, out);
+	if (nsamp > 0) {
+		return nsamp;
+	}
+	nsamp = (nhalves / 4) * 2;
+	for (size_t i = 0; i < nsamp; i++) {
+		out[i] = 0;
+	}
+	return nsamp;
+}
+
 int i2s_frame_phase_hold(int locked, int detected,
                          int *candidate, int *candidate_count)
 {

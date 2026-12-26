@@ -1,13 +1,17 @@
 #include "bt_hfp_ag_internal.h"
 #include "bt_hfp_audio.h"
+#include "bt_hfp_codec_pref.h"
+#include "bt_hfp_event_contract.h"
 #include "bt_hfp_connection.h"
 #include "bt_duplex_policy.h"
+#include "bt_link_role.h"
 
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
 
 #ifdef ESP_PLATFORM
+#include "esp_log.h"
 #include "sdkconfig.h"
 #include "esp_hf_ag_api.h"
 #endif
@@ -215,9 +219,7 @@ static void bind_audio_callback_state(const char *peer,
     bool same_peer = snapshot.peer_valid &&
         strcasecmp(snapshot.peer_mac, peer) == 0;
     if (route != ESP_OK && connected_event && same_peer) {
-        const char *reason = route == ESP_ERR_NOT_SUPPORTED
-            ? "mSBC unsupported during CVSD phase"
-            : "HFP audio callback route not ready";
+        const char *reason = "HFP audio callback route not ready";
         (void)bt_duplex_set_health(snapshot.session_generation, peer,
                                    BT_AUDIO_HEALTH_DEGRADED, route, reason);
     }
@@ -249,6 +251,104 @@ static void handle_production_audio_event(const char *peer,
     bind_audio_callback_state(peer, param);
 }
 
+static void record_event_emit(esp_err_t err)
+{
+    if (err == ESP_OK || bt_hfp_ag_lock() != ESP_OK) return;
+    g_bt_hfp_ag.snapshot.response_failures++;
+    g_bt_hfp_ag.snapshot.last_error = err;
+    (void)bt_hfp_ag_unlock(ESP_OK);
+}
+
+/* Keep the codec preference module in step with the link, and say why
+ * whenever a call's audio comes up on CVSD. */
+static void note_connection_for_codec(esp_hf_connection_state_t state)
+{
+    if (state == ESP_HF_CONNECTION_STATE_SLC_CONNECTED) {
+        bt_hfp_codec_pref_on_link_up();
+    } else if (state == ESP_HF_CONNECTION_STATE_DISCONNECTED) {
+        bt_hfp_codec_pref_on_link_down();
+    }
+}
+
+static void note_audio_for_codec(esp_hf_audio_state_t state,
+                                 esp_bd_addr_t remote_addr)
+{
+    bool connected = state == ESP_HF_AUDIO_STATE_CONNECTED ||
+                     state == ESP_HF_AUDIO_STATE_CONNECTED_MSBC;
+    if (!connected && state != ESP_HF_AUDIO_STATE_DISCONNECTED) return;
+    bt_hfp_cvsd_reason_t reason = bt_hfp_codec_pref_on_audio(
+        connected, state == ESP_HF_AUDIO_STATE_CONNECTED);
+    if (reason == BT_HFP_CVSD_REASON_NONE) return;
+    bt_duplex_snapshot_t snapshot;
+    if (bt_duplex_get_snapshot(&snapshot) != ESP_OK) return;
+    /* Under the MSBC preference a CVSD call is not kept: say so and close the
+     * audio link. The request only queues a message to the stack. */
+    bool rejected = bt_hfp_codec_pref_requires_msbc();
+    record_event_emit(bt_hfp_event_emit_cvsd_reason(
+        reason, rejected, snapshot.session_generation));
+    if (rejected) {
+        /* Our own doing, not a dropped call: keep health out of it. */
+        bt_hfp_audio_control_expect_local_disconnect();
+        record_event_emit(esp_hf_ag_audio_disconnect(remote_addr));
+    }
+}
+
+static void record_query_reply(esp_err_t err)
+{
+    if (err == ESP_OK || bt_hfp_ag_lock() != ESP_OK) return;
+    g_bt_hfp_ag.snapshot.response_failures++;
+    g_bt_hfp_ag.snapshot.last_error = err;
+    (void)bt_hfp_ag_unlock(ESP_OK);
+}
+
+/* Bluedroid forwards these hands-free queries to the application and waits
+ * for its answer; it does not reply on its own. AT+CIND? is part of
+ * service-level connection setup, so leaving it unanswered makes the stack
+ * drop the RFCOMM link after its 5 s timeout and HFP never connects.
+ *
+ * This firmware is an audio endpoint, not a phone: it reports no calls, no
+ * operator and no subscriber number. Service is reported as available so a
+ * headset does not announce "no service". */
+static bool reply_to_ag_query(esp_hf_cb_event_t event, esp_hf_cb_param_t *param)
+{
+    static char s_empty[] = "";
+    switch (event) {
+    case ESP_HF_CIND_RESPONSE_EVT:
+        record_query_reply(esp_hf_ag_cind_response(
+            param->cind_rep.remote_addr, ESP_HF_CALL_STATUS_NO_CALLS,
+            ESP_HF_CALL_SETUP_STATUS_IDLE, ESP_HF_NETWORK_STATE_AVAILABLE, 5,
+            ESP_HF_ROAMING_STATUS_INACTIVE, 5, ESP_HF_CALL_HELD_STATUS_NONE));
+        return true;
+    case ESP_HF_COPS_RESPONSE_EVT:
+        record_query_reply(esp_hf_ag_cops_response(
+            param->cops_rep.remote_addr, s_empty));
+        return true;
+    case ESP_HF_CLCC_RESPONSE_EVT:
+        /* Index 0 ends the (empty) call list with OK. */
+        record_query_reply(esp_hf_ag_clcc_response(
+            param->clcc_rep.remote_addr, 0,
+            ESP_HF_CURRENT_CALL_DIRECTION_OUTGOING,
+            ESP_HF_CURRENT_CALL_STATUS_ACTIVE, ESP_HF_CURRENT_CALL_MODE_VOICE,
+            ESP_HF_CURRENT_CALL_MPTY_TYPE_SINGLE, s_empty,
+            ESP_HF_CALL_ADDR_TYPE_UNKNOWN));
+        return true;
+    case ESP_HF_CNUM_RESPONSE_EVT:
+        /* No subscriber number: a bare OK. */
+        record_query_reply(esp_hf_ag_cmee_send(
+            param->cnum_rep.remote_addr, ESP_HF_AT_RESPONSE_CODE_OK,
+            ESP_HF_CME_AG_FAILURE));
+        return true;
+    case ESP_HF_DIAL_EVT:
+        /* Dialling is not supported. */
+        record_query_reply(esp_hf_ag_cmee_send(
+            param->out_call.remote_addr, ESP_HF_AT_RESPONSE_CODE_ERR,
+            ESP_HF_CME_OPERATION_NOT_SUPPORTED));
+        return true;
+    default:
+        return false;
+    }
+}
+
 static void production_event_callback(esp_hf_cb_event_t event,
                                       esp_hf_cb_param_t *param)
 {
@@ -256,6 +356,7 @@ static void production_event_callback(esp_hf_cb_event_t event,
         bt_hfp_ag_handle_invalid_event();
         return;
     }
+    if (reply_to_ag_query(event, param)) return;
     char peer[BT_HFP_AG_MAC_STR_LEN];
     switch (event) {
     case ESP_HF_PROF_STATE_EVT:
@@ -287,12 +388,36 @@ static void production_event_callback(esp_hf_cb_event_t event,
         break;
     case ESP_HF_CONNECTION_STATE_EVT:
         bda_to_string(param->conn_stat.remote_bda, peer);
+        if (param->conn_stat.state == ESP_HF_CONNECTION_STATE_SLC_CONNECTED) {
+            bt_link_request_central_role(param->conn_stat.remote_bda, "HFP SLC");
+        } else if (param->conn_stat.state ==
+                   ESP_HF_CONNECTION_STATE_DISCONNECTED) {
+            /* No call audio without the profile, whether or not an audio
+             * disconnect was reported first. */
+            bt_link_set_sniff_allowed(param->conn_stat.remote_bda,
+                                      BT_LINK_ACTIVE_FOR_HFP_AUDIO, true,
+                                      "HFP closed");
+        }
+        note_connection_for_codec(param->conn_stat.state);
         bt_hfp_ag_handle_connection_state(
             peer, (bt_hfp_ag_connection_state_t)param->conn_stat.state);
         break;
     case ESP_HF_AUDIO_STATE_EVT:
+        if (param->audio_stat.state == ESP_HF_AUDIO_STATE_CONNECTED ||
+            param->audio_stat.state == ESP_HF_AUDIO_STATE_CONNECTED_MSBC) {
+            bt_link_set_sniff_allowed(param->audio_stat.remote_addr,
+                                      BT_LINK_ACTIVE_FOR_HFP_AUDIO, false,
+                                      "HFP audio");
+        } else if (param->audio_stat.state ==
+                   ESP_HF_AUDIO_STATE_DISCONNECTED) {
+            bt_link_set_sniff_allowed(param->audio_stat.remote_addr,
+                                      BT_LINK_ACTIVE_FOR_HFP_AUDIO, true,
+                                      "HFP audio");
+        }
         bda_to_string(param->audio_stat.remote_addr, peer);
         handle_production_audio_event(peer, param);
+        note_audio_for_codec(param->audio_stat.state,
+                             param->audio_stat.remote_addr);
         break;
     case ESP_HF_BCS_RESPONSE_EVT:
         bda_to_string(param->bcs_rep.remote_addr, peer);
@@ -302,6 +427,8 @@ static void production_event_callback(esp_hf_cb_event_t event,
         break;
 #if CONFIG_BT_HFP_WBS_ENABLE
     case ESP_HF_WBS_RESPONSE_EVT:
+        bt_hfp_codec_pref_on_stack_codec(
+            param->wbs_rep.codec == ESP_HF_WBS_YES);
         bda_to_string(param->wbs_rep.remote_addr, peer);
         bt_hfp_ag_handle_codec_event(
             peer, param->wbs_rep.codec == ESP_HF_WBS_YES

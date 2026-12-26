@@ -2,12 +2,24 @@
 
 #include <ctype.h>
 #include <limits.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
 
 #include "bt_hfp_event_contract.h"
 
+#ifdef ESP_PLATFORM
+#include "esp_log.h"
+#define TAG "BT_DUPLEX_STATE"
+#endif
+
 bt_duplex_context_t g_bt_duplex_ctx;
+
+/* These diagnostics must remain writable when the authoritative state mutex is
+ * unavailable. They are process-lifetime, lock-free 32-bit atomics on ESP32;
+ * the public API widens the saturating count to uint64_t. */
+static atomic_uint s_health_report_failures_lifetime = 0U;
+static atomic_int s_last_health_report_error_lifetime = ESP_OK;
 
 static uint64_t next_health_event_count_locked(void)
 {
@@ -15,6 +27,49 @@ static uint64_t next_health_event_count_locked(void)
         g_bt_duplex_ctx.health_event_count++;
     }
     return g_bt_duplex_ctx.health_event_count;
+}
+
+static bool record_health_report_failure(esp_err_t error, bool update_last)
+{
+    if (error == ESP_OK) return false;
+
+    unsigned current = atomic_load_explicit(
+        &s_health_report_failures_lifetime, memory_order_relaxed);
+    bool first_failure = false;
+    while (current != UINT_MAX) {
+        const unsigned next = current + 1U;
+        if (atomic_compare_exchange_weak_explicit(
+                &s_health_report_failures_lifetime, &current, next,
+                memory_order_relaxed, memory_order_relaxed)) {
+            first_failure = current == 0U;
+            break;
+        }
+    }
+    if (update_last) {
+        atomic_store_explicit(&s_last_health_report_error_lifetime, error,
+                              memory_order_relaxed);
+    }
+    return first_failure;
+}
+
+static void log_health_report_failure_once(bool first_failure,
+                                           esp_err_t error)
+{
+#ifdef ESP_PLATFORM
+    if (first_failure) {
+        ESP_LOGE(TAG, "health report rejected: %s", esp_err_to_name(error));
+    }
+#else
+    (void)first_failure;
+    (void)error;
+#endif
+}
+
+static esp_err_t reject_health_report_before_lock(esp_err_t error)
+{
+    const bool first_failure = record_health_report_failure(error, true);
+    log_health_report_failure_once(first_failure, error);
+    return error;
 }
 
 static void note_delivery_result(esp_err_t result,
@@ -154,6 +209,10 @@ esp_err_t bt_duplex_state_init(void)
     memset(&g_bt_duplex_ctx, 0, sizeof(g_bt_duplex_ctx));
     g_bt_duplex_ctx.lock = lock;
     bt_duplex_snapshot_defaults(&g_bt_duplex_ctx.snapshot);
+#ifdef UNIT_TEST
+    g_bt_duplex_ctx.test_health_report_result = ESP_OK;
+    g_bt_duplex_ctx.test_force_i2s_state_armed = false;
+#endif
     g_bt_duplex_ctx.initialized = true;
     return ESP_OK;
 }
@@ -163,6 +222,32 @@ void bt_duplex_state_deinit(void)
     platform_mutex_t lock = g_bt_duplex_ctx.lock;
     memset(&g_bt_duplex_ctx, 0, sizeof(g_bt_duplex_ctx));
     platform_mutex_delete(lock);
+}
+
+esp_err_t bt_duplex_session_release_idle(uint32_t generation,
+                                         const char *peer_mac)
+{
+    if (!bt_duplex_valid_mac(peer_mac)) return ESP_ERR_INVALID_ARG;
+    esp_err_t err = bt_duplex_lock();
+    if (err != ESP_OK) return err;
+    const bt_duplex_snapshot_t *s = &g_bt_duplex_ctx.snapshot;
+    if (!s->peer_valid) return bt_duplex_unlock_result(ESP_OK);
+    if (generation == 0U || generation != s->session_generation ||
+        !bt_duplex_same_mac(peer_mac, s->peer_mac)) {
+        return bt_duplex_unlock_result(ESP_ERR_INVALID_STATE);
+    }
+    const bool idle =
+        s->a2dp_profile_state == BT_A2DP_PROFILE_DISCONNECTED &&
+        (s->hfp_profile_state == BT_HFP_PROFILE_DISCONNECTED ||
+         s->hfp_profile_state == BT_HFP_PROFILE_UNINITIALIZED) &&
+        bt_duplex_transient_resources_stopped_locked();
+    if (!idle) return bt_duplex_unlock_result(ESP_ERR_INVALID_STATE);
+
+    /* Only the claim on the peer goes. Everything else is reset by the
+     * session_begin that follows, which also needs the old mode and health
+     * to report what changed. */
+    g_bt_duplex_ctx.snapshot.peer_valid = false;
+    return bt_duplex_unlock_result(ESP_OK);
 }
 
 esp_err_t bt_duplex_session_begin(const char *peer_mac,
@@ -235,6 +320,20 @@ esp_err_t bt_duplex_get_snapshot(bt_duplex_snapshot_t *out)
     return bt_duplex_unlock_result(ESP_OK);
 }
 
+esp_err_t bt_duplex_get_health_report_diagnostics(
+    uint64_t *failure_count_out,
+    esp_err_t *last_error_out)
+{
+    if (failure_count_out == NULL || last_error_out == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *failure_count_out = (uint64_t)atomic_load_explicit(
+        &s_health_report_failures_lifetime, memory_order_relaxed);
+    *last_error_out = (esp_err_t)atomic_load_explicit(
+        &s_last_health_report_error_lifetime, memory_order_relaxed);
+    return ESP_OK;
+}
+
 #define DEFINE_ENUM_SETTER(name, field, type, count)                         \
     esp_err_t name(uint32_t generation, const char *peer_mac, type value)    \
     {                                                                        \
@@ -260,25 +359,36 @@ esp_err_t bt_duplex_set_health(uint32_t generation,
                                const char *error_text)
 {
     if (!BT_DUPLEX_ENUM_VALUE_VALID(health, BT_AUDIO_HEALTH_COUNT)) {
-        return ESP_ERR_INVALID_ARG;
+        return reject_health_report_before_lock(ESP_ERR_INVALID_ARG);
     }
     if (error_text != NULL &&
         strlen(error_text) >= BT_DUPLEX_ERROR_TEXT_LEN) {
-        return ESP_ERR_INVALID_SIZE;
+        return reject_health_report_before_lock(ESP_ERR_INVALID_SIZE);
     }
 
-    esp_err_t err = bt_duplex_lock();
-    if (err != ESP_OK) return err;
-    err = bt_duplex_validate_event_locked(generation, peer_mac);
-    if (err == ESP_OK &&
+    esp_err_t operation_err = bt_duplex_lock();
+    if (operation_err != ESP_OK) {
+        const bool first = record_health_report_failure(operation_err, true);
+        log_health_report_failure_once(first, operation_err);
+        return operation_err;
+    }
+#ifdef UNIT_TEST
+    if (g_bt_duplex_ctx.test_health_report_result != ESP_OK) {
+        operation_err = g_bt_duplex_ctx.test_health_report_result;
+    } else
+#endif
+    {
+        operation_err = bt_duplex_validate_event_locked(generation, peer_mac);
+    }
+    if (operation_err == ESP_OK &&
         g_bt_duplex_ctx.snapshot.health >= BT_AUDIO_HEALTH_FAULTED &&
         health < g_bt_duplex_ctx.snapshot.health) {
-        err = bt_duplex_illegal_locked();
+        operation_err = bt_duplex_illegal_locked();
     }
 
     bool changed = false;
     uint64_t count = 0U;
-    if (err == ESP_OK) {
+    if (operation_err == ESP_OK) {
         changed = g_bt_duplex_ctx.snapshot.health != health;
         g_bt_duplex_ctx.snapshot.health = health;
         g_bt_duplex_ctx.snapshot.last_error = error;
@@ -288,8 +398,29 @@ esp_err_t bt_duplex_set_health(uint32_t generation,
         g_bt_duplex_ctx.snapshot.last_error_text[n] = '\0';
         if (changed) count = next_health_event_count_locked();
     }
-    err = bt_duplex_unlock_result(err);
-    if (err != ESP_OK) return err;
+
+    bool first_report_failure = false;
+    if (operation_err != ESP_OK) {
+        first_report_failure =
+            record_health_report_failure(operation_err, true);
+    }
+
+    const esp_err_t unlock_err =
+        platform_mutex_unlock(g_bt_duplex_ctx.lock);
+    if (unlock_err != ESP_OK) {
+        const bool first_unlock_failure = record_health_report_failure(
+            unlock_err, operation_err == ESP_OK);
+        if (!first_report_failure) first_report_failure = first_unlock_failure;
+    }
+
+    if (operation_err != ESP_OK) {
+        log_health_report_failure_once(first_report_failure, operation_err);
+        return operation_err;
+    }
+    if (unlock_err != ESP_OK) {
+        log_health_report_failure_once(first_report_failure, unlock_err);
+        return unlock_err;
+    }
 
     if (changed) {
         note_delivery_result(bt_hfp_event_emit_health(
@@ -407,10 +538,35 @@ esp_err_t bt_duplex_record_i2s_timeout(uint32_t generation,
 #ifdef UNIT_TEST
 void bt_duplex_test_reset(void)
 {
+    atomic_store_explicit(&s_health_report_failures_lifetime, 0U,
+                          memory_order_relaxed);
+    atomic_store_explicit(&s_last_health_report_error_lifetime, ESP_OK,
+                          memory_order_relaxed);
     if (!g_bt_duplex_ctx.initialized) return;
     if (bt_duplex_lock() != ESP_OK) return;
     bt_duplex_snapshot_defaults(&g_bt_duplex_ctx.snapshot);
     g_bt_duplex_ctx.health_event_count = 0U;
+    g_bt_duplex_ctx.test_health_report_result = ESP_OK;
+    g_bt_duplex_ctx.test_force_i2s_state_armed = false;
+    (void)bt_duplex_unlock_result(ESP_OK);
+}
+
+void bt_duplex_test_set_health_report_result(esp_err_t result)
+{
+    if (!g_bt_duplex_ctx.initialized) return;
+    if (bt_duplex_lock() != ESP_OK) return;
+    g_bt_duplex_ctx.test_health_report_result = result;
+    (void)bt_duplex_unlock_result(ESP_OK);
+}
+
+void bt_duplex_test_force_i2s_state_result(bt_hfp_i2s_state_t target_state,
+                                           esp_err_t result)
+{
+    if (!g_bt_duplex_ctx.initialized) return;
+    if (bt_duplex_lock() != ESP_OK) return;
+    g_bt_duplex_ctx.test_force_i2s_state_armed = true;
+    g_bt_duplex_ctx.test_force_i2s_state_target = target_state;
+    g_bt_duplex_ctx.test_force_i2s_state_result = result;
     (void)bt_duplex_unlock_result(ESP_OK);
 }
 #endif

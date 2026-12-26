@@ -148,6 +148,13 @@ esp_err_t bt_duplex_set_a2dp_profile_state(uint32_t generation,
     }
     if (err == ESP_OK) {
         g_bt_duplex_ctx.snapshot.a2dp_profile_state = state;
+        /* No profile, no stream. The stack can close the profile without an
+         * audio stop event (a local disconnect straight after a suspend
+         * request does), and the session outlives A2DP while HFP stays
+         * connected, so nothing else would clear this. */
+        if (state == BT_A2DP_PROFILE_DISCONNECTED) {
+            g_bt_duplex_ctx.snapshot.a2dp_audio_state = BT_A2DP_AUDIO_STOPPED;
+        }
     }
     return bt_duplex_unlock_result(err);
 }
@@ -263,6 +270,13 @@ esp_err_t bt_duplex_set_i2s_state_with_error(
     esp_err_t err = bt_duplex_lock();
     if (err != ESP_OK) return err;
     err = bt_duplex_validate_event_locked(generation, peer_mac);
+#ifdef UNIT_TEST
+    if (err == ESP_OK && g_bt_duplex_ctx.test_force_i2s_state_armed &&
+        g_bt_duplex_ctx.test_force_i2s_state_target == state) {
+        err = g_bt_duplex_ctx.test_force_i2s_state_result;
+        g_bt_duplex_ctx.test_force_i2s_state_armed = false;
+    }
+#endif
     bool changed = false;
     if (err == ESP_OK &&
         !i2s_transition_ok(g_bt_duplex_ctx.snapshot.i2s_state, state)) {

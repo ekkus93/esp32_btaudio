@@ -17,6 +17,7 @@
 #include "beep_manager.h"
 #include <string.h>
 #include <math.h>
+#include <stdlib.h>
 
 /* ============================================================================
  * Test Fixtures
@@ -440,6 +441,203 @@ void test_beep_zero_amplitude_defaults_to_7500(void)
 }
 
 /* ============================================================================
+ * Waveform accuracy: the single-precision generator against a double reference
+ * ============================================================================ */
+#define WAVE_RATE 44100U
+#define WAVE_FADE_FRAMES ((WAVE_RATE * 10U) / 1000U) /* BEEP_FADE_MS = 10 */
+
+static double reference_sample(size_t idx, size_t total, double freq_hz,
+                               double amplitude)
+{
+    double env = 1.0;
+    if (total > WAVE_FADE_FRAMES * 2U) {
+        if (idx < WAVE_FADE_FRAMES) {
+            env = 0.5 * (1.0 - cos(M_PI * (double)idx / WAVE_FADE_FRAMES));
+        } else if (total - idx <= WAVE_FADE_FRAMES) {
+            env = 0.5 * (1.0 - cos(M_PI * (double)(total - idx) /
+                                   WAVE_FADE_FRAMES));
+        }
+    }
+    double phase = fmod(2.0 * M_PI * freq_hz / (double)WAVE_RATE * (double)idx,
+                        2.0 * M_PI);
+    return sin(phase) * env * amplitude;
+}
+
+/* Fill a whole beep in uneven calls, so the oscillator is restarted from the
+ * stored phase many times, and return the worst error against the reference. */
+static double worst_waveform_error(audio_bit_depth_t depth, double freq_hz,
+                                   uint32_t duration_ms, uint16_t amplitude)
+{
+    static const size_t call_frames[] = {256U, 175U, 1U, 512U, 33U};
+    s_test_config.bit_depth = depth;
+    beep_request_t req = {
+        .duration_ms = duration_ms, .freq_hz = freq_hz, .amplitude = amplitude};
+    TEST_ASSERT_EQUAL(ESP_OK, beep_manager_play(&req, &s_test_config));
+
+    const size_t total = ((size_t)duration_ms * WAVE_RATE) / 1000U;
+    const double ref_amp = depth == AUDIO_BIT_DEPTH_16
+        ? (double)amplitude : (double)amplitude * 65536.0;
+    static int32_t buffer[512U * 2U];
+    double worst = 0.0;
+    size_t idx = 0U;
+    for (unsigned call = 0U; idx < total; call++) {
+        size_t frames = call_frames[call % 5U];
+        if (frames > total - idx) frames = total - idx;
+        const size_t frame_bytes = depth == AUDIO_BIT_DEPTH_16 ? 4U : 8U;
+        memset(buffer, 0, sizeof(buffer));
+        beep_overlay_fill((uint8_t *)buffer, frames * frame_bytes,
+                          &s_test_config);
+        for (size_t f = 0U; f < frames; f++) {
+            /* Mixed into silence: base*7/10 + beep*5/10 = beep/2, truncated. */
+            double want = trunc(trunc(reference_sample(idx + f, total, freq_hz,
+                                                       ref_amp)) / 2.0);
+            double left, right;
+            if (depth == AUDIO_BIT_DEPTH_16) {
+                const int16_t *s = (const int16_t *)buffer;
+                left = s[f * 2U]; right = s[f * 2U + 1U];
+            } else {
+                left = buffer[f * 2U]; right = buffer[f * 2U + 1U];
+            }
+            TEST_ASSERT_TRUE(left == right);
+            if (fabs(left - want) > worst) worst = fabs(left - want);
+        }
+        idx += frames;
+    }
+    return worst;
+}
+
+void test_beep_waveform_16bit_matches_reference_across_calls(void)
+{
+    /* Two seconds of middle C: 345 oscillator restarts, both fades. */
+    TEST_ASSERT_TRUE(worst_waveform_error(AUDIO_BIT_DEPTH_16, 261.63, 2000U,
+                                          7500U) <= 2.0);
+}
+
+void test_beep_waveform_16bit_high_frequency_full_scale(void)
+{
+    TEST_ASSERT_TRUE(worst_waveform_error(AUDIO_BIT_DEPTH_16, 8000.0, 500U,
+                                          32767U) <= 3.0);
+}
+
+void test_beep_waveform_32bit_matches_reference_across_calls(void)
+{
+    /* A quarter of one 16-bit step, in 32-bit units (single precision keeps
+     * 24 bits, so the low byte is not exact). */
+    TEST_ASSERT_TRUE(worst_waveform_error(AUDIO_BIT_DEPTH_32, 261.63, 2000U,
+                                          7500U) <= 0.25 * 65536.0);
+}
+
+void test_beep_32bit_amplitude_above_int32_range_is_clamped(void)
+{
+    /* amplitude << 16 exceeds INT32_MAX: the peaks must clamp, not wrap. */
+    s_test_config.bit_depth = AUDIO_BIT_DEPTH_32;
+    beep_request_t req = {
+        .duration_ms = 100U, .freq_hz = 1000.0, .amplitude = 65535U};
+    TEST_ASSERT_EQUAL(ESP_OK, beep_manager_play(&req, &s_test_config));
+    static int32_t buffer[2048U * 2U];
+    memset(buffer, 0, sizeof(buffer));
+    beep_overlay_fill((uint8_t *)buffer, sizeof(buffer), &s_test_config);
+    int32_t peak = 0, trough = 0;
+    for (size_t f = WAVE_FADE_FRAMES; f < 2048U; f++) {
+        if (buffer[f * 2U] > peak) peak = buffer[f * 2U];
+        if (buffer[f * 2U] < trough) trough = buffer[f * 2U];
+    }
+    /* Clamped beep is just under 2^31, mixed at one half. */
+    TEST_ASSERT_INT32_WITHIN(1024, INT32_MAX / 2, peak);
+    TEST_ASSERT_INT32_WITHIN(1024, -(INT32_MAX / 2), trough);
+}
+
+/* ============================================================================
+ * Restart: the beep begins again from its fade-in
+ * ============================================================================ */
+void test_beep_restart_replays_the_fade_in_and_full_length(void)
+{
+    beep_request_t req = {
+        .duration_ms = 100U, .freq_hz = 1000.0, .amplitude = 8000U};
+    TEST_ASSERT_EQUAL(ESP_OK, beep_manager_play(&req, &s_test_config));
+    const size_t total = (100U * WAVE_RATE) / 1000U;
+
+    /* 30 ms in: past the fade-in, at full level. */
+    static int16_t buffer[4410U * 2U];
+    memset(buffer, 0, sizeof(buffer));
+    beep_overlay_fill((uint8_t *)buffer, 1323U * 4U, &s_test_config);
+
+    beep_overlay_restart();
+    TEST_ASSERT_TRUE(beep_overlay_is_active());
+
+    /* The whole beep follows, identical to one that was never interrupted. */
+    memset(buffer, 0, sizeof(buffer));
+    beep_overlay_fill((uint8_t *)buffer, total * 4U, &s_test_config);
+    for (size_t f = 0U; f < total; f++) {
+        double want = trunc(trunc(reference_sample(f, total, 1000.0, 8000.0)) /
+                            2.0);
+        TEST_ASSERT_INT16_WITHIN(2, (int16_t)want, buffer[f * 2U]);
+    }
+    /* Quiet at the very start: this is the fade-in, not full level. */
+    for (size_t f = 0U; f < 20U; f++) {
+        TEST_ASSERT_INT16_WITHIN(60, 0, buffer[f * 2U]);
+    }
+    /* And it ends where a full-length beep ends: the next fill completes it. */
+    beep_overlay_fill((uint8_t *)buffer, 4U, &s_test_config);
+    TEST_ASSERT_FALSE(beep_overlay_is_active());
+}
+
+void test_beep_hold_mixes_nothing_until_the_restart(void)
+{
+    beep_request_t req = {
+        .duration_ms = 100U, .freq_hz = 1000.0, .amplitude = 8000U};
+    TEST_ASSERT_EQUAL(ESP_OK, beep_manager_play(&req, &s_test_config));
+    static int16_t buffer[2048U * 2U];
+    beep_overlay_fill((uint8_t *)buffer, 1000U * 4U, &s_test_config);
+
+    beep_overlay_hold();
+    memset(buffer, 0, sizeof(buffer));
+    beep_overlay_fill((uint8_t *)buffer, sizeof(buffer), &s_test_config);
+    for (size_t i = 0U; i < 2048U * 2U; i++) {
+        TEST_ASSERT_EQUAL_INT16(0, buffer[i]);
+    }
+    TEST_ASSERT_TRUE(beep_overlay_is_active());
+
+    /* The restart plays the beep from its first frame. */
+    beep_overlay_restart();
+    beep_overlay_fill((uint8_t *)buffer, sizeof(buffer), &s_test_config);
+    const size_t total = (100U * WAVE_RATE) / 1000U;
+    for (size_t f = 0U; f < 2048U; f++) {
+        double want = trunc(trunc(reference_sample(f, total, 1000.0, 8000.0)) /
+                            2.0);
+        TEST_ASSERT_INT16_WITHIN(2, (int16_t)want, buffer[f * 2U]);
+    }
+}
+
+void test_beep_new_request_clears_a_hold(void)
+{
+    beep_request_t req = {
+        .duration_ms = 100U, .freq_hz = 1000.0, .amplitude = 8000U};
+    TEST_ASSERT_EQUAL(ESP_OK, beep_manager_play(&req, &s_test_config));
+    beep_overlay_hold();
+    beep_overlay_stop();
+    TEST_ASSERT_EQUAL(ESP_OK, beep_manager_play(&req, &s_test_config));
+
+    int16_t buffer[512U * 2U] = {0};
+    beep_overlay_fill((uint8_t *)buffer, sizeof(buffer), &s_test_config);
+    int peak = 0;
+    for (size_t f = 0U; f < 512U; f++) {
+        if (abs(buffer[f * 2U]) > peak) peak = abs(buffer[f * 2U]);
+    }
+    TEST_ASSERT_GREATER_THAN_INT(1000, peak);
+}
+
+void test_beep_restart_without_a_beep_does_nothing(void)
+{
+    beep_overlay_restart();
+    TEST_ASSERT_FALSE(beep_overlay_is_active());
+
+    int16_t buffer[64] = {0};
+    beep_overlay_fill((uint8_t *)buffer, sizeof(buffer), &s_test_config);
+    for (size_t i = 0U; i < 64U; i++) TEST_ASSERT_EQUAL_INT16(0, buffer[i]);
+}
+
+/* ============================================================================
  * Unity Test Runner
  * ============================================================================ */
 
@@ -479,6 +677,16 @@ int main(void)
     RUN_TEST(test_beep_overlay_stop_deactivates);
     RUN_TEST(test_beep_unsupported_bit_depth_rejected);
     RUN_TEST(test_beep_overlay_fill_mixes_32bit);
+
+    RUN_TEST(test_beep_waveform_16bit_matches_reference_across_calls);
+    RUN_TEST(test_beep_waveform_16bit_high_frequency_full_scale);
+    RUN_TEST(test_beep_waveform_32bit_matches_reference_across_calls);
+    RUN_TEST(test_beep_32bit_amplitude_above_int32_range_is_clamped);
+
+    RUN_TEST(test_beep_restart_replays_the_fade_in_and_full_length);
+    RUN_TEST(test_beep_hold_mixes_nothing_until_the_restart);
+    RUN_TEST(test_beep_new_request_clears_a_hold);
+    RUN_TEST(test_beep_restart_without_a_beep_does_nothing);
 
     return UNITY_END();
 }

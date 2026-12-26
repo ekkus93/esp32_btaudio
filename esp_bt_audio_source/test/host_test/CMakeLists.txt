@@ -81,30 +81,54 @@ if(NOT unity_FOUND)
     FetchContent_MakeAvailable(unity)
 endif()
 
-# Add test executables
-add_executable(test_commands test_commands.c
-    test_commands_parse.c
-    test_commands_audio.c
-    test_commands_bt.c
-    ../../components/command_interface/commands.c
+# Shared source bundles to avoid repeating the same file lists across
+# every bt_manager-heavy / i2s_manager-heavy test target.
+set(BT_MANAGER_CORE_SOURCES
     ../../components/bt_manager/bt_manager.c
+    ../../components/bt_manager/bt_manager_profiles.c
+    ../../components/bt_manager/bt_ctx_lock.c
     ../../components/bt_manager/bt_manager_ops.c
     ../../components/bt_manager/bt_manager_mocks.c
     ../../components/bt_manager/bt_pairing_store.c
     ../../components/bt_manager/bt_scan.c
     ../../components/bt_manager/bt_connection.c
     ../../components/bt_manager/bt_events_gap.c
+    ../../components/bt_manager/bt_link_sniff.c
+    ../../components/bt_manager/bt_link_central.c
     ../../components/bt_manager/bt_events_a2dp.c
+    ../../components/bt_manager/bt_events_a2dp_binding.c
+    ../../components/bt_manager/bt_events_a2dp_data.c
     ../../components/bt_manager/bt_events_avrc.c
+)
+set(BT_MANAGER_TEST_MOCKS
+    mocks/mock_a2dp.c
+    mocks/mock_avrc.c
+    mocks/mock_gap.c
+    mocks/nvs_storage_mock.c
+    mocks/mock_audio_and_btstate.c
+    mocks/bt_manager_test_hooks.c
+    mocks/fake_esp_err.c
+)
+set(I2S_MANAGER_TEST_SOURCES
+    ../../components/audio_processor/audio_util.c
+    ../../components/audio_processor/i2s_manager.c
+    mocks/fake_esp_err.c
+    mocks/fake_log.c
+    mocks/fake_queue.c
+    mocks/mock_i2s_std.c
+)
+
+# Add test executables
+add_executable(test_commands
+    test_commands.c
+    test_commands_parse.c
+    test_commands_audio.c
+    test_commands_bt.c
+    ../../components/command_interface/commands.c
+    ${BT_MANAGER_CORE_SOURCES}
     mocks/mock_uart.c
-    mocks/mock_gap.c)
-target_sources(test_commands PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_commands PRIVATE mocks/bt_manager_test_hooks.c)
-target_sources(test_commands PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_commands PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_commands PRIVATE mocks/fake_esp_err.c)
-target_sources(test_commands PRIVATE mocks/mock_a2dp.c)
-target_sources(test_commands PRIVATE mocks/mock_avrc.c)
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/audio_processor_host_stub.c)
 target_link_libraries(test_commands unity util_safe_host command_interface_host platform_shim_host)
 target_compile_definitions(test_commands PRIVATE UNIT_TEST)
 
@@ -113,150 +137,71 @@ enable_testing()
 add_test(NAME test_commands COMMAND $<TARGET_FILE:test_commands>)
 
 # Command handler audio tests (Phase 1 - error paths and edge cases)
-add_executable(test_cmd_handlers_audio test_cmd_handlers_audio.c
+add_executable(test_cmd_handlers_audio
+    test_cmd_handlers_audio.c
     ../../components/command_interface/commands.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c
-    ../../components/bt_manager/bt_pairing_store.c
-    ../../components/bt_manager/bt_scan.c
-    ../../components/bt_manager/bt_connection.c
-    ../../components/bt_manager/bt_events_gap.c
-    ../../components/bt_manager/bt_events_a2dp.c
-    ../../components/bt_manager/bt_events_avrc.c
+    ${BT_MANAGER_CORE_SOURCES}
     mocks/mock_uart.c
-    mocks/mock_gap.c
-    mocks/mock_a2dp.c
-    mocks/mock_avrc.c)
-target_sources(test_cmd_handlers_audio PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_cmd_handlers_audio PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_cmd_handlers_audio PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_cmd_handlers_audio PRIVATE mocks/fake_esp_err.c)
-target_sources(test_cmd_handlers_audio PRIVATE mocks/bt_manager_test_hooks.c)
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/audio_processor_host_stub.c)
 target_link_libraries(test_cmd_handlers_audio unity util_safe_host command_interface_host platform_shim_host)
 target_compile_definitions(test_cmd_handlers_audio PRIVATE UNIT_TEST)
 add_test(NAME test_cmd_handlers_audio COMMAND $<TARGET_FILE:test_cmd_handlers_audio>)
 
 # Command handler Bluetooth tests (Phase 1 - BT command error paths)
-add_executable(test_cmd_handlers_bt test_cmd_handlers_bt.c
+add_executable(test_cmd_handlers_bt
+    test_cmd_handlers_bt.c
     ../../components/command_interface/commands.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c
-    ../../components/bt_manager/bt_pairing_store.c
-    ../../components/bt_manager/bt_scan.c
-    ../../components/bt_manager/bt_connection.c
-    ../../components/bt_manager/bt_events_gap.c
-    ../../components/bt_manager/bt_events_a2dp.c
-    ../../components/bt_manager/bt_events_avrc.c
+    ${BT_MANAGER_CORE_SOURCES}
     mocks/mock_uart.c
-    mocks/mock_gap.c
-    mocks/mock_a2dp.c
-    mocks/mock_avrc.c)
-target_sources(test_cmd_handlers_bt PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_cmd_handlers_bt PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_cmd_handlers_bt PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_cmd_handlers_bt PRIVATE mocks/fake_esp_err.c)
-target_sources(test_cmd_handlers_bt PRIVATE mocks/bt_manager_test_hooks.c)
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/audio_processor_host_stub.c)
 target_link_libraries(test_cmd_handlers_bt unity util_safe_host command_interface_host platform_shim_host)
 target_compile_definitions(test_cmd_handlers_bt PRIVATE UNIT_TEST)
 add_test(NAME test_cmd_handlers_bt COMMAND $<TARGET_FILE:test_cmd_handlers_bt>)
 
 # Phase 7.1: component integration flows (command -> BT -> audio, pairing persistence)
-add_executable(test_integration_flows test_integration_flows.c
+add_executable(test_integration_flows
+    test_integration_flows.c
     ../../components/command_interface/commands.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c
-    ../../components/bt_manager/bt_pairing_store.c
-    ../../components/bt_manager/bt_scan.c
-    ../../components/bt_manager/bt_connection.c
-    ../../components/bt_manager/bt_events_gap.c
-    ../../components/bt_manager/bt_events_a2dp.c
-    ../../components/bt_manager/bt_events_avrc.c
+    ${BT_MANAGER_CORE_SOURCES}
     mocks/mock_uart.c
-    mocks/mock_gap.c
-    mocks/mock_a2dp.c
-    mocks/mock_avrc.c)
-target_sources(test_integration_flows PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_integration_flows PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_integration_flows PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_integration_flows PRIVATE mocks/fake_esp_err.c)
-target_sources(test_integration_flows PRIVATE mocks/bt_manager_test_hooks.c)
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/audio_processor_host_stub.c)
 target_link_libraries(test_integration_flows unity util_safe_host command_interface_host platform_shim_host)
 target_compile_definitions(test_integration_flows PRIVATE UNIT_TEST)
 add_test(NAME test_integration_flows COMMAND $<TARGET_FILE:test_integration_flows>)
 
 # Phase 7.2: concurrency/race behavior (command+BT events, audio callback+volume+beep, command flood)
-add_executable(test_concurrency test_concurrency.c
+add_executable(test_concurrency
+    test_concurrency.c
     ../../components/command_interface/commands.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c
-    ../../components/bt_manager/bt_pairing_store.c
-    ../../components/bt_manager/bt_scan.c
-    ../../components/bt_manager/bt_connection.c
-    ../../components/bt_manager/bt_events_gap.c
-    ../../components/bt_manager/bt_events_a2dp.c
-    ../../components/bt_manager/bt_events_avrc.c
+    ${BT_MANAGER_CORE_SOURCES}
     mocks/mock_uart.c
-    mocks/mock_gap.c
-    mocks/mock_a2dp.c
-    mocks/mock_avrc.c)
-target_sources(test_concurrency PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_concurrency PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_concurrency PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_concurrency PRIVATE mocks/fake_esp_err.c)
-target_sources(test_concurrency PRIVATE mocks/bt_manager_test_hooks.c)
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/audio_processor_host_stub.c)
 target_link_libraries(test_concurrency unity util_safe_host command_interface_host platform_shim_host)
 target_compile_definitions(test_concurrency PRIVATE UNIT_TEST)
 add_test(NAME test_concurrency COMMAND $<TARGET_FILE:test_concurrency>)
 
-add_executable(test_bluetooth test_bluetooth.c test_bluetooth_cases.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c
-    ../../components/bt_manager/bt_pairing_store.c
-    ../../components/bt_manager/bt_scan.c
-    ../../components/bt_manager/bt_connection.c
-    ../../components/bt_manager/bt_events_gap.c
-    ../../components/bt_manager/bt_events_a2dp.c
-    ../../components/bt_manager/bt_events_avrc.c
-    mocks/mock_i2s.c)
+add_executable(test_bluetooth
+    test_bluetooth.c
+    test_bluetooth_cases.c
+    ${BT_MANAGER_CORE_SOURCES}
+    mocks/mock_i2s.c
+    ${BT_MANAGER_TEST_MOCKS})
 # Ensure test hooks are linked for bt_manager tests
-target_sources(test_bluetooth PRIVATE mocks/bt_manager_test_hooks.c)
 # Link with math library for sin function
 target_link_libraries(test_bluetooth unity m util_safe_host platform_shim_host)
-target_sources(test_bluetooth PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_bluetooth PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_bluetooth PRIVATE mocks/fake_esp_err.c)
-target_sources(test_bluetooth PRIVATE mocks/mock_gap.c)
-target_sources(test_bluetooth PRIVATE mocks/mock_a2dp.c)
-target_sources(test_bluetooth PRIVATE mocks/mock_avrc.c)
 target_compile_definitions(test_bluetooth PRIVATE UNIT_TEST)
 add_test(NAME test_bluetooth COMMAND $<TARGET_FILE:test_bluetooth>)
 
 # AVRCP/A2DP init order test for bt_manager (uses test-only profile init hook)
 add_executable(test_bt_manager_profiles
     test_bt_manager_profiles.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c
-    ../../components/bt_manager/bt_pairing_store.c
-    ../../components/bt_manager/bt_scan.c
-    ../../components/bt_manager/bt_connection.c
-    ../../components/bt_manager/bt_events_gap.c
-    ../../components/bt_manager/bt_events_a2dp.c
-    ../../components/bt_manager/bt_events_avrc.c
-    mocks/mock_a2dp.c
-    mocks/mock_avrc.c
-    mocks/mock_gap.c
-    mocks/nvs_storage_mock.c
-    mocks/mock_audio_and_btstate.c
-    mocks/bt_manager_test_hooks.c
-    mocks/fake_esp_err.c
+    ${BT_MANAGER_CORE_SOURCES}
+    ${BT_MANAGER_TEST_MOCKS}
     mocks/fake_log.c)
-target_sources(test_bt_manager_profiles PRIVATE ../../components/bt_manager/bt_events_avrc.c)
 target_compile_definitions(test_bt_manager_profiles PRIVATE UNIT_TEST)
 target_link_libraries(test_bt_manager_profiles unity util_safe_host platform_shim_host)
 add_test(NAME test_bt_manager_profiles COMMAND $<TARGET_FILE:test_bt_manager_profiles>)
@@ -264,24 +209,9 @@ add_test(NAME test_bt_manager_profiles COMMAND $<TARGET_FILE:test_bt_manager_pro
 # Phase 5.1: bt_manager edge cases (profile init partial failures, connection, pairing)
 add_executable(test_bt_manager_edge_cases
     test_bt_manager_edge_cases.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c
-    ../../components/bt_manager/bt_pairing_store.c
-    ../../components/bt_manager/bt_scan.c
-    ../../components/bt_manager/bt_connection.c
-    ../../components/bt_manager/bt_events_gap.c
-    ../../components/bt_manager/bt_events_a2dp.c
-    ../../components/bt_manager/bt_events_avrc.c
-    mocks/mock_a2dp.c
-    mocks/mock_avrc.c
-    mocks/mock_gap.c
-    mocks/nvs_storage_mock.c
-    mocks/mock_audio_and_btstate.c
-    mocks/bt_manager_test_hooks.c
-    mocks/fake_esp_err.c
+    ${BT_MANAGER_CORE_SOURCES}
+    ${BT_MANAGER_TEST_MOCKS}
     mocks/fake_log.c)
-target_sources(test_bt_manager_edge_cases PRIVATE ../../components/bt_manager/bt_events_avrc.c)
 target_compile_definitions(test_bt_manager_edge_cases PRIVATE UNIT_TEST)
 target_link_libraries(test_bt_manager_edge_cases unity util_safe_host platform_shim_host)
 add_test(NAME test_bt_manager_edge_cases COMMAND $<TARGET_FILE:test_bt_manager_edge_cases>)
@@ -290,6 +220,7 @@ add_test(NAME test_bt_manager_edge_cases COMMAND $<TARGET_FILE:test_bt_manager_e
 add_executable(test_bt_connection_manager_edge_cases
     test_bt_connection_manager_edge_cases.c
     ../../components/bt_manager/bt_connection_manager.c
+    mocks/fake_reconnect_sched.c
     mocks/mock_a2dp.c
     mocks/mock_gap.c
     mocks/fake_log.c
@@ -510,51 +441,25 @@ target_link_libraries(test_uart_upsample2x unity util_safe_host platform_shim_ho
 add_test(NAME test_uart_upsample2x COMMAND $<TARGET_FILE:test_uart_upsample2x>)
 
 # UARTAUDIO step 5: UARTAUDIO command plumbing + cmd_process streaming gate
-add_executable(test_uart_audio_cmd test_uart_audio_cmd.c
+add_executable(test_uart_audio_cmd
+    test_uart_audio_cmd.c
     ../../components/command_interface/commands.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c
-    ../../components/bt_manager/bt_pairing_store.c
-    ../../components/bt_manager/bt_scan.c
-    ../../components/bt_manager/bt_connection.c
-    ../../components/bt_manager/bt_events_gap.c
-    ../../components/bt_manager/bt_events_a2dp.c
-    ../../components/bt_manager/bt_events_avrc.c
+    ${BT_MANAGER_CORE_SOURCES}
     mocks/mock_uart.c
-    mocks/mock_gap.c
-    mocks/mock_a2dp.c
-    mocks/mock_avrc.c)
-target_sources(test_uart_audio_cmd PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_uart_audio_cmd PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_uart_audio_cmd PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_uart_audio_cmd PRIVATE mocks/fake_esp_err.c)
-target_sources(test_uart_audio_cmd PRIVATE mocks/bt_manager_test_hooks.c)
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/audio_processor_host_stub.c)
 target_link_libraries(test_uart_audio_cmd unity util_safe_host command_interface_host platform_shim_host)
 target_compile_definitions(test_uart_audio_cmd PRIVATE UNIT_TEST)
 add_test(NAME test_uart_audio_cmd COMMAND $<TARGET_FILE:test_uart_audio_cmd>)
 
 # Dual-UART command interface (secondary command port routing)
-add_executable(test_cmd_dual_uart test_cmd_dual_uart.c
+add_executable(test_cmd_dual_uart
+    test_cmd_dual_uart.c
     ../../components/command_interface/commands.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c
-    ../../components/bt_manager/bt_pairing_store.c
-    ../../components/bt_manager/bt_scan.c
-    ../../components/bt_manager/bt_connection.c
-    ../../components/bt_manager/bt_events_gap.c
-    ../../components/bt_manager/bt_events_a2dp.c
-    ../../components/bt_manager/bt_events_avrc.c
+    ${BT_MANAGER_CORE_SOURCES}
     mocks/mock_uart.c
-    mocks/mock_gap.c
-    mocks/mock_a2dp.c
-    mocks/mock_avrc.c)
-target_sources(test_cmd_dual_uart PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_cmd_dual_uart PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_cmd_dual_uart PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_cmd_dual_uart PRIVATE mocks/fake_esp_err.c)
-target_sources(test_cmd_dual_uart PRIVATE mocks/bt_manager_test_hooks.c)
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/audio_processor_host_stub.c)
 target_link_libraries(test_cmd_dual_uart unity util_safe_host command_interface_host platform_shim_host)
 target_compile_definitions(test_cmd_dual_uart PRIVATE UNIT_TEST)
 add_test(NAME test_cmd_dual_uart COMMAND $<TARGET_FILE:test_cmd_dual_uart>)
@@ -663,6 +568,52 @@ target_compile_definitions(test_audio_processor_diag PRIVATE CONFIG_BT_MOCK_TEST
 target_link_libraries(test_audio_processor_diag unity util_safe_host platform_shim_host)
 add_test(NAME test_audio_processor_diag COMMAND $<TARGET_FILE:test_audio_processor_diag>)
 
+# Audio processor config setter/getter tests (FILE_SPLIT_TODO_2026-07-31 Part C)
+add_executable(test_audio_processor_config
+    test_audio_processor_config.c
+    ../../components/audio_processor/audio_processor.c
+    ../../components/audio_processor/audio_processor_engine.c
+    ../../components/audio_processor/audio_processor_config.c
+    ../../components/audio_processor/audio_processor_test_hooks.c
+    ../../components/audio_processor/audio_processor_diag.c
+    ../../components/audio_processor/audio_processor_sync_diag.c
+    ../../components/audio_processor/audio_processor_state.c
+    mocks/audio_processor_core_logic_stubs.c
+    mocks/fake_log.c
+    mocks/fake_esp_err.c
+    mocks/fake_semphr.c)
+target_include_directories(test_audio_processor_config PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/audio_processor/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/util_safe/include)
+target_compile_definitions(test_audio_processor_config PRIVATE CONFIG_BT_MOCK_TESTING UNIT_TEST)
+target_link_libraries(test_audio_processor_config unity util_safe_host platform_shim_host)
+add_test(NAME test_audio_processor_config COMMAND $<TARGET_FILE:test_audio_processor_config>)
+
+# Audio processor apply_volume/sync_diag/accessor tests (FILE_SPLIT_TODO_2026-07-31 Part C)
+add_executable(test_audio_processor_runtime
+    test_audio_processor_runtime.c
+    ../../components/audio_processor/audio_processor.c
+    ../../components/audio_processor/audio_processor_engine.c
+    ../../components/audio_processor/audio_processor_config.c
+    ../../components/audio_processor/audio_processor_test_hooks.c
+    ../../components/audio_processor/audio_processor_diag.c
+    ../../components/audio_processor/audio_processor_sync_diag.c
+    ../../components/audio_processor/audio_processor_state.c
+    mocks/audio_processor_core_logic_stubs.c
+    mocks/fake_log.c
+    mocks/fake_esp_err.c
+    mocks/fake_semphr.c)
+target_include_directories(test_audio_processor_runtime PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks
+    ${CMAKE_CURRENT_SOURCE_DIR}/mocks/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/audio_processor/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/util_safe/include)
+target_compile_definitions(test_audio_processor_runtime PRIVATE CONFIG_BT_MOCK_TESTING UNIT_TEST)
+target_link_libraries(test_audio_processor_runtime unity util_safe_host platform_shim_host)
+add_test(NAME test_audio_processor_runtime COMMAND $<TARGET_FILE:test_audio_processor_runtime>)
+
 # Audio processor beep edge case tests (Phase 3.1 - TDD)
 add_executable(test_audio_processor_beep_edge_cases test_audio_processor_beep_edge_cases.c
     ../../components/audio_processor/audio_processor_beep.c
@@ -695,13 +646,9 @@ target_link_libraries(test_beep_manager_edge_cases unity m)
 add_test(NAME test_beep_manager_edge_cases COMMAND $<TARGET_FILE:test_beep_manager_edge_cases>)
 
 # I2S Manager configuration error tests (Phase 4.1 - TDD)
-add_executable(test_i2s_manager_config_errors test_i2s_manager_config_errors.c
-    ../../components/audio_processor/i2s_manager.c
-    ../../components/audio_processor/audio_util.c
-    mocks/mock_i2s_std.c
-    mocks/fake_queue.c
-    mocks/fake_log.c
-    mocks/fake_esp_err.c)
+add_executable(test_i2s_manager_config_errors
+    test_i2s_manager_config_errors.c
+    ${I2S_MANAGER_TEST_SOURCES})
 target_include_directories(test_i2s_manager_config_errors PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/mocks
     ${CMAKE_CURRENT_SOURCE_DIR}/mocks/include
@@ -711,13 +658,9 @@ target_link_libraries(test_i2s_manager_config_errors unity m util_safe_host)
 add_test(NAME test_i2s_manager_config_errors COMMAND $<TARGET_FILE:test_i2s_manager_config_errors>)
 
 # I2S Manager runtime error tests (Phase 4.2 - TDD)
-add_executable(test_i2s_manager_runtime_errors test_i2s_manager_runtime_errors.c
-    ../../components/audio_processor/i2s_manager.c
-    ../../components/audio_processor/audio_util.c
-    mocks/mock_i2s_std.c
-    mocks/fake_queue.c
-    mocks/fake_log.c
-    mocks/fake_esp_err.c)
+add_executable(test_i2s_manager_runtime_errors
+    test_i2s_manager_runtime_errors.c
+    ${I2S_MANAGER_TEST_SOURCES})
 target_include_directories(test_i2s_manager_runtime_errors PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/mocks
     ${CMAKE_CURRENT_SOURCE_DIR}/mocks/include
@@ -727,13 +670,9 @@ target_link_libraries(test_i2s_manager_runtime_errors unity m util_safe_host)
 add_test(NAME test_i2s_manager_runtime_errors COMMAND $<TARGET_FILE:test_i2s_manager_runtime_errors>)
 
 # I2S Manager cleanup error tests (Phase 4.3 - TDD)
-add_executable(test_i2s_manager_cleanup_errors test_i2s_manager_cleanup_errors.c
-    ../../components/audio_processor/i2s_manager.c
-    ../../components/audio_processor/audio_util.c
-    mocks/mock_i2s_std.c
-    mocks/fake_queue.c
-    mocks/fake_log.c
-    mocks/fake_esp_err.c)
+add_executable(test_i2s_manager_cleanup_errors
+    test_i2s_manager_cleanup_errors.c
+    ${I2S_MANAGER_TEST_SOURCES})
 target_include_directories(test_i2s_manager_cleanup_errors PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/mocks
     ${CMAKE_CURRENT_SOURCE_DIR}/mocks/include
@@ -743,13 +682,9 @@ target_link_libraries(test_i2s_manager_cleanup_errors unity m util_safe_host)
 add_test(NAME test_i2s_manager_cleanup_errors COMMAND $<TARGET_FILE:test_i2s_manager_cleanup_errors>)
 
 # I2S Manager mock queue tests (Phase 4.4 - TDD)
-add_executable(test_i2s_manager_mock_queue test_i2s_manager_mock_queue.c
-    ../../components/audio_processor/i2s_manager.c
-    ../../components/audio_processor/audio_util.c
-    mocks/mock_i2s_std.c
-    mocks/fake_queue.c
-    mocks/fake_log.c
-    mocks/fake_esp_err.c)
+add_executable(test_i2s_manager_mock_queue
+    test_i2s_manager_mock_queue.c
+    ${I2S_MANAGER_TEST_SOURCES})
 target_include_directories(test_i2s_manager_mock_queue PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/mocks
     ${CMAKE_CURRENT_SOURCE_DIR}/mocks/include
@@ -838,69 +773,34 @@ target_compile_definitions(test_bt_app_core_host PRIVATE UNIT_TEST)
 add_test(NAME test_bt_app_core_host COMMAND $<TARGET_FILE:test_bt_app_core_host>)
 
 # Pairing reply flow tests
-add_executable(test_pairing_confirm test_pairing_confirm.c
+add_executable(test_pairing_confirm
+    test_pairing_confirm.c
     ../../components/command_interface/commands.c
-    mocks/mock_gap.c
-    mocks/mock_uart.c)
-target_sources(test_pairing_confirm PRIVATE mocks/nvs_storage_mock.c)
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/mock_uart.c
+    ${BT_MANAGER_CORE_SOURCES}
+    mocks/audio_processor_host_stub.c)
 target_link_libraries(test_pairing_confirm unity util_safe_host command_interface_host platform_shim_host)
-target_sources(test_pairing_confirm PRIVATE ../../components/bt_manager/bt_manager.c ../../components/bt_manager/bt_manager_ops.c ../../components/bt_manager/bt_manager_mocks.c)
-target_sources(test_pairing_confirm PRIVATE ../../components/bt_manager/bt_pairing_store.c)
-target_sources(test_pairing_confirm PRIVATE ../../components/bt_manager/bt_scan.c)
-target_sources(test_pairing_confirm PRIVATE ../../components/bt_manager/bt_connection.c)
-target_sources(test_pairing_confirm PRIVATE ../../components/bt_manager/bt_events_gap.c)
-target_sources(test_pairing_confirm PRIVATE ../../components/bt_manager/bt_events_a2dp.c)
-target_sources(test_pairing_confirm PRIVATE ../../components/bt_manager/bt_events_avrc.c)
-target_sources(test_pairing_confirm PRIVATE mocks/bt_manager_test_hooks.c)
-target_sources(test_pairing_confirm PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_pairing_confirm PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_pairing_confirm PRIVATE mocks/fake_esp_err.c)
-target_sources(test_pairing_confirm PRIVATE mocks/mock_a2dp.c)
-target_sources(test_pairing_confirm PRIVATE mocks/mock_avrc.c)
 add_test(NAME test_pairing_confirm COMMAND $<TARGET_FILE:test_pairing_confirm>)
 
-add_executable(test_connect_name test_connect_name.c
+add_executable(test_connect_name
+    test_connect_name.c
     ../../components/command_interface/commands.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c
-    mocks/mock_gap.c
-    mocks/mock_uart.c)
-target_sources(test_connect_name PRIVATE ../../components/bt_manager/bt_pairing_store.c)
-target_sources(test_connect_name PRIVATE ../../components/bt_manager/bt_scan.c)
-target_sources(test_connect_name PRIVATE ../../components/bt_manager/bt_connection.c)
-target_sources(test_connect_name PRIVATE ../../components/bt_manager/bt_events_gap.c)
-target_sources(test_connect_name PRIVATE ../../components/bt_manager/bt_events_a2dp.c)
-target_sources(test_connect_name PRIVATE ../../components/bt_manager/bt_events_avrc.c)
-target_sources(test_connect_name PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_connect_name PRIVATE mocks/bt_manager_test_hooks.c)
+    ${BT_MANAGER_CORE_SOURCES}
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/mock_uart.c
+    mocks/audio_processor_host_stub.c)
 target_link_libraries(test_connect_name unity util_safe_host command_interface_host platform_shim_host)
-target_sources(test_connect_name PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_connect_name PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_connect_name PRIVATE mocks/fake_esp_err.c)
-target_sources(test_connect_name PRIVATE mocks/mock_a2dp.c)
-target_sources(test_connect_name PRIVATE mocks/mock_avrc.c)
 add_test(NAME test_connect_name COMMAND $<TARGET_FILE:test_connect_name>)
 
-add_executable(test_pairing_enter_pin test_pairing_enter_pin.c
+add_executable(test_pairing_enter_pin
+    test_pairing_enter_pin.c
     ../../components/command_interface/commands.c
-    mocks/mock_gap.c
-    mocks/mock_uart.c)
-target_sources(test_pairing_enter_pin PRIVATE mocks/nvs_storage_mock.c)
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/mock_uart.c
+    ${BT_MANAGER_CORE_SOURCES}
+    mocks/audio_processor_host_stub.c)
 target_link_libraries(test_pairing_enter_pin unity util_safe_host command_interface_host platform_shim_host)
-target_sources(test_pairing_enter_pin PRIVATE ../../components/bt_manager/bt_manager.c ../../components/bt_manager/bt_manager_ops.c ../../components/bt_manager/bt_manager_mocks.c)
-target_sources(test_pairing_enter_pin PRIVATE ../../components/bt_manager/bt_pairing_store.c)
-target_sources(test_pairing_enter_pin PRIVATE ../../components/bt_manager/bt_scan.c)
-target_sources(test_pairing_enter_pin PRIVATE ../../components/bt_manager/bt_connection.c)
-target_sources(test_pairing_enter_pin PRIVATE ../../components/bt_manager/bt_events_gap.c)
-target_sources(test_pairing_enter_pin PRIVATE ../../components/bt_manager/bt_events_a2dp.c)
-target_sources(test_pairing_enter_pin PRIVATE ../../components/bt_manager/bt_events_avrc.c)
-target_sources(test_pairing_enter_pin PRIVATE mocks/bt_manager_test_hooks.c)
-target_sources(test_pairing_enter_pin PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_pairing_enter_pin PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_pairing_enter_pin PRIVATE mocks/fake_esp_err.c)
-target_sources(test_pairing_enter_pin PRIVATE mocks/mock_a2dp.c)
-target_sources(test_pairing_enter_pin PRIVATE mocks/mock_avrc.c)
 add_test(NAME test_pairing_enter_pin COMMAND $<TARGET_FILE:test_pairing_enter_pin>)
 
 add_executable(test_pairing_negative test_pairing_negative.c
@@ -910,134 +810,64 @@ target_sources(test_pairing_negative PRIVATE mocks/nvs_storage_mock.c)
 add_test(NAME test_pairing_negative COMMAND $<TARGET_FILE:test_pairing_negative>)
 
 # Edge-case pairing tests (invalid MACs, missing pending request behavior)
-add_executable(test_pairing_edge_cases test_pairing_edge_cases.c
+add_executable(test_pairing_edge_cases
+    test_pairing_edge_cases.c
     ../../components/command_interface/commands.c
-    mocks/mock_gap.c
-    mocks/mock_uart.c)
-target_sources(test_pairing_edge_cases PRIVATE mocks/nvs_storage_mock.c)
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/mock_uart.c
+    ${BT_MANAGER_CORE_SOURCES}
+    mocks/audio_processor_host_stub.c)
 target_link_libraries(test_pairing_edge_cases unity util_safe_host command_interface_host platform_shim_host)
-target_sources(test_pairing_edge_cases PRIVATE ../../components/bt_manager/bt_manager.c ../../components/bt_manager/bt_manager_ops.c ../../components/bt_manager/bt_manager_mocks.c)
-target_sources(test_pairing_edge_cases PRIVATE ../../components/bt_manager/bt_pairing_store.c)
-target_sources(test_pairing_edge_cases PRIVATE ../../components/bt_manager/bt_scan.c)
-target_sources(test_pairing_edge_cases PRIVATE ../../components/bt_manager/bt_connection.c)
-target_sources(test_pairing_edge_cases PRIVATE ../../components/bt_manager/bt_events_gap.c)
-target_sources(test_pairing_edge_cases PRIVATE ../../components/bt_manager/bt_events_a2dp.c)
-target_sources(test_pairing_edge_cases PRIVATE ../../components/bt_manager/bt_events_avrc.c)
-target_sources(test_pairing_edge_cases PRIVATE mocks/bt_manager_test_hooks.c)
-target_sources(test_pairing_edge_cases PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_pairing_edge_cases PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_pairing_edge_cases PRIVATE mocks/fake_esp_err.c)
-target_sources(test_pairing_edge_cases PRIVATE mocks/mock_a2dp.c)
-target_sources(test_pairing_edge_cases PRIVATE mocks/mock_avrc.c)
 add_test(NAME test_pairing_edge_cases COMMAND $<TARGET_FILE:test_pairing_edge_cases>)
 
 # Pending-state tracking tests for pairing flows
-add_executable(test_pairing_pending test_pairing_pending.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c)
-target_sources(test_pairing_pending PRIVATE ../../components/bt_manager/bt_pairing_store.c)
-target_sources(test_pairing_pending PRIVATE ../../components/bt_manager/bt_scan.c)
-target_sources(test_pairing_pending PRIVATE ../../components/bt_manager/bt_connection.c)
-target_sources(test_pairing_pending PRIVATE ../../components/bt_manager/bt_events_gap.c)
-target_sources(test_pairing_pending PRIVATE ../../components/bt_manager/bt_events_a2dp.c)
-target_sources(test_pairing_pending PRIVATE ../../components/bt_manager/bt_events_avrc.c)
-target_sources(test_pairing_pending PRIVATE mocks/bt_manager_test_hooks.c)
-target_sources(test_pairing_pending PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_pairing_pending PRIVATE mocks/nvs_storage_mock.c)
+add_executable(test_pairing_pending
+    test_pairing_pending.c
+    ${BT_MANAGER_CORE_SOURCES}
+    ${BT_MANAGER_TEST_MOCKS})
 target_link_libraries(test_pairing_pending unity util_safe_host platform_shim_host)
-target_sources(test_pairing_pending PRIVATE mocks/fake_esp_err.c)
-target_sources(test_pairing_pending PRIVATE mocks/mock_gap.c)
-target_sources(test_pairing_pending PRIVATE mocks/mock_a2dp.c)
-target_sources(test_pairing_pending PRIVATE mocks/mock_avrc.c)
 add_test(NAME test_pairing_pending COMMAND $<TARGET_FILE:test_pairing_pending>)
 
 # Pairing event emission tests using test hook (no UART dependency)
-add_executable(test_pairing_event_notifications test_pairing_event_notifications.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c)
-target_sources(test_pairing_event_notifications PRIVATE ../../components/bt_manager/bt_pairing_store.c)
-target_sources(test_pairing_event_notifications PRIVATE ../../components/bt_manager/bt_scan.c)
-target_sources(test_pairing_event_notifications PRIVATE ../../components/bt_manager/bt_connection.c)
-target_sources(test_pairing_event_notifications PRIVATE ../../components/bt_manager/bt_events_gap.c)
-target_sources(test_pairing_event_notifications PRIVATE ../../components/bt_manager/bt_events_a2dp.c)
-target_sources(test_pairing_event_notifications PRIVATE ../../components/bt_manager/bt_events_avrc.c)
-target_sources(test_pairing_event_notifications PRIVATE mocks/bt_manager_test_hooks.c)
-target_sources(test_pairing_event_notifications PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_pairing_event_notifications PRIVATE mocks/nvs_storage_mock.c)
+add_executable(test_pairing_event_notifications
+    test_pairing_event_notifications.c
+    ${BT_MANAGER_CORE_SOURCES}
+    ${BT_MANAGER_TEST_MOCKS})
 target_link_libraries(test_pairing_event_notifications unity util_safe_host platform_shim_host)
-target_sources(test_pairing_event_notifications PRIVATE mocks/fake_esp_err.c)
-target_sources(test_pairing_event_notifications PRIVATE mocks/mock_gap.c)
-target_sources(test_pairing_event_notifications PRIVATE mocks/mock_a2dp.c)
-target_sources(test_pairing_event_notifications PRIVATE mocks/mock_avrc.c)
 add_test(NAME test_pairing_event_notifications COMMAND $<TARGET_FILE:test_pairing_event_notifications>)
 
 # Event stress test: validates ordering and basic rate-limiting instrumentation
-add_executable(test_event_stress test_event_stress.c
+add_executable(test_event_stress
+    test_event_stress.c
     ../../components/command_interface/commands.c
     mocks/mock_uart.c
-    mocks/mock_gap.c)
+    ${BT_MANAGER_TEST_MOCKS}
+    ${BT_MANAGER_CORE_SOURCES}
+    mocks/audio_processor_host_stub.c)
 target_link_libraries(test_event_stress unity util_safe_host command_interface_host platform_shim_host)
 add_test(NAME test_event_stress COMMAND $<TARGET_FILE:test_event_stress>)
 # Enable SEQ/TS emission in host-mode for this test target
 target_compile_definitions(test_event_stress PRIVATE TEST_INCLUDE_SEQ)
 # Ensure commands.c links with bt_manager and nvs storage for host tests
-target_sources(test_event_stress PRIVATE ../../components/bt_manager/bt_manager.c ../../components/bt_manager/bt_manager_ops.c ../../components/bt_manager/bt_manager_mocks.c)
-target_sources(test_event_stress PRIVATE ../../components/bt_manager/bt_pairing_store.c)
-target_sources(test_event_stress PRIVATE ../../components/bt_manager/bt_scan.c)
-target_sources(test_event_stress PRIVATE ../../components/bt_manager/bt_connection.c)
-target_sources(test_event_stress PRIVATE ../../components/bt_manager/bt_events_gap.c)
-target_sources(test_event_stress PRIVATE ../../components/bt_manager/bt_events_a2dp.c)
-target_sources(test_event_stress PRIVATE ../../components/bt_manager/bt_events_avrc.c)
-target_sources(test_event_stress PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_event_stress PRIVATE mocks/bt_manager_test_hooks.c)
-target_sources(test_event_stress PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_event_stress PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_event_stress PRIVATE mocks/fake_esp_err.c)
-target_sources(test_event_stress PRIVATE mocks/mock_a2dp.c)
-target_sources(test_event_stress PRIVATE mocks/mock_avrc.c)
 
 # Pairing event sequence hardening stress test
-add_executable(test_pairing_seq_hardening test_pairing_seq_hardening.c
+add_executable(test_pairing_seq_hardening
+    test_pairing_seq_hardening.c
     ../../components/command_interface/commands.c
     mocks/mock_uart.c
-    mocks/mock_gap.c)
+    ${BT_MANAGER_TEST_MOCKS}
+    ${BT_MANAGER_CORE_SOURCES}
+    mocks/audio_processor_host_stub.c)
 target_link_libraries(test_pairing_seq_hardening unity util_safe_host command_interface_host platform_shim_host)
-target_sources(test_pairing_seq_hardening PRIVATE ../../components/bt_manager/bt_manager.c ../../components/bt_manager/bt_manager_ops.c ../../components/bt_manager/bt_manager_mocks.c)
-target_sources(test_pairing_seq_hardening PRIVATE ../../components/bt_manager/bt_pairing_store.c)
-target_sources(test_pairing_seq_hardening PRIVATE ../../components/bt_manager/bt_scan.c)
-target_sources(test_pairing_seq_hardening PRIVATE ../../components/bt_manager/bt_connection.c)
-target_sources(test_pairing_seq_hardening PRIVATE ../../components/bt_manager/bt_events_gap.c)
-target_sources(test_pairing_seq_hardening PRIVATE ../../components/bt_manager/bt_events_a2dp.c)
-target_sources(test_pairing_seq_hardening PRIVATE ../../components/bt_manager/bt_events_avrc.c)
-target_sources(test_pairing_seq_hardening PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_pairing_seq_hardening PRIVATE mocks/bt_manager_test_hooks.c)
-target_sources(test_pairing_seq_hardening PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_pairing_seq_hardening PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_pairing_seq_hardening PRIVATE mocks/fake_esp_err.c)
-target_sources(test_pairing_seq_hardening PRIVATE mocks/mock_a2dp.c)
-target_sources(test_pairing_seq_hardening PRIVATE mocks/mock_avrc.c)
 add_test(NAME test_pairing_seq_hardening COMMAND $<TARGET_FILE:test_pairing_seq_hardening>)
 
 # Enable SEQ/TS emission in host-mode for this test target
 target_compile_definitions(test_pairing_seq_hardening PRIVATE TEST_INCLUDE_SEQ)
-target_sources(test_pairing_seq_hardening PRIVATE ../../components/bt_manager/bt_manager.c ../../components/bt_manager/bt_manager_ops.c ../../components/bt_manager/bt_manager_mocks.c)
-target_sources(test_pairing_seq_hardening PRIVATE ../../components/bt_manager/bt_pairing_store.c)
-target_sources(test_pairing_seq_hardening PRIVATE ../../components/bt_manager/bt_scan.c)
-target_sources(test_pairing_seq_hardening PRIVATE ../../components/bt_manager/bt_connection.c)
-target_sources(test_pairing_seq_hardening PRIVATE ../../components/bt_manager/bt_events_gap.c)
-target_sources(test_pairing_seq_hardening PRIVATE ../../components/bt_manager/bt_events_a2dp.c)
-target_sources(test_pairing_seq_hardening PRIVATE ../../components/bt_manager/bt_events_avrc.c)
-target_sources(test_pairing_seq_hardening PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_pairing_seq_hardening PRIVATE mocks/bt_manager_test_hooks.c)
-target_sources(test_pairing_seq_hardening PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_pairing_seq_hardening PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_pairing_seq_hardening PRIVATE mocks/fake_esp_err.c)
 
 add_executable(test_bt_connection_manager
     test_bt_connection_manager.c
     ../../components/bt_manager/bt_connection_manager.c
+    mocks/fake_reconnect_sched.c
     mocks/mock_a2dp.c
     mocks/mock_gap.c
     mocks/nvs_storage_mock.c
@@ -1047,6 +877,68 @@ target_include_directories(test_bt_connection_manager PRIVATE
 )
 target_link_libraries(test_bt_connection_manager unity util_safe_host platform_shim_host)
 add_test(NAME test_bt_connection_manager COMMAND $<TARGET_FILE:test_bt_connection_manager>)
+
+# PR #5 review R3/R6: deferred reconnect logic with a fake clock, timer, work
+# queue and stack
+add_executable(test_bt_reconnect_deferred
+    test_bt_reconnect_deferred.c
+    ../../components/bt_manager/bt_connection_manager.c
+    mocks/fake_reconnect_sched.c
+    mocks/mock_a2dp.c
+    mocks/mock_gap.c
+    mocks/nvs_storage_mock.c
+)
+target_include_directories(test_bt_reconnect_deferred PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager/include
+)
+target_link_libraries(test_bt_reconnect_deferred unity util_safe_host platform_shim_host)
+add_test(NAME test_bt_reconnect_deferred COMMAND $<TARGET_FILE:test_bt_reconnect_deferred>)
+
+# PR #5 review R6: the same reconnect logic behind the production A2DP event
+# handler (bt_events_a2dp.c), not called directly
+add_executable(test_bt_reconnect_routing
+    test_bt_reconnect_routing.c
+    ${BT_MANAGER_CORE_SOURCES}
+    ../../components/bt_manager/bt_connection_manager.c
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/fake_reconnect_sched.c
+    mocks/fake_log.c)
+target_include_directories(test_bt_reconnect_routing PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager/include
+)
+target_compile_definitions(test_bt_reconnect_routing PRIVATE UNIT_TEST CONFIG_BT_MOCK_TESTING=1)
+target_link_libraries(test_bt_reconnect_routing unity util_safe_host platform_shim_host)
+add_test(NAME test_bt_reconnect_routing COMMAND $<TARGET_FILE:test_bt_reconnect_routing>)
+
+# PR #5 review R5: sniff-policy reasons belong to one ACL. Real reason
+# tracking (bt_link_sniff.c) behind the production A2DP and GAP callbacks,
+# with a spy where the Bluedroid link policy call would be.
+add_executable(test_bt_link_sniff
+    test_bt_link_sniff.c
+    ${BT_MANAGER_CORE_SOURCES}
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/fake_log.c)
+target_include_directories(test_bt_link_sniff PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager
+)
+target_compile_definitions(test_bt_link_sniff PRIVATE UNIT_TEST CONFIG_BT_MOCK_TESTING=1)
+target_link_libraries(test_bt_link_sniff unity util_safe_host platform_shim_host)
+add_test(NAME test_bt_link_sniff COMMAND $<TARGET_FILE:test_bt_link_sniff>)
+
+# Central-role requests: a peer that leaves one unanswered until the link is
+# lost is not asked again. Production bt_link_central.c, no stack.
+add_executable(test_bt_link_central
+    test_bt_link_central.c
+    ../../components/bt_manager/bt_link_central.c
+    mocks/fake_log.c)
+target_include_directories(test_bt_link_central PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager
+)
+target_compile_definitions(test_bt_link_central PRIVATE UNIT_TEST CONFIG_BT_MOCK_TESTING=1)
+target_link_libraries(test_bt_link_central unity util_safe_host platform_shim_host)
+add_test(NAME test_bt_link_central COMMAND $<TARGET_FILE:test_bt_link_central>)
 
 add_executable(test_bt_streaming_manager
     test_bt_streaming_manager.c
@@ -1070,84 +962,25 @@ add_test(NAME test_bt_streaming_manager COMMAND $<TARGET_FILE:test_bt_streaming_
 # Small test to lock mock-connection helper behavior: ensure the mock
 # helpers can be called without explicit manager init and the test-visible
 # getter (bt_get_connection_state) reflects the changes.
-add_executable(test_mock_connection_helpers test_mock_connection_helpers.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c
-    mocks/mock_audio_and_btstate.c
-    mocks/mock_a2dp.c
-    mocks/mock_gap.c
-    mocks/mock_avrc.c)
+add_executable(test_mock_connection_helpers
+    test_mock_connection_helpers.c
+    ${BT_MANAGER_CORE_SOURCES}
+    ${BT_MANAGER_TEST_MOCKS})
 # Provide test hooks used by bt_manager wrappers (forced-failure hooks)
-target_sources(test_mock_connection_helpers PRIVATE ../../components/bt_manager/bt_pairing_store.c)
-target_sources(test_mock_connection_helpers PRIVATE ../../components/bt_manager/bt_scan.c)
-target_sources(test_mock_connection_helpers PRIVATE ../../components/bt_manager/bt_connection.c)
-target_sources(test_mock_connection_helpers PRIVATE ../../components/bt_manager/bt_events_gap.c)
-target_sources(test_mock_connection_helpers PRIVATE ../../components/bt_manager/bt_events_a2dp.c)
-target_sources(test_mock_connection_helpers PRIVATE ../../components/bt_manager/bt_events_avrc.c)
-target_sources(test_mock_connection_helpers PRIVATE mocks/bt_manager_test_hooks.c)
-target_sources(test_mock_connection_helpers PRIVATE mocks/nvs_storage_mock.c)
 target_link_libraries(test_mock_connection_helpers unity util_safe_host platform_shim_host)
-target_sources(test_mock_connection_helpers PRIVATE mocks/fake_esp_err.c)
 add_test(NAME test_mock_connection_helpers COMMAND $<TARGET_FILE:test_mock_connection_helpers>)
 
 # Helper binary: run the same burst and print the mock UART TX buffer for parsing
-add_executable(dump_event_stress_output dump_event_stress_output.c
+add_executable(dump_event_stress_output
+    dump_event_stress_output.c
     ../../components/command_interface/commands.c
     mocks/mock_uart.c
-    mocks/mock_gap.c
-    mocks/mock_a2dp.c
-    mocks/mock_avrc.c)
+    ${BT_MANAGER_TEST_MOCKS}
+    ${BT_MANAGER_CORE_SOURCES}
+    mocks/audio_processor_host_stub.c)
 target_link_libraries(dump_event_stress_output m util_safe_host command_interface_host platform_shim_host)
-target_sources(dump_event_stress_output PRIVATE ../../components/bt_manager/bt_manager.c ../../components/bt_manager/bt_manager_ops.c ../../components/bt_manager/bt_manager_mocks.c)
-target_sources(dump_event_stress_output PRIVATE ../../components/bt_manager/bt_pairing_store.c)
-target_sources(dump_event_stress_output PRIVATE ../../components/bt_manager/bt_scan.c)
-target_sources(dump_event_stress_output PRIVATE ../../components/bt_manager/bt_connection.c)
-target_sources(dump_event_stress_output PRIVATE ../../components/bt_manager/bt_events_gap.c)
-target_sources(dump_event_stress_output PRIVATE ../../components/bt_manager/bt_events_a2dp.c)
-target_sources(dump_event_stress_output PRIVATE ../../components/bt_manager/bt_events_avrc.c)
 target_compile_definitions(dump_event_stress_output PRIVATE TEST_INCLUDE_SEQ)
-target_sources(dump_event_stress_output PRIVATE mocks/nvs_storage_mock.c)
-target_sources(dump_event_stress_output PRIVATE mocks/bt_manager_test_hooks.c)
-target_sources(dump_event_stress_output PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(dump_event_stress_output PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(dump_event_stress_output PRIVATE mocks/fake_esp_err.c)
-target_sources(dump_event_stress_output PRIVATE mocks/mock_gap.c)
 add_test(NAME dump_event_stress_output COMMAND $<TARGET_FILE:dump_event_stress_output>)
-
-## Adapter runner: compile test_bluetooth pairing test and the adapter code so we can
-# exercise the host-mode adapter instrumentation (`test_pairing_adapters.c`) as
-# a native host binary. This helps capture the `TEST_ADAPT` logs and in-memory
-# event queue behavior without flashing a device.
-set(TEST_PAIRING_ADAPTER_SRC ../../test_bluetooth/main/test_pairing_adapters.c)
-
-add_executable(test_pairing_adapter_runner
-    ../../test_bluetooth/main/test_pairing_commands.c
-    ${TEST_PAIRING_ADAPTER_SRC}
-    ../../components/command_interface/commands.c
-    mocks/mock_gap.c
-    mocks/mock_uart.c
-)
-target_sources(test_pairing_adapter_runner PRIVATE test_pairing_adapter_main.c)
-target_sources(test_pairing_adapter_runner PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_pairing_adapter_runner PRIVATE ../../components/bt_manager/bt_manager.c ../../components/bt_manager/bt_manager_ops.c ../../components/bt_manager/bt_manager_mocks.c)
-target_sources(test_pairing_adapter_runner PRIVATE ../../components/bt_manager/bt_pairing_store.c)
-target_sources(test_pairing_adapter_runner PRIVATE ../../components/bt_manager/bt_scan.c)
-target_sources(test_pairing_adapter_runner PRIVATE ../../components/bt_manager/bt_connection.c)
-target_sources(test_pairing_adapter_runner PRIVATE ../../components/bt_manager/bt_events_gap.c)
-target_sources(test_pairing_adapter_runner PRIVATE ../../components/bt_manager/bt_events_a2dp.c)
-target_sources(test_pairing_adapter_runner PRIVATE ../../components/bt_manager/bt_events_avrc.c)
-target_sources(test_pairing_adapter_runner PRIVATE mocks/bt_manager_test_hooks.c)
-target_link_libraries(test_pairing_adapter_runner unity util_safe_host command_interface_host platform_shim_host)
-add_test(NAME test_pairing_adapter_runner COMMAND $<TARGET_FILE:test_pairing_adapter_runner>)
-# Enable SEQ/TS emission for this runner so we can validate ordering/timestamps
-target_compile_definitions(test_pairing_adapter_runner PRIVATE TEST_INCLUDE_SEQ)
-target_sources(test_pairing_adapter_runner PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_pairing_adapter_runner PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_pairing_adapter_runner PRIVATE mocks/fake_esp_err.c)
-target_sources(test_pairing_adapter_runner PRIVATE mocks/mock_gap.c)
-target_sources(test_pairing_adapter_runner PRIVATE mocks/mock_a2dp.c)
-target_sources(test_pairing_adapter_runner PRIVATE mocks/mock_avrc.c)
 
 # Audio resampler stream unit tests (stateful streaming resampler)
 add_executable(test_audio_resampler_stream
@@ -1206,23 +1039,9 @@ add_test(NAME test_mem_util COMMAND $<TARGET_FILE:test_mem_util>)
 # Phase 5.4: bt_scan edge cases (NEW MODULE - device discovery, scan start/stop, state sync)
 add_executable(test_bt_scan
     test_bt_scan.c
-    ../../components/bt_manager/bt_scan.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c
-    ../../components/bt_manager/bt_pairing_store.c
-    ../../components/bt_manager/bt_connection.c
-    ../../components/bt_manager/bt_events_gap.c
-    ../../components/bt_manager/bt_events_a2dp.c
-    ../../components/bt_manager/bt_events_avrc.c
-    mocks/mock_gap.c
-    mocks/mock_a2dp.c
-    mocks/mock_avrc.c
-    mocks/nvs_storage_mock.c
-    mocks/mock_audio_and_btstate.c
-    mocks/bt_manager_test_hooks.c
-    mocks/fake_log.c
-    mocks/fake_esp_err.c)
+    ${BT_MANAGER_CORE_SOURCES}
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/fake_log.c)
 target_include_directories(test_bt_scan PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager/include
 )
@@ -1233,24 +1052,9 @@ add_test(NAME test_bt_scan COMMAND $<TARGET_FILE:test_bt_scan>)
 # Phase 5.5: bt_manager connection/pairing/events edge cases (14 tests)
 add_executable(test_bt_manager_connection_pairing_events
     test_bt_manager_connection_pairing_events.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c
-    ../../components/bt_manager/bt_pairing_store.c
-    ../../components/bt_manager/bt_scan.c
-    ../../components/bt_manager/bt_connection.c
-    ../../components/bt_manager/bt_events_gap.c
-    ../../components/bt_manager/bt_events_a2dp.c
-    ../../components/bt_manager/bt_events_avrc.c
-    mocks/mock_a2dp.c
-    mocks/mock_avrc.c
-    mocks/mock_gap.c
-    mocks/nvs_storage_mock.c
-    mocks/mock_audio_and_btstate.c
-    mocks/bt_manager_test_hooks.c
-    mocks/fake_esp_err.c
-    mocks/fake_log.c
-)
+    ${BT_MANAGER_CORE_SOURCES}
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/fake_log.c)
 target_include_directories(test_bt_manager_connection_pairing_events PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager/include
 )
@@ -1293,70 +1097,45 @@ add_test(NAME test_platform_shim COMMAND $<TARGET_FILE:test_platform_shim>)
 # This test is intentionally lightweight: it tests the individual building blocks
 # (nvs_storage_get_last_connected_mac, bt_manager_is_autostart_enabled, bt_connect)
 # without bringing in the full bt_manager stack.
-add_executable(test_autoconnect test_autoconnect.c
+add_executable(test_autoconnect
+    test_autoconnect.c
     ../../components/bt_manager/bt_manager.c
+    ../../components/bt_manager/bt_manager_profiles.c
+    ../../components/bt_manager/bt_ctx_lock.c
     ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c)
-target_sources(test_autoconnect PRIVATE ../../components/bt_manager/bt_pairing_store.c)
-target_sources(test_autoconnect PRIVATE ../../components/bt_manager/bt_scan.c)
-target_sources(test_autoconnect PRIVATE ../../components/bt_manager/bt_events_gap.c)
-target_sources(test_autoconnect PRIVATE ../../components/bt_manager/bt_events_a2dp.c)
-target_sources(test_autoconnect PRIVATE ../../components/bt_manager/bt_events_avrc.c)
-target_sources(test_autoconnect PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_autoconnect PRIVATE mocks/bt_manager_test_hooks.c)
-target_sources(test_autoconnect PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_autoconnect PRIVATE mocks/fake_esp_err.c)
-target_sources(test_autoconnect PRIVATE mocks/mock_gap.c)
-target_sources(test_autoconnect PRIVATE mocks/mock_a2dp.c)
-target_sources(test_autoconnect PRIVATE mocks/mock_avrc.c)
+    ../../components/bt_manager/bt_manager_mocks.c
+    ../../components/bt_manager/bt_pairing_store.c
+    ../../components/bt_manager/bt_scan.c
+    ../../components/bt_manager/bt_events_gap.c
+    ../../components/bt_manager/bt_link_sniff.c
+    ../../components/bt_manager/bt_link_central.c
+    ../../components/bt_manager/bt_events_a2dp.c
+    ../../components/bt_manager/bt_events_a2dp_binding.c
+    ../../components/bt_manager/bt_events_a2dp_data.c
+    ../../components/bt_manager/bt_events_avrc.c
+    ${BT_MANAGER_TEST_MOCKS})
 # bt_connection.c is intentionally excluded: test_autoconnect.c provides its own
 # bt_connect stub to count calls without the real BT stack.
 target_link_libraries(test_autoconnect unity util_safe_host platform_shim_host)
 add_test(NAME test_autoconnect COMMAND $<TARGET_FILE:test_autoconnect>)
 
 # TEST-2: cmd_handlers_system.c — STATUS fallback, zero-callbacks, HELP, VERSION
-add_executable(test_cmd_handlers_system test_cmd_handlers_system.c
+add_executable(test_cmd_handlers_system
+    test_cmd_handlers_system.c
     ../../components/command_interface/commands.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c
-    ../../components/bt_manager/bt_pairing_store.c
-    ../../components/bt_manager/bt_scan.c
-    ../../components/bt_manager/bt_connection.c
-    ../../components/bt_manager/bt_events_gap.c
-    ../../components/bt_manager/bt_events_a2dp.c
-    ../../components/bt_manager/bt_events_avrc.c
+    ${BT_MANAGER_CORE_SOURCES}
     mocks/mock_uart.c
-    mocks/mock_gap.c
-    mocks/mock_a2dp.c
-    mocks/mock_avrc.c)
-target_sources(test_cmd_handlers_system PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_cmd_handlers_system PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_cmd_handlers_system PRIVATE mocks/audio_processor_host_stub.c)
-target_sources(test_cmd_handlers_system PRIVATE mocks/fake_esp_err.c)
-target_sources(test_cmd_handlers_system PRIVATE mocks/bt_manager_test_hooks.c)
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/audio_processor_host_stub.c)
 target_link_libraries(test_cmd_handlers_system unity util_safe_host command_interface_host platform_shim_host)
 target_compile_definitions(test_cmd_handlers_system PRIVATE UNIT_TEST)
 add_test(NAME test_cmd_handlers_system COMMAND $<TARGET_FILE:test_cmd_handlers_system>)
 
 # TEST-1: bt_pairing_store.c — parse_mac, prepare_for_initiation, NULL safety, host returns
-add_executable(test_bt_pairing_store test_bt_pairing_store.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c)
-target_sources(test_bt_pairing_store PRIVATE ../../components/bt_manager/bt_pairing_store.c)
-target_sources(test_bt_pairing_store PRIVATE ../../components/bt_manager/bt_scan.c)
-target_sources(test_bt_pairing_store PRIVATE ../../components/bt_manager/bt_connection.c)
-target_sources(test_bt_pairing_store PRIVATE ../../components/bt_manager/bt_events_gap.c)
-target_sources(test_bt_pairing_store PRIVATE ../../components/bt_manager/bt_events_a2dp.c)
-target_sources(test_bt_pairing_store PRIVATE ../../components/bt_manager/bt_events_avrc.c)
-target_sources(test_bt_pairing_store PRIVATE mocks/bt_manager_test_hooks.c)
-target_sources(test_bt_pairing_store PRIVATE mocks/mock_audio_and_btstate.c)
-target_sources(test_bt_pairing_store PRIVATE mocks/nvs_storage_mock.c)
-target_sources(test_bt_pairing_store PRIVATE mocks/fake_esp_err.c)
-target_sources(test_bt_pairing_store PRIVATE mocks/mock_gap.c)
-target_sources(test_bt_pairing_store PRIVATE mocks/mock_a2dp.c)
-target_sources(test_bt_pairing_store PRIVATE mocks/mock_avrc.c)
+add_executable(test_bt_pairing_store
+    test_bt_pairing_store.c
+    ${BT_MANAGER_CORE_SOURCES}
+    ${BT_MANAGER_TEST_MOCKS})
 target_link_libraries(test_bt_pairing_store unity util_safe_host platform_shim_host)
 add_test(NAME test_bt_pairing_store COMMAND $<TARGET_FILE:test_bt_pairing_store>)
 
@@ -1376,45 +1155,106 @@ add_custom_target(run_tests
 )
 
 # RH-WR-01: bt_ctx_lock/unlock wrapper tests
-add_executable(test_bt_ctx_lock test_bt_ctx_lock.c
-    ../../components/bt_manager/bt_manager.c
-    ../../components/bt_manager/bt_manager_ops.c
-    ../../components/bt_manager/bt_manager_mocks.c
-    ../../components/bt_manager/bt_pairing_store.c
-    ../../components/bt_manager/bt_scan.c
-    ../../components/bt_manager/bt_connection.c
-    ../../components/bt_manager/bt_events_gap.c
-    ../../components/bt_manager/bt_events_a2dp.c
-    ../../components/bt_manager/bt_events_avrc.c
-    mocks/mock_a2dp.c
-    mocks/mock_avrc.c
-    mocks/mock_gap.c
-    mocks/nvs_storage_mock.c
-    mocks/mock_audio_and_btstate.c
-    mocks/bt_manager_test_hooks.c
-    mocks/fake_esp_err.c)
+add_executable(test_bt_ctx_lock
+    test_bt_ctx_lock.c
+    ${BT_MANAGER_CORE_SOURCES}
+    ${BT_MANAGER_TEST_MOCKS})
 target_link_libraries(test_bt_ctx_lock unity util_safe_host platform_shim_host)
 target_compile_definitions(test_bt_ctx_lock PRIVATE UNIT_TEST)
 add_test(NAME test_bt_ctx_lock COMMAND $<TARGET_FILE:test_bt_ctx_lock>)
 
-# RH-WR-01: Callback re-entry deadlock tests
-add_executable(test_bt_lock_cb_reentry test_bt_lock_cb_reentry.c
+
+# A2DP binding lifecycle stabilization tests. These targets compile the real
+# manager and A2DP event sources; no inline no-op replacement is permitted.
+set(A2DP_STABILIZATION_MANAGER_SOURCES
     ../../components/bt_manager/bt_manager.c
+    ../../components/bt_manager/bt_manager_profiles.c
+    ../../components/bt_manager/bt_ctx_lock.c
     ../../components/bt_manager/bt_manager_ops.c
     ../../components/bt_manager/bt_manager_mocks.c
     ../../components/bt_manager/bt_pairing_store.c
     ../../components/bt_manager/bt_scan.c
     ../../components/bt_manager/bt_connection.c
     ../../components/bt_manager/bt_events_gap.c
+    ../../components/bt_manager/bt_link_sniff.c
+    ../../components/bt_manager/bt_link_central.c
     ../../components/bt_manager/bt_events_a2dp.c
+    ../../components/bt_manager/bt_events_a2dp_binding.c
+    ../../components/bt_manager/bt_events_a2dp_data.c
     ../../components/bt_manager/bt_events_avrc.c
+)
+set(A2DP_STABILIZATION_MOCK_SOURCES
     mocks/mock_a2dp.c
     mocks/mock_avrc.c
     mocks/mock_gap.c
     mocks/nvs_storage_mock.c
     mocks/mock_audio_and_btstate.c
     mocks/bt_manager_test_hooks.c
-    mocks/fake_esp_err.c)
+    mocks/fake_esp_err.c
+    mocks/fake_log.c
+)
+
+function(add_a2dp_stabilization_test target source)
+    add_executable(${target}
+        ${source}
+        ${A2DP_STABILIZATION_MANAGER_SOURCES}
+        ${A2DP_STABILIZATION_MOCK_SOURCES}
+    )
+    target_compile_definitions(${target} PRIVATE
+        UNIT_TEST
+        CONFIG_BT_MOCK_TESTING=1
+    )
+    target_link_libraries(${target} unity util_safe_host platform_shim_host pthread)
+endfunction()
+
+add_a2dp_stabilization_test(
+    test_a2dp_binding_diagnostics_exact
+    test_a2dp_binding_diagnostics_exact.c
+)
+add_test(NAME test_a2dp_binding_diagnostics_exact
+         COMMAND $<TARGET_FILE:test_a2dp_binding_diagnostics_exact>)
+
+add_a2dp_stabilization_test(
+    test_a2dp_cross_session_exact
+    test_a2dp_cross_session_exact.c
+)
+add_test(NAME test_a2dp_cross_session_exact
+         COMMAND $<TARGET_FILE:test_a2dp_cross_session_exact>)
+
+add_a2dp_stabilization_test(
+    test_a2dp_secondary_failures_exact
+    test_a2dp_secondary_failures_exact.c
+)
+add_test(NAME test_a2dp_secondary_failures_exact
+         COMMAND $<TARGET_FILE:test_a2dp_secondary_failures_exact>)
+
+add_a2dp_stabilization_test(
+    test_a2dp_data_callback_diagnostics
+    test_a2dp_data_callback_diagnostics.c
+)
+add_test(NAME test_a2dp_data_callback_diagnostics
+         COMMAND $<TARGET_FILE:test_a2dp_data_callback_diagnostics>)
+
+add_a2dp_stabilization_test(
+    test_bt_manager_init_rollback
+    test_bt_manager_init_rollback.c
+)
+# Quarantine is intentionally irreversible. Each rollback case therefore runs
+# in a fresh process rather than using a test-only quarantine reset escape hatch.
+add_test(NAME test_bt_manager_init_rollback_complete
+         COMMAND $<TARGET_FILE:test_bt_manager_init_rollback> complete)
+add_test(NAME test_bt_manager_init_rollback_callbacks_live
+         COMMAND $<TARGET_FILE:test_bt_manager_init_rollback> callbacks-live)
+add_test(NAME test_bt_manager_init_rollback_reset_fails
+         COMMAND $<TARGET_FILE:test_bt_manager_init_rollback> reset-fails)
+add_test(NAME test_bt_manager_init_rollback_cleanup_incomplete
+         COMMAND $<TARGET_FILE:test_bt_manager_init_rollback> cleanup-incomplete)
+
+# RH-WR-01: Callback re-entry deadlock tests
+add_executable(test_bt_lock_cb_reentry
+    test_bt_lock_cb_reentry.c
+    ${BT_MANAGER_CORE_SOURCES}
+    ${BT_MANAGER_TEST_MOCKS})
 target_link_libraries(test_bt_lock_cb_reentry unity util_safe_host platform_shim_host)
 target_compile_definitions(test_bt_lock_cb_reentry PRIVATE UNIT_TEST)
 add_test(NAME test_bt_lock_cb_reentry COMMAND $<TARGET_FILE:test_bt_lock_cb_reentry>)
@@ -1436,4 +1276,311 @@ target_include_directories(test_audio_fault_recovery PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/util_safe/include)
 target_compile_definitions(test_audio_fault_recovery PRIVATE CONFIG_BT_MOCK_TESTING UNIT_TEST)
 target_link_libraries(test_audio_fault_recovery unity util_safe_host platform_shim_host)
+
+# UNIT_TEST_COVERAGE_TODO_2026-07-31.md A1: full-duplex state machine core
+add_executable(test_bt_duplex_state test_bt_duplex_state.c
+    test_bt_duplex_state_cases.c
+    test_bt_duplex_state_audio_cases.c
+    test_bt_duplex_state_cleanup_cases.c
+    test_bt_duplex_state_strings.c
+    ../../components/bt_manager/bt_duplex_state_core.c
+    ../../components/bt_manager/bt_duplex_state_audio.c
+    ../../components/bt_manager/bt_duplex_state_events.c
+    ../../components/bt_manager/bt_duplex_state_mode.c
+    ../../components/bt_manager/bt_duplex_state_profile.c
+    ../../components/bt_manager/bt_duplex_state_strings.c
+    ../../components/bt_manager/bt_duplex_state_transitions.c
+    ../../components/bt_manager/bt_hfp_event_contract.c
+    mocks/bt_hfp_event_command_stub.c)
+target_link_libraries(test_bt_duplex_state unity util_safe_host platform_shim_host)
+target_compile_definitions(test_bt_duplex_state PRIVATE UNIT_TEST)
+add_test(NAME test_bt_duplex_state COMMAND $<TARGET_FILE:test_bt_duplex_state>)
 add_test(NAME test_audio_fault_recovery COMMAND $<TARGET_FILE:test_audio_fault_recovery>)
+
+# UNIT_TEST_COVERAGE_TODO_2026-07-31.md A2: duplex policy engine
+add_executable(test_bt_duplex_policy test_bt_duplex_policy.c
+    ../../components/bt_manager/bt_duplex_policy.c
+    ../../components/bt_manager/bt_hfp_manager_fd16.c
+    ../../components/bt_manager/bt_duplex_state_core.c
+    ../../components/bt_manager/bt_duplex_state_audio.c
+    ../../components/bt_manager/bt_duplex_state_events.c
+    ../../components/bt_manager/bt_duplex_state_mode.c
+    ../../components/bt_manager/bt_duplex_state_profile.c
+    ../../components/bt_manager/bt_duplex_state_strings.c
+    ../../components/bt_manager/bt_duplex_state_transitions.c
+    ../../components/bt_manager/bt_hfp_event_contract.c
+    mocks/bt_duplex_policy_manager_stub.c
+    mocks/bt_hfp_event_command_stub.c)
+target_link_libraries(test_bt_duplex_policy unity util_safe_host platform_shim_host)
+target_compile_definitions(test_bt_duplex_policy PRIVATE UNIT_TEST)
+add_test(NAME test_bt_duplex_policy COMMAND $<TARGET_FILE:test_bt_duplex_policy>)
+
+add_executable(test_bt_duplex_policy_capability test_bt_duplex_policy_capability.c
+    ../../components/bt_manager/bt_duplex_policy.c
+    ../../components/bt_manager/bt_hfp_event_contract.c
+    mocks/bt_duplex_policy_manager_stub.c
+    mocks/bt_hfp_event_command_stub.c)
+target_link_libraries(test_bt_duplex_policy_capability unity util_safe_host platform_shim_host)
+target_compile_definitions(test_bt_duplex_policy_capability PRIVATE UNIT_TEST)
+add_test(NAME test_bt_duplex_policy_capability COMMAND $<TARGET_FILE:test_bt_duplex_policy_capability>)
+
+add_executable(test_bt_duplex_policy_ordering test_bt_duplex_policy_ordering.c
+    ../../components/bt_manager/bt_duplex_policy.c)
+target_link_libraries(test_bt_duplex_policy_ordering unity util_safe_host platform_shim_host)
+target_compile_definitions(test_bt_duplex_policy_ordering PRIVATE UNIT_TEST)
+add_test(NAME test_bt_duplex_policy_ordering COMMAND $<TARGET_FILE:test_bt_duplex_policy_ordering>)
+
+# UNIT_TEST_COVERAGE_TODO_2026-07-31.md A3: HFP Audio Gateway lifecycle/events
+add_executable(test_bt_hfp_ag test_bt_hfp_ag.c
+    test_bt_hfp_ag_cases.c
+    test_bt_hfp_ag_fd10_cases.c
+    ../../components/bt_manager/bt_hfp_ag_lifecycle.c
+    ../../components/bt_manager/bt_hfp_ag_events.c
+    ../../components/bt_manager/bt_link_sniff.c
+    ../../components/bt_manager/bt_link_central.c
+    ../../components/bt_manager/bt_hfp_manager_fd16.c
+    ../../components/bt_manager/bt_duplex_policy.c
+    ../../components/bt_manager/bt_duplex_state_core.c
+    ../../components/bt_manager/bt_duplex_state_audio.c
+    ../../components/bt_manager/bt_duplex_state_events.c
+    ../../components/bt_manager/bt_duplex_state_mode.c
+    ../../components/bt_manager/bt_duplex_state_profile.c
+    ../../components/bt_manager/bt_duplex_state_strings.c
+    ../../components/bt_manager/bt_duplex_state_transitions.c
+    ../../components/bt_manager/bt_hfp_event_contract.c
+    mocks/bt_hfp_event_command_stub.c
+    mocks/bt_hfp_audio_lifecycle_stub.c
+    mocks/bt_hfp_connection_untracked_stub.c
+    mocks/bt_duplex_policy_manager_stub.c)
+target_link_libraries(test_bt_hfp_ag unity util_safe_host platform_shim_host)
+target_compile_definitions(test_bt_hfp_ag PRIVATE UNIT_TEST)
+add_test(NAME test_bt_hfp_ag COMMAND $<TARGET_FILE:test_bt_hfp_ag>)
+
+# UNIT_TEST_COVERAGE_TODO_2026-07-31.md A4: HFP audio path / SCO lifecycle
+add_executable(test_bt_hfp_audio test_bt_hfp_audio.c
+    test_bt_hfp_audio_cases.c
+    test_bt_hfp_audio_concurrency.c
+    test_bt_hfp_audio_lifetime.c
+    ../../components/bt_manager/bt_hfp_audio.c
+    ../../components/bt_manager/bt_hfp_msbc.c
+    ../../components/bt_manager/bt_hfp_plc.c
+    mocks/bt_hfp_audio_i2s_stub.c)
+target_link_libraries(test_bt_hfp_audio unity util_safe_host platform_shim_host)
+target_compile_definitions(test_bt_hfp_audio PRIVATE UNIT_TEST)
+add_test(NAME test_bt_hfp_audio COMMAND $<TARGET_FILE:test_bt_hfp_audio>)
+
+# HFP codec preference (AUTO / forced CVSD) and CVSD reason
+add_executable(test_bt_hfp_codec_pref test_bt_hfp_codec_pref.c
+    ../../components/bt_manager/bt_hfp_codec_pref.c)
+target_link_libraries(test_bt_hfp_codec_pref unity)
+target_compile_definitions(test_bt_hfp_codec_pref PRIVATE UNIT_TEST)
+add_test(NAME test_bt_hfp_codec_pref COMMAND $<TARGET_FILE:test_bt_hfp_codec_pref>)
+
+# UNIT_TEST_COVERAGE_TODO_2026-07-31.md A5: HFP audio control layer
+add_executable(test_bt_hfp_audio_control test_bt_hfp_audio_control.c
+    test_bt_hfp_audio_control_cases.c
+    test_bt_hfp_audio_control_lifecycle_cases.c
+    ../../components/bt_manager/bt_hfp_audio_control.c
+    ../../components/bt_manager/bt_hfp_audio_control_i2s.c
+    ../../components/bt_manager/bt_hfp_audio_control_work.c
+    ../../components/bt_manager/bt_hfp_audio_control_events.c
+    ../../components/bt_manager/bt_duplex_state_core.c
+    ../../components/bt_manager/bt_duplex_state_audio.c
+    ../../components/bt_manager/bt_duplex_state_events.c
+    ../../components/bt_manager/bt_duplex_state_mode.c
+    ../../components/bt_manager/bt_duplex_state_profile.c
+    ../../components/bt_manager/bt_duplex_state_strings.c
+    ../../components/bt_manager/bt_duplex_state_transitions.c
+    ../../components/bt_manager/bt_hfp_event_contract.c
+    mocks/bt_hfp_event_command_stub.c
+    mocks/bt_hfp_audio_control_dependencies.c)
+target_link_libraries(test_bt_hfp_audio_control unity util_safe_host platform_shim_host)
+target_compile_definitions(test_bt_hfp_audio_control PRIVATE UNIT_TEST)
+add_test(NAME test_bt_hfp_audio_control COMMAND $<TARGET_FILE:test_bt_hfp_audio_control>)
+
+# UNIT_TEST_COVERAGE_TODO_2026-07-31.md A6: HFP command handlers
+add_executable(test_bt_hfp_commands test_bt_hfp_commands.c
+    test_bt_hfp_commands_cases.c
+    test_bt_hfp_commands_fd16_cases.c
+    test_bt_hfp_commands_integrity_cases.c
+    ../../components/command_interface/commands.c
+    ../../components/command_interface/cmd_handlers_hfp_fd11_v2.c
+    ../../components/bt_manager/bt_hfp_codec_pref.c
+    ../../components/command_interface/cmd_handlers_hfp_wire.c
+    ../../components/command_interface/cmd_handlers_hfp_stats.c
+    mocks/mock_uart.c
+    mocks/fake_esp_err.c
+    mocks/bt_hfp_manager_command_stub.c
+    mocks/bt_hfp_command_dependencies.c)
+target_link_libraries(test_bt_hfp_commands unity util_safe_host platform_shim_host)
+target_compile_definitions(test_bt_hfp_commands PRIVATE UNIT_TEST)
+add_test(NAME test_bt_hfp_commands COMMAND $<TARGET_FILE:test_bt_hfp_commands>)
+
+# UNIT_TEST_COVERAGE_TODO_2026-07-31.md A7: HFP SLC connect/disconnect
+add_executable(test_bt_hfp_connection test_bt_hfp_connection.c
+    ../../components/bt_manager/bt_hfp_connection.c
+    ../../components/bt_manager/bt_duplex_state_core.c
+    ../../components/bt_manager/bt_duplex_state_audio.c
+    ../../components/bt_manager/bt_duplex_state_events.c
+    ../../components/bt_manager/bt_duplex_state_mode.c
+    ../../components/bt_manager/bt_duplex_state_profile.c
+    ../../components/bt_manager/bt_duplex_state_strings.c
+    ../../components/bt_manager/bt_duplex_state_transitions.c
+    ../../components/bt_manager/bt_hfp_event_contract.c
+    mocks/bt_hfp_event_command_stub.c
+    mocks/bt_app_core_host_stub.c)
+target_link_libraries(test_bt_hfp_connection unity util_safe_host platform_shim_host)
+target_compile_definitions(test_bt_hfp_connection PRIVATE UNIT_TEST)
+add_test(NAME test_bt_hfp_connection COMMAND $<TARGET_FILE:test_bt_hfp_connection>)
+
+# UNIT_TEST_COVERAGE_TODO_2026-07-31.md A8: HFP diagnostics/platform-ops
+add_executable(test_bt_hfp_diagnostics test_bt_hfp_diagnostics.c
+    ../../components/bt_manager/bt_hfp_manager_fd13.c)
+target_link_libraries(test_bt_hfp_diagnostics unity util_safe_host platform_shim_host)
+target_compile_definitions(test_bt_hfp_diagnostics PRIVATE UNIT_TEST)
+add_test(NAME test_bt_hfp_diagnostics COMMAND $<TARGET_FILE:test_bt_hfp_diagnostics>)
+
+# UNIT_TEST_COVERAGE_TODO_2026-07-31.md A9: HFP event contract
+add_executable(test_bt_hfp_event_contract test_bt_hfp_event_contract.c
+    ../../components/bt_manager/bt_hfp_event_contract.c
+    ../../components/bt_manager/bt_duplex_state_core.c
+    ../../components/bt_manager/bt_duplex_state_audio.c
+    ../../components/bt_manager/bt_duplex_state_events.c
+    ../../components/bt_manager/bt_duplex_state_mode.c
+    ../../components/bt_manager/bt_duplex_state_profile.c
+    ../../components/bt_manager/bt_duplex_state_strings.c
+    ../../components/bt_manager/bt_duplex_state_transitions.c
+    mocks/bt_hfp_event_command_stub.c)
+target_link_libraries(test_bt_hfp_event_contract unity util_safe_host platform_shim_host)
+target_compile_definitions(test_bt_hfp_event_contract PRIVATE UNIT_TEST)
+add_test(NAME test_bt_hfp_event_contract COMMAND $<TARGET_FILE:test_bt_hfp_event_contract>)
+
+add_executable(test_bt_hfp_event_uart test_bt_hfp_event_uart.c
+    ../../components/bt_manager/bt_hfp_event_contract.c
+    ../../components/command_interface/commands.c
+    ../../components/command_interface/cmd_handlers_hfp_fd11_v2.c
+    ../../components/bt_manager/bt_hfp_codec_pref.c
+    ../../components/command_interface/cmd_handlers_hfp_wire.c
+    ../../components/command_interface/cmd_handlers_hfp_stats.c
+    mocks/mock_uart.c
+    mocks/fake_esp_err.c
+    mocks/bt_hfp_manager_command_stub.c
+    mocks/bt_hfp_command_dependencies.c)
+target_link_libraries(test_bt_hfp_event_uart unity util_safe_host platform_shim_host)
+target_compile_definitions(test_bt_hfp_event_uart PRIVATE UNIT_TEST)
+add_test(NAME test_bt_hfp_event_uart COMMAND $<TARGET_FILE:test_bt_hfp_event_uart>)
+
+# UNIT_TEST_COVERAGE_TODO_2026-07-31.md A10: HFP manager (FD-11 wrapper API)
+add_executable(test_bt_hfp_manager test_bt_hfp_manager.c
+    test_bt_hfp_manager_cases.c
+    ../../components/bt_manager/bt_hfp_manager_fd11.c
+    ../../components/bt_manager/bt_hfp_manager_fd16.c
+    ../../components/bt_manager/bt_duplex_policy.c
+    ../../components/bt_manager/bt_duplex_state_core.c
+    ../../components/bt_manager/bt_duplex_state_audio.c
+    ../../components/bt_manager/bt_duplex_state_events.c
+    ../../components/bt_manager/bt_duplex_state_mode.c
+    ../../components/bt_manager/bt_duplex_state_profile.c
+    ../../components/bt_manager/bt_duplex_state_strings.c
+    ../../components/bt_manager/bt_duplex_state_transitions.c
+    ../../components/bt_manager/bt_hfp_event_contract.c
+    mocks/bt_hfp_event_command_stub.c
+    mocks/bt_hfp_manager_dependencies.c)
+target_link_libraries(test_bt_hfp_manager unity util_safe_host platform_shim_host)
+target_compile_definitions(test_bt_hfp_manager PRIVATE UNIT_TEST)
+add_test(NAME test_bt_hfp_manager COMMAND $<TARGET_FILE:test_bt_hfp_manager>)
+
+# UNIT_TEST_COVERAGE_TODO_2026-07-31.md A11: bt_manager <-> HFP AG profile integration
+add_executable(test_bt_manager_hfp_profiles
+    test_bt_manager_hfp_profiles.c
+    ${BT_MANAGER_CORE_SOURCES}
+    ../../components/bt_manager/bt_hfp_ag_lifecycle.c
+    ../../components/bt_manager/bt_duplex_state_core.c
+    ../../components/bt_manager/bt_duplex_state_audio.c
+    ../../components/bt_manager/bt_duplex_state_events.c
+    ../../components/bt_manager/bt_duplex_state_mode.c
+    ../../components/bt_manager/bt_duplex_state_profile.c
+    ../../components/bt_manager/bt_duplex_state_strings.c
+    ../../components/bt_manager/bt_duplex_state_transitions.c
+    ../../components/bt_manager/bt_hfp_event_contract.c
+    mocks/bt_hfp_event_command_stub.c
+    mocks/bt_hfp_audio_lifecycle_stub.c
+    mocks/bt_hfp_connection_untracked_stub.c
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/fake_log.c)
+target_link_libraries(test_bt_manager_hfp_profiles unity util_safe_host platform_shim_host)
+target_compile_definitions(test_bt_manager_hfp_profiles PRIVATE UNIT_TEST BT_MANAGER_TEST_HFP_PROFILES)
+add_test(NAME test_bt_manager_hfp_profiles COMMAND $<TARGET_FILE:test_bt_manager_hfp_profiles>)
+
+# UNIT_TEST_COVERAGE_TODO_2026-07-31.md A12: HFP I2S microphone output
+add_executable(test_hfp_i2s_output test_hfp_i2s_output.c
+    test_hfp_i2s_output_cases.c
+    ../../components/audio_processor/hfp_i2s_output.c
+    ../../components/audio_processor/hfp_i2s_output_data.c
+    ../../components/audio_processor/hfp_i2s_output_lifecycle.c
+    ../../components/audio_processor/hfp_i2s_output_platform.c
+    ../../components/audio_processor/hfp_pcm_ring.c
+    ../../components/audio_processor/hfp_voice_convert.c)
+target_link_libraries(test_hfp_i2s_output unity util_safe_host platform_shim_host)
+target_compile_definitions(test_hfp_i2s_output PRIVATE UNIT_TEST)
+add_test(NAME test_hfp_i2s_output COMMAND $<TARGET_FILE:test_hfp_i2s_output>)
+
+# UNIT_TEST_COVERAGE_TODO_2026-07-31.md A13: HFP CVSD PCM ring buffer
+add_executable(test_hfp_pcm_ring test_hfp_pcm_ring.c
+    test_hfp_pcm_ring_cases.c
+    ../../components/audio_processor/hfp_pcm_ring.c)
+target_link_libraries(test_hfp_pcm_ring unity util_safe_host platform_shim_host)
+target_compile_definitions(test_hfp_pcm_ring PRIVATE UNIT_TEST)
+add_test(NAME test_hfp_pcm_ring COMMAND $<TARGET_FILE:test_hfp_pcm_ring>)
+
+# UNIT_TEST_COVERAGE_TODO_2026-07-31.md A14: HFP CVSD<->PCM voice conversion
+add_executable(test_hfp_voice_convert test_hfp_voice_convert.c
+    test_hfp_voice_convert_cases.c
+    ../../components/audio_processor/hfp_voice_convert.c)
+target_link_libraries(test_hfp_voice_convert unity util_safe_host platform_shim_host)
+target_compile_definitions(test_hfp_voice_convert PRIVATE UNIT_TEST)
+add_test(NAME test_hfp_voice_convert COMMAND $<TARGET_FILE:test_hfp_voice_convert>)
+
+# mSBC packet-loss concealment (FD-21)
+add_executable(test_bt_hfp_plc test_bt_hfp_plc.c
+    ../../components/bt_manager/bt_hfp_plc.c)
+target_link_libraries(test_bt_hfp_plc unity m)
+target_compile_definitions(test_bt_hfp_plc PRIVATE UNIT_TEST)
+add_test(NAME test_bt_hfp_plc COMMAND $<TARGET_FILE:test_bt_hfp_plc>)
+
+# HFP downlink voice tap and frame supply (FD-18/FD-19)
+add_executable(test_hfp_downlink test_hfp_downlink.c
+    ../../components/audio_processor/hfp_downlink.c
+    ../../components/audio_processor/hfp_pcm_ring.c
+    ../../components/audio_processor/hfp_voice_convert.c)
+target_link_libraries(test_hfp_downlink unity util_safe_host platform_shim_host m)
+target_compile_definitions(test_hfp_downlink PRIVATE UNIT_TEST)
+add_test(NAME test_hfp_downlink COMMAND $<TARGET_FILE:test_hfp_downlink>)
+
+# PR #5 review R4: playback starvation through the real read path, the real
+# playback ring, the converter and the downlink ring, up to session health
+add_executable(test_hfp_downlink_starvation test_hfp_downlink_starvation.c
+    ../../components/audio_processor/hfp_downlink.c
+    ../../components/audio_processor/hfp_pcm_ring.c
+    ../../components/audio_processor/hfp_voice_convert.c
+    ../../components/audio_processor/audio_util.c
+    ../../components/audio_processor/audio_processor_read.c
+    ../../components/audio_processor/audio_processor_state.c
+    ../../components/audio_processor/audio_processor_diag.c
+    ../../components/audio_processor/audio_ringbuffer.c
+    ../../components/bt_manager/bt_hfp_downlink_alert.c
+    ../../components/bt_manager/bt_duplex_state_core.c
+    ../../components/bt_manager/bt_duplex_state_audio.c
+    ../../components/bt_manager/bt_duplex_state_events.c
+    ../../components/bt_manager/bt_duplex_state_mode.c
+    ../../components/bt_manager/bt_duplex_state_profile.c
+    ../../components/bt_manager/bt_duplex_state_strings.c
+    ../../components/bt_manager/bt_duplex_state_transitions.c
+    ../../components/bt_manager/bt_hfp_event_contract.c
+    mocks/bt_hfp_event_command_stub.c
+    mocks/fake_log.c
+    mocks/fake_esp_err.c
+    mocks/esp_heap_caps_mock.c)
+target_link_libraries(test_hfp_downlink_starvation unity util_safe_host platform_shim_host m)
+target_compile_definitions(test_hfp_downlink_starvation PRIVATE CONFIG_BT_MOCK_TESTING UNIT_TEST)
+add_test(NAME test_hfp_downlink_starvation COMMAND $<TARGET_FILE:test_hfp_downlink_starvation>)

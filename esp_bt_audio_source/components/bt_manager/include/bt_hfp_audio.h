@@ -8,6 +8,7 @@
 #include "bt_hfp_ag.h"
 #include "esp_bt.h"
 #include "esp_err.h"
+#include "esp_gap_bt_api.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -68,7 +69,14 @@ typedef struct {
     uint64_t unsupported_codec_bytes;
     uint64_t ring_rejected_frames;
     uint64_t ring_rejected_bytes;
+    /* Lost mSBC frames replaced by concealment audio (bt_hfp_plc). */
+    uint64_t concealed_frames;
     uint64_t callback_over_budget;
+    /* Process-lifetime count of callbacks rejected because another incoming
+     * callback was already active. The rejected callback performs no frame or
+     * byte counter updates, so all 64-bit callback counters remain single
+     * writer and cannot lose increments. */
+    uint32_t callback_overlap_rejections;
     uint32_t callback_last_us;
     uint32_t callback_max_us;
     uint32_t active_callbacks;
@@ -108,6 +116,9 @@ typedef struct {
     uint64_t cleanup_disconnect_failures;
     uint64_t i2s_start_failures;
     uint64_t i2s_stop_failures;
+    uint64_t i2s_state_sync_failures;
+    uint64_t health_report_failures;
+    esp_err_t last_health_report_error;
 } bt_hfp_audio_control_snapshot_t;
 
 /* Called by the HFP AG lifecycle only after profile initialization has been
@@ -144,6 +155,13 @@ esp_err_t bt_hfp_audio_control_handle_event(
     uint16_t sync_conn_handle,
     uint16_t preferred_frame_size);
 
+/* Say that the firmware itself is about to close the connected audio link
+ * outside bt_hfp_audio_stop() (a CVSD call rejected under the mSBC-only
+ * codec preference). The disconnect that follows is then cleaned up as usual
+ * but not reported as a dropped call: health is left alone. It covers one
+ * disconnect and lapses at the next connected event. */
+void bt_hfp_audio_control_expect_local_disconnect(void);
+
 esp_err_t bt_hfp_audio_control_get_snapshot(
     bt_hfp_audio_control_snapshot_t *out);
 
@@ -167,6 +185,11 @@ typedef struct {
 typedef struct {
     esp_err_t (*audio_connect)(esp_bd_addr_t remote_bda);
     esp_err_t (*audio_disconnect)(esp_bd_addr_t remote_bda);
+    esp_err_t (*set_health)(uint32_t generation,
+                            const char *peer_mac,
+                            bt_audio_health_t health,
+                            esp_err_t error,
+                            const char *text);
 } bt_hfp_audio_control_platform_ops_t;
 
 esp_err_t bt_hfp_audio_test_set_platform_ops(

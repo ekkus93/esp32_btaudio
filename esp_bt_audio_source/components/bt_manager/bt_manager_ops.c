@@ -155,8 +155,16 @@ bt_err_t bt_stop_audio(void) {
      * but fragmentation or internal-heap scarcity causes later allocations
      * (inside the BT stack/codec) to fail. */
     {
-        const size_t DRAM_THRESHOLD = 64 * 1024; /* require >=64KiB total free */
-        const size_t LARGEST_REQUIRED = 32 * 1024; /* require a 32KiB contiguous block */
+        /* Measured on a WROOM-32 (no PSRAM) with HFP AG and mSBC, IDF 6.1:
+         * about 41 KiB of DRAM is free after boot, about 38 KiB with a peer
+         * connected, and about 27 KiB once the stream runs, so the start
+         * costs about 10 KiB. A 32 KiB limit sat only 6 KiB under the usual
+         * figure: a few KiB still held for a link that was going away
+         * refused the start after a headset switch (32,604 bytes free).
+         * 24 KiB leaves about 14 KiB after the start. While streaming, the
+         * heap is protected by the reserve in the A2DP data callback. */
+        const size_t DRAM_THRESHOLD = 24 * 1024; /* require >24KiB total free */
+        const size_t LARGEST_REQUIRED = 16 * 1024; /* require a 16KiB contiguous block */
         const size_t INTERNAL_REQUIRED = 8 * 1024; /* prefer >=8KiB internal-capable */
 
         size_t free_dram = heap_caps_get_free_size(MALLOC_CAP_DEFAULT);
@@ -319,7 +327,7 @@ bt_err_t bt_stop_audio(void) {
 }
 
 // Unpair a device
- bt_err_t bt_unpair(const char* mac) {
+MAYBE_WEAK bt_err_t bt_unpair(const char* mac) {
     if (mac == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -382,7 +390,7 @@ exit:
 }
 
 // Unpair all devices
- bt_err_t bt_unpair_all(void) {
+MAYBE_WEAK bt_err_t bt_unpair_all(void) {
     esp_err_t err = bt_ctx_lock(PLATFORM_WAIT_FOREVER);
     if (err != ESP_OK) {
         return ESP_FAIL;

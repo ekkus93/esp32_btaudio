@@ -8,6 +8,7 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
@@ -15,7 +16,6 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "bt_app_core.h"
-#include "osi/allocator.h"
 #include "platform_timing.h"
 #include "util_safe.h"
 
@@ -37,7 +37,7 @@ static TaskHandle_t s_bt_app_task_handle = NULL;
 
 #ifdef ESP_PLATFORM
 static atomic_size_t s_bt_app_stack_min_free_bytes_lifetime =
-    ATOMIC_VAR_INIT(SIZE_MAX);
+    SIZE_MAX;
 
 static void bt_app_record_stack_high_water_mark(void)
 {
@@ -54,6 +54,23 @@ static void bt_app_record_stack_high_water_mark(void)
 
 static void bt_app_task_handler(void *arg);
 static bool bt_app_send_msg(bt_app_msg_t msg, void *param);
+
+bool bt_app_work_post_token(bt_app_cb_t p_cback, uint16_t event, uintptr_t token)
+{
+    if (s_bt_app_queue == NULL || p_cback == NULL) {
+        return false;
+    }
+    bt_app_evt_msg_t evt_msg;
+    safe_memset(&evt_msg, sizeof(evt_msg), 0, sizeof(evt_msg));
+    evt_msg.msg.sig = BT_APP_SIG_WORK_DISPATCH;
+    evt_msg.msg.event = event;
+    evt_msg.msg.cb = p_cback;
+    /* The token travels by value in the parameter slot: nothing to copy and
+     * nothing to free. */
+    evt_msg.msg.param = (void *)token;
+    evt_msg.param = evt_msg.msg.param;
+    return xQueueSend(s_bt_app_queue, &evt_msg, 0) == pdTRUE;
+}
 
 bool bt_app_work_dispatch(bt_app_cb_t p_cback, uint16_t event, void *p_params, int param_len, bt_app_copy_cb_t p_copy_cback)
 {
@@ -109,6 +126,11 @@ void bt_app_task_start_up(void)
             return;
         }
     }
+}
+
+bool bt_app_task_is_running(void)
+{
+    return s_bt_app_queue != NULL && s_bt_app_task_handle != NULL;
 }
 
 void bt_app_task_shut_down(void)
@@ -232,7 +254,9 @@ int bt_app_work_copy_cb(bt_app_msg_t *msg, void *p_dest, int len)
         return BT_APP_WORK_FAIL;
     }
 
-    msg->param = osi_malloc(len);
+    /* Plain malloc: IDF 6.x keeps bt_common.h (needed by osi/allocator.h)
+     * private, and this payload is allocated and freed only in this file. */
+    msg->param = malloc((size_t)len);
     if (msg->param) {
         safe_memcpy(msg->param, (size_t)len, p_dest, (size_t)len);
         msg->param_free_cb = bt_app_param_free_cb;
@@ -245,7 +269,7 @@ int bt_app_work_copy_cb(bt_app_msg_t *msg, void *p_dest, int len)
 void bt_app_param_free_cb(void *param)
 {
     if (param) {
-        osi_free(param);
+        free(param);
     }
 }
 

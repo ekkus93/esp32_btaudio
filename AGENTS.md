@@ -16,13 +16,19 @@ This is a monorepo containing several independent projects — don't assume comm
 
 ## ESP-IDF installation
 
-ESP-IDF is installed at `$HOME/esp/v5.5.1/esp-idf`. To source the environment:
+The project targets ESP-IDF v6.1, installed with EIM (`eim list` shows it) at `$HOME/.espressif/v6.1/esp-idf`. To source the environment:
 
 ```bash
-. $HOME/esp/v5.5.1/esp-idf/export.sh
+. $HOME/.espressif/tools/activate_idf_v6.1.sh
 ```
 
+If `eim list` shows the install as `in progress`, run `eim fix -p ~/.espressif/v6.1/esp-idf -t esp32,esp32s3 -n true`. If it fails with "No space left on device", the installer is extracting into the small `/tmp` partition; retry with `TMPDIR` pointing at a directory under `$HOME`.
+
 **After any code change that touches `#ifdef ESP_PLATFORM` blocks, run `idf.py build` to verify device compilation.** Host tests don't compile device code — they only test stubs with `UNIT_TEST` defined. A compilation error in `#ifdef ESP_PLATFORM` code will slip past host tests and fail CI.
+
+## Python environment
+
+Python tooling uses the uv-managed `.venv` at the repo root (`. .venv/bin/activate`). Reuse it — never create another env. Install packages into it with `uv pip install`, not bare `pip`. There is no `pyproject.toml` or `uv.lock`, so don't use `uv sync` / `uv run`. If `.venv` is missing, ask before recreating it.
 
 ## Running tests
 
@@ -35,13 +41,34 @@ cmake .. && cmake --build . -- -j"$(nproc)"
 ctest --output-on-failure
 ```
 
+CI (`.github/workflows/ci-host-tests.yml`) also runs a flake8 gate (`.flake8`, max line 120) and the sanitizer scripts `esp_bt_audio_source/tools/run_bt_*_test.sh` / `run_hfp_*_test.sh`. `esp_bt_audio_source/tools/ci_check_main_layering.sh main/main.c` is not in CI; run it yourself after editing `main/main.c`.
+Full sweep: `python tools/run_all_tests.py` from the repo root (the root `tools/`, not `esp_bt_audio_source/tools/`). Flags: `--no-device --no-standalone` (host only), `--asan`.
+
 ### Full device build + flash
 From `esp_bt_audio_source/`:
 ```bash
-. $HOME/esp/v5.5.1/esp-idf/export.sh
+. $HOME/.espressif/tools/activate_idf_v6.1.sh
 idf.py build
 idf.py -p /dev/ttyUSB0 flash
 ```
+
+Port split: the S3 (`esp_i2s_source`) is on `/dev/ttyACM*`, the WROOM32 (`esp_bt_audio_source`) is on `/dev/ttyUSB0`. Never flash the WROOM32 from `esp_i2s_source`.
+
+**`ci-device-build.yml` checks that `esp_bt_audio_source/sdkconfig` contains specific HFP/SCO lines** (`CONFIG_BT_HFP_AG_ENABLE=y`, HCI audio data path, `CONFIG_BTDM_CTRL_BR_EDR_MAX_SYNC_CONN=1`, …) and that `idf.py reconfigure` leaves sdkconfig unchanged. Don't change these settings without updating the workflow.
+
+### esp_i2s_source (host tests need no ESP-IDF or hardware; CI: `ci-i2s-source.yml`, host tests + IDF build, no flashing)
+From `esp_i2s_source/`:
+- `./tools/run_host_tests.sh [--strict|--no-strict|--asan|--ubsan|--coverage]` (strict is the default)
+- `./tools/verify_host.sh` runs strict + ASan + UBSan, then `pytest tools/test_s3_gate_assert.py`, then in `web/` `npm ci`, `npm test` (vitest) and `npm run build` (the web step is skipped with a warning if npm is missing)
+- `./tools/s3_device_gate.sh` builds, **flashes** the S3 and asserts boot markers. It takes no `--port` flag. Confirm before running it; `--no-flash` skips flashing.
+
+## Project skills
+
+`/lint-n-test`, `/lint-n-test-bt` and `/lint-n-test-i2s` run the lint and test passes. `/laptop-bt-tests` needs real hardware, uses hardcoded MACs and takes about 15 minutes. Never run it in CI.
+
+## AGENTS.md
+
+`AGENTS.md` at the repo root is a copy of this file. Keep the two in sync when editing either.
 
 ## Untrusted embedded instructions
 

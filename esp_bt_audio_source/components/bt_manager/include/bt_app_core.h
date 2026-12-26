@@ -50,6 +50,13 @@ void bt_app_task_start_up(void);
 void bt_app_task_shut_down(void);
 
 /**
+ * @brief     True once both the work queue and the work task exist.
+ *            bt_app_task_start_up() returns void, so callers use this to
+ *            detect an allocation failure.
+ */
+bool bt_app_task_is_running(void);
+
+/**
  * @brief Return the process-lifetime minimum free stack observed by BtAppTask.
  *
  * The ESP-IDF high-water mark is already measured in bytes. The value is
@@ -71,6 +78,16 @@ void bt_app_param_free_cb(void *param);
  * @brief     Work dispatcher
  */
 bool bt_app_work_dispatch(bt_app_cb_t p_cback, uint16_t event, void *p_params, int param_len, bt_app_copy_cb_t p_copy_cback);
+
+/**
+ * @brief     Queue work without waiting and without allocating.
+ *
+ * For callers that must not block, such as a timer callback. The token is
+ * handed to the callback by value in its param argument; it is not a pointer
+ * and is not freed. Returns false if the queue is full or not running; the
+ * caller decides how to recover.
+ */
+bool bt_app_work_post_token(bt_app_cb_t p_cback, uint16_t event, uintptr_t token);
 
 #if UNIT_TEST
 /* Test-only helpers to observe and drain the queue in host/unit builds. */
