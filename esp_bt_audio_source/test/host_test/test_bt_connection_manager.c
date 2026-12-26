@@ -187,6 +187,7 @@ void test_bt_connection_manager_failed_attempts_end_the_round(void)
 
 /* Declared in bt_manager.h, which cannot be included next to bt_source.h. */
 void bt_connection_manager_note_acl_connected(const uint8_t bda[6]);
+void bt_connection_manager_age_takeover_for_test(uint32_t ms);
 void bt_connection_manager_note_acl_disconnected(const uint8_t bda[6]);
 
 /* A different headset connecting at the link level ends the round and
@@ -217,15 +218,17 @@ void test_bt_connection_manager_other_device_abandons_the_round(void)
     bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
     TEST_ASSERT_EQUAL(2, mock_a2dp_get_connect_calls());
     TEST_ASSERT_EQUAL_STRING("40:41:42:43:44:45", mock_a2dp_get_last_connect_addr());
-    TEST_ASSERT_EQUAL_UINT8(5, bt_connection_manager_get_reconnect_attempts_for_test());
 
-    /* If that one fails too, nothing more is started. */
+    /* If that fails it is tried once more... */
     bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
-    TEST_ASSERT_EQUAL(2, mock_a2dp_get_connect_calls());
+    TEST_ASSERT_EQUAL(3, mock_a2dp_get_connect_calls());
+    TEST_ASSERT_EQUAL_STRING("40:41:42:43:44:45", mock_a2dp_get_last_connect_addr());
 
-    /* Repeating the notification does nothing more. */
-    bt_connection_manager_note_acl_connected(other);
-    TEST_ASSERT_EQUAL(1, mock_a2dp_get_disconnect_calls());
+    /* ...and then the round for the headset carries on. */
+    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
+    TEST_ASSERT_EQUAL(4, mock_a2dp_get_connect_calls());
+    TEST_ASSERT_EQUAL_STRING("30:31:32:33:34:35", mock_a2dp_get_last_connect_addr());
+    TEST_ASSERT_EQUAL_UINT8(2, bt_connection_manager_get_reconnect_attempts_for_test());
 }
 
 /* A device links up while the headset still counts as connected (its loss is
@@ -250,13 +253,33 @@ void test_bt_connection_manager_waiting_device_is_connected_first(void)
     bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_CONNECTING, other);
     bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, other);
     TEST_ASSERT_EQUAL(2, mock_a2dp_get_connect_calls());
+    TEST_ASSERT_EQUAL_STRING("60:61:62:63:64:65", mock_a2dp_get_last_connect_addr());
+    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, other);
+    TEST_ASSERT_EQUAL(3, mock_a2dp_get_connect_calls());
     TEST_ASSERT_EQUAL_STRING("50:51:52:53:54:55", mock_a2dp_get_last_connect_addr());
     TEST_ASSERT_EQUAL_UINT8(1, bt_connection_manager_get_reconnect_attempts_for_test());
 }
 
-/* The waiting device leaves before the headset is lost: the headset gets its
- * normal round. */
-void test_bt_connection_manager_waiting_device_that_left_is_forgotten(void)
+/* A device whose link is still up stays a candidate however long ago it
+ * linked up. */
+void test_bt_connection_manager_linked_waiting_device_does_not_go_stale(void)
+{
+    init_connection_manager();
+    bt_connection_manager_set_auto_reconnect_for_test(true);
+
+    esp_bd_addr_t addr = {0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5};
+    const uint8_t other[6] = {0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5};
+    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
+    bt_connection_manager_note_acl_connected(other);
+    bt_connection_manager_age_takeover_for_test(600000);
+
+    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
+    TEST_ASSERT_EQUAL(1, mock_a2dp_get_connect_calls());
+    TEST_ASSERT_EQUAL_STRING("C0:C1:C2:C3:C4:C5", mock_a2dp_get_last_connect_addr());
+}
+
+/* A device that tried long ago is not chased: the headset gets its round. */
+void test_bt_connection_manager_stale_waiting_device_is_forgotten(void)
 {
     init_connection_manager();
     bt_connection_manager_set_auto_reconnect_for_test(true);
@@ -266,30 +289,12 @@ void test_bt_connection_manager_waiting_device_that_left_is_forgotten(void)
     bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
     bt_connection_manager_note_acl_connected(other);
     bt_connection_manager_note_acl_disconnected(other);
+    bt_connection_manager_age_takeover_for_test(31000);
 
     bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
     TEST_ASSERT_EQUAL(1, mock_a2dp_get_connect_calls());
     TEST_ASSERT_EQUAL_STRING("70:71:72:73:74:75", mock_a2dp_get_last_connect_addr());
-}
-
-/* A round abandoned for a device that then leaves carries on. */
-void test_bt_connection_manager_abandoned_round_resumes_if_device_leaves(void)
-{
-    init_connection_manager();
-    bt_connection_manager_set_auto_reconnect_for_test(true);
-
-    esp_bd_addr_t addr = {0x90, 0x91, 0x92, 0x93, 0x94, 0x95};
-    const uint8_t other[6] = {0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5};
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
-    bt_connection_manager_note_acl_connected(other);
-    TEST_ASSERT_EQUAL_UINT8(5, bt_connection_manager_get_reconnect_attempts_for_test());
-    bt_connection_manager_note_acl_disconnected(other);
     TEST_ASSERT_EQUAL_UINT8(1, bt_connection_manager_get_reconnect_attempts_for_test());
-
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
-    TEST_ASSERT_EQUAL(2, mock_a2dp_get_connect_calls());
-    TEST_ASSERT_EQUAL_STRING("90:91:92:93:94:95", mock_a2dp_get_last_connect_addr());
 }
 
 void test_bt_connection_manager_skips_reconnect_when_disabled(void)
@@ -458,8 +463,8 @@ int main(void)
     RUN_TEST(test_bt_connection_manager_failed_attempts_end_the_round);
     RUN_TEST(test_bt_connection_manager_other_device_abandons_the_round);
     RUN_TEST(test_bt_connection_manager_waiting_device_is_connected_first);
-    RUN_TEST(test_bt_connection_manager_waiting_device_that_left_is_forgotten);
-    RUN_TEST(test_bt_connection_manager_abandoned_round_resumes_if_device_leaves);
+    RUN_TEST(test_bt_connection_manager_linked_waiting_device_does_not_go_stale);
+    RUN_TEST(test_bt_connection_manager_stale_waiting_device_is_forgotten);
     RUN_TEST(test_bt_connection_manager_skips_reconnect_when_disabled);
     RUN_TEST(test_bt_connection_manager_disconnect_first_should_not_reconnect);
     RUN_TEST(test_bt_reconnect_failures_report_failed_state_and_retry_count);

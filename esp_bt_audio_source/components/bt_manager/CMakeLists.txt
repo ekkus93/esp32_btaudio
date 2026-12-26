@@ -43,6 +43,7 @@ idf_component_register(
         "bt_hfp_audio.c"
         "bt_hfp_downlink.c"
         "bt_hfp_sco_raw.c"
+        "bt_acl_accept_role.c"
         "bt_hfp_msbc.c"
         "bt_hfp_plc.c"
         "bt_hfp_codec_pref.c"
@@ -83,3 +84,12 @@ endif()
 # bt_hfp_plc.c runs its search inside the Bluetooth audio callback, which has
 # a 2 ms budget. The project default (-Og) leaves its loops unoptimised.
 set_source_files_properties(bt_hfp_plc.c PROPERTIES COMPILE_OPTIONS "-O2")
+
+# bt_acl_accept_role.c replaces the role Bluedroid asks for when it accepts an
+# incoming link (see that file). The -u keeps the wrapper in the link: nothing
+# else refers to it by name.
+if(CONFIG_BT_ENABLED AND NOT CONFIG_APP_NO_BLOBS)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE
+        "-Wl,--wrap=btsnd_hcic_accept_conn"
+        "-u __wrap_btsnd_hcic_accept_conn")
+endif()

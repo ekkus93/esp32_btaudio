@@ -54,18 +54,45 @@ extern void bta_sys_clear_policy(uint8_t id, uint8_t policy, uint8_t *peer_addr)
  * controller then misses one eSCO packet at every sniff anchor: measured on a
  * WROOM-32, 0.7% of call packets were missing before sniff started and 7.8%
  * after (one per 97.5 ms sniff interval, all counted as "not received").
- * Removing sniff from the link policy wakes the link and keeps it active. */
-void bt_link_set_sniff_allowed(const uint8_t *remote_bda, bool allowed,
+ * Removing sniff from the link policy wakes the link and keeps it active.
+ *
+ * The same goes for a link that is streaming A2DP. Bluedroid does not ask for
+ * sniff there by itself, but a second device that links up and leaves again
+ * restarts its 7 s "connection open" sniff timer for the streaming link. The
+ * request is then answered "command disallowed" 8 s later and the link drops
+ * (HCI reason 0x22 or 0x24): a healthy headset lost because another device
+ * knocked.
+ *
+ * One peer at a time: the reasons belong to the last address passed in.
+ * Called from the Bluetooth callback task only. */
+void bt_link_set_sniff_allowed(const uint8_t *remote_bda,
+                               bt_link_active_reason_t reason, bool allowed,
                                const char *tag)
 {
+    static uint8_t s_bda[6];
+    static unsigned s_reasons;
+
     if (remote_bda == NULL) return;
+    if (memcmp(s_bda, remote_bda, sizeof(s_bda)) != 0) {
+        memcpy(s_bda, remote_bda, sizeof(s_bda));
+        s_reasons = 0;
+    }
+    const unsigned before = s_reasons;
+    if (allowed) {
+        s_reasons &= ~(unsigned)reason;
+    } else {
+        s_reasons |= (unsigned)reason;
+    }
+    if ((before != 0U) == (s_reasons != 0U)) {
+        return; /* nothing changes for the link */
+    }
     uint8_t bda[6];
     memcpy(bda, remote_bda, sizeof(bda));
-    if (allowed) {
+    if (s_reasons == 0U) {
         bta_sys_set_policy(BT_LINK_BTA_ID_AG, BT_LINK_POLICY_SNIFF, bda);
     } else {
         bta_sys_clear_policy(BT_LINK_BTA_ID_AG, BT_LINK_POLICY_SNIFF, bda);
     }
     ESP_LOGI("BT_LINK_ROLE", "%s: sniff mode %s", tag != NULL ? tag : "?",
-             allowed ? "allowed" : "blocked");
+             s_reasons == 0U ? "allowed" : "blocked");
 }

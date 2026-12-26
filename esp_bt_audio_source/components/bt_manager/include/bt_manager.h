@@ -278,8 +278,9 @@ void bt_connection_manager_clear_reconnect_target(void);
  * headset then turns out to be gone. Call from the Bluetooth callback task. */
 void bt_connection_manager_note_acl_connected(const uint8_t bda[6]);
 
-/* The counterpart (ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT): a device that was
- * waiting to take over is forgotten when its link goes. */
+/* The counterpart (ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT). A device that was
+ * turned away stays a candidate for as long as its link is up and for 30 s
+ * after it has gone. */
 void bt_connection_manager_note_acl_disconnected(const uint8_t bda[6]);
 
 /**

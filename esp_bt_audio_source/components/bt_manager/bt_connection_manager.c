@@ -53,6 +53,26 @@ static uint8_t s_reconnect_attempts = 0;
 static bool s_takeover_pending = false;
 static esp_bd_addr_t s_takeover_addr;
 static uint8_t s_attempts_before_takeover = 0;
+/* A turned-away device normally drops its link within seconds, so the board
+ * pages it. That is only worth doing while it is likely still there: while
+ * its link is up, or for this long after the link went. */
+#define BT_TAKEOVER_WINDOW_MS 30000U
+static uint64_t s_takeover_noted_ms = 0;
+static bool s_takeover_linked = false;
+
+static bool takeover_is_fresh(void)
+{
+    return s_takeover_linked ||
+           platform_get_time_ms() - s_takeover_noted_ms <= BT_TAKEOVER_WINDOW_MS;
+}
+/* Our connection to that device is being set up. */
+static bool s_takeover_in_flight = false;
+/* The first try can run into the device still clearing away the connection
+ * we refused (seen: failure within 160 ms), so it gets a second one. */
+#define BT_TAKEOVER_TRIES 2U
+#define BT_TAKEOVER_RETRY_DELAY_MS 1500U
+static uint8_t s_takeover_tries = 0;
+static bool s_takeover_retry_due = false;
 /* An outgoing reconnection is paging. The stack reports no CONNECTING state
  * for it, so this is the only record that one is in flight. */
 static bool s_outgoing_attempt = false;
@@ -112,6 +132,14 @@ static void reconnect_timer_fired(void *arg)
 {
     (void)arg;
     esp_bd_addr_t addr;
+    if (s_takeover_retry_due) {
+        s_takeover_retry_due = false;
+        if (s_a2d_conn_state == ESP_A2D_CONNECTION_STATE_DISCONNECTED &&
+            initiate_connection(s_takeover_addr) == ESP_OK) {
+            s_takeover_in_flight = true;
+        }
+        return;
+    }
     /* Anything that happened during the wait wins: another connection, an
      * explicit disconnect, or the reconnect target being cleared. */
     if (!s_auto_reconnect || s_last_connected_addr[0] == '\0' ||
@@ -129,6 +157,7 @@ static void reconnect_timer_fired(void *arg)
 
 static void cancel_pending_reconnection(void)
 {
+    s_takeover_retry_due = false;
     if (s_reconnect_timer != NULL) (void)esp_timer_stop(s_reconnect_timer);
 }
 
@@ -150,9 +179,17 @@ static bool schedule_reconnection(uint32_t delay_ms)
                                 (uint64_t)delay_ms * 1000ULL) == ESP_OK;
 }
 #else
-static void cancel_pending_reconnection(void) {}
+static void cancel_pending_reconnection(void) { s_takeover_retry_due = false; }
 static void set_short_page_timeout(bool enable) { (void)enable; }
 #endif
+
+static void resume_round_after_takeover(void)
+{
+    if (s_attempts_before_takeover != 0U) {
+        s_reconnect_attempts = s_attempts_before_takeover;
+        s_attempts_before_takeover = 0;
+    }
+}
 
 static void bt_connection_state_handler(esp_a2d_connection_state_t state, esp_bd_addr_t bd_addr)
 {
@@ -178,16 +215,39 @@ static void bt_connection_state_handler(esp_a2d_connection_state_t state, esp_bd
                     previous_state == ESP_A2D_CONNECTION_STATE_DISCONNECTING) {
                     s_reconnect_attempts = 0;
                 }
-                if (s_takeover_pending) {
-                    /* The attempt to the old headset has ended and the round
-                     * was abandoned for this device. */
+                if (s_takeover_in_flight) {
+                    /* Our connection to the other device failed: the round
+                     * for the headset carries on where it stopped. */
+                    s_takeover_in_flight = false;
+                    if (s_takeover_tries < BT_TAKEOVER_TRIES && takeover_is_fresh()) {
+                        s_takeover_tries++;
+#if BT_RECONNECT_DEFERRED
+                        s_takeover_retry_due = true;
+                        if (schedule_reconnection(BT_TAKEOVER_RETRY_DELAY_MS)) {
+                            break;
+                        }
+                        s_takeover_retry_due = false;
+#else
+                        if (initiate_connection(s_takeover_addr) == ESP_OK) {
+                            s_takeover_in_flight = true;
+                            break;
+                        }
+#endif
+                    }
+                    resume_round_after_takeover();
+                } else if (s_takeover_pending) {
                     s_takeover_pending = false;
-                    set_short_page_timeout(false);
-                    ESP_LOGI(TAG, "Connecting to the device that linked up while the headset was away");
-                    if (initiate_connection(s_takeover_addr) != ESP_OK) {
+                    if (takeover_is_fresh()) {
+                        set_short_page_timeout(false);
+                        ESP_LOGI(TAG, "Connecting to the device that was turned away earlier");
+                        if (initiate_connection(s_takeover_addr) == ESP_OK) {
+                            s_takeover_in_flight = true;
+                            s_takeover_tries = 1;
+                            break;
+                        }
                         ESP_LOGW(TAG, "Could not start that connection");
                     }
-                    break;
+                    resume_round_after_takeover();
                 }
                 attempt_reconnection();
             }
@@ -210,6 +270,8 @@ static void bt_connection_state_handler(esp_a2d_connection_state_t state, esp_bd
             cancel_pending_reconnection();
             set_short_page_timeout(false);
             s_takeover_pending = false;
+            s_takeover_in_flight = false;
+            s_attempts_before_takeover = 0;
             s_outgoing_attempt = false;
             util_format_mac(bd_addr, addr_str, sizeof(addr_str));
             safe_memset(s_last_connected_addr, sizeof(s_last_connected_addr), 0, sizeof(s_last_connected_addr));
@@ -522,6 +584,9 @@ void bt_conn_test_reset_state(void)
     s_a2d_audio_state = ESP_A2D_AUDIO_STATE_STOPPED;
     s_reconnect_attempts = 0;
     s_takeover_pending = false;
+    s_takeover_in_flight = false;
+    s_takeover_linked = false;
+    s_attempts_before_takeover = 0;
     s_auto_reconnect = true;
     s_reconnect_delay_ms = BT_RECONNECT_DELAY_MS;
     s_last_connected_addr[0] = '\0';
@@ -567,6 +632,9 @@ void bt_connection_manager_reset_state_for_test(void)
     s_a2d_audio_state = ESP_A2D_AUDIO_STATE_STOPPED;
     s_reconnect_attempts = 0;
     s_takeover_pending = false;
+    s_takeover_in_flight = false;
+    s_takeover_linked = false;
+    s_attempts_before_takeover = 0;
     s_auto_reconnect = true;
     s_reconnect_delay_ms = BT_RECONNECT_DELAY_MS;
     s_last_connected_addr[0] = '\0';
@@ -608,6 +676,8 @@ void bt_connection_manager_note_acl_connected(const uint8_t bda[6])
          * connected first, before any attempt to get the headset back. */
         memcpy(s_takeover_addr, bda, sizeof(s_takeover_addr));
         s_takeover_pending = true;
+        s_takeover_noted_ms = platform_get_time_ms();
+        s_takeover_linked = true;
         s_attempts_before_takeover = 0;
         return;
     }
@@ -631,23 +701,27 @@ void bt_connection_manager_note_acl_connected(const uint8_t bda[6])
         (void)esp_a2d_source_disconnect(target);
         memcpy(s_takeover_addr, bda, sizeof(s_takeover_addr));
         s_takeover_pending = true;
+        s_takeover_noted_ms = platform_get_time_ms();
+        s_takeover_linked = true;
     }
 }
 
 void bt_connection_manager_note_acl_disconnected(const uint8_t bda[6])
 {
-    if (bda == NULL || !s_takeover_pending ||
+    if (bda == NULL || !s_takeover_linked ||
         memcmp(bda, s_takeover_addr, sizeof(s_takeover_addr)) != 0) {
         return;
     }
-    /* The waiting device left again: nothing to connect to, and a round
-     * that was abandoned for it carries on where it stopped. */
-    s_takeover_pending = false;
-    if (s_attempts_before_takeover != 0U) {
-        s_reconnect_attempts = s_attempts_before_takeover;
-        s_attempts_before_takeover = 0;
-    }
+    s_takeover_linked = false;
+    s_takeover_noted_ms = platform_get_time_ms();
 }
+
+#ifdef UNIT_TEST
+void bt_connection_manager_age_takeover_for_test(uint32_t ms)
+{
+    s_takeover_noted_ms -= ms;
+}
+#endif
 
 void bt_connection_manager_clear_reconnect_target(void)
 {

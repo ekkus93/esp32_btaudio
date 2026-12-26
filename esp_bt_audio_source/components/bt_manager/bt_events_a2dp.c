@@ -191,6 +191,10 @@ void bt_events_handle_a2dp_audio(const esp_a2d_cb_param_t *param) {
 
     esp_bd_addr_t tmp_addr = {0};
     safe_memcpy(tmp_addr, sizeof(tmp_addr), param->audio_stat.remote_bda, sizeof(tmp_addr));
+    /* A streaming link must not be put into sniff mode (bt_link_role.c). */
+    bt_link_set_sniff_allowed(tmp_addr, BT_LINK_ACTIVE_FOR_A2DP_AUDIO,
+                              param->audio_stat.state != ESP_A2D_AUDIO_STATE_STARTED,
+                              "A2DP audio");
     bt_audio_state_cb(param->audio_stat.state, tmp_addr);
 
     apply_audio_policy(&bound);
