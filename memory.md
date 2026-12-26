@@ -578,3 +578,8 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Limits: the first link to such a peer is still lost once per boot. Links to that peer stay ACL peripheral, where call audio was poor in earlier measurements; a call in that state was not tested. Not tested with arisu or with the Echo disconnected.
 - Seen, not looked into: after a board DISCONNECT the status showed A2DP_PROFILE=DISCONNECTED with A2DP_AUDIO=STARTED.
 - Pending: R2 hardware check (headset not charged).
+
+## 2026-12-26T11:21:17Z - Claude Fable 5.2 - CI at eeb2e36b, TODO note for the central-role fix
+
+- PR runs at eeb2e36b: BT host tests, device build and S3 job pass. "BBGW I2S Source CI" still fails in setup, as before.
+- `docs/PR5_DUPLEX_REVIEW_FIXES_TODO.md`: added finding 4 (A2DP stuck in CONNECTING) with fix, hardware result and limits.
