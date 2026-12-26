@@ -447,3 +447,29 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Host ctest 103/103 (17 cases in test_bt_connection_manager; `test_platform_shim` failed once under -j and passed 3/3 alone, untouched timing test), sanitizer scripts pass, device build clean, sdkconfig unchanged. Temporary trace builds (sdkconfig log levels, `esp_log_level_set` in bt_manager.c) were reverted from saved copies.
 - Rig lesson: after many refused connects kawa's BlueZ answered `br-connection-unknown` without paging; a kawa adapter power cycle cleared it.
 - Rig restored: board on kawa with this uncommitted build, Echo connected, arisu adapter on and not connected to the board (only `bluetoothctl connect/disconnect`, `hcitool con`, `journalctl`, `pactl` reads were run there).
+
+## 2026-12-26T06:05:56Z - Claude Fable 5.2 - "Page that never reached the board": there was none
+
+- Correction to the previous entry: the one miss I put down to a lost page was misread (I inferred it from "abandoned=0" after the serial log had been truncated). A sweep of 8 one-shot arisu connects at 7-10.5 s after `bluetoothctl power off` on kawa, with each trial's log saved, gave 3 misses, and in all 3 arisu's ACL did reach the board (`hcif conn complete ... st 0x0`).
+- What happens in a miss: kawa's adapter sometimes goes without a detach (board sees reason 0x8, supervision timeout, 18-19 s after the power-off; other trials show a clean 0x13/0x15 at once). Until then the board still counts kawa as connected and turns arisu away ("av scb not available", arisu reports br-connection-unknown). When the loss is reported the board connects to arisu itself, both tries fail with status 3 (arisu offers no sink endpoint to a connection the board opens, see previous entry), and it falls back to the kawa round. Arisu's one-shot connect is long over.
+- The 5 hits were either a clean kawa disconnect (arisu then lands in the round and abandons it) or arisu arriving after the loss.
+- No code change. Possible lever, not done: the 20 s link supervision timeout is Bluedroid's default (`HCI_DEFAULT_INACT_TOUT`, `BTM_SetLinkSuperTout` exists, only the ACL central can set it); a shorter one would shrink the window in which a vanished headset still counts as connected, at the price of dropping a headset that is briefly out of range sooner.
+- Rig restored: board on kawa (build b251691a), Echo connected, arisu not connected to the board.
+
+## 2026-12-26T06:42:15Z - GPT-6 - PR #5 duplex audio review
+
+- Reviewed PR #5 against its merge base. Bluetooth host tests passed 103/103 and strict S3 host tests passed 28/28. No flashing or hardware tests.
+- ESP-IDF 6.1 test/test_bluetooth build failed on the missing private SBC header. In a temporary copy, selecting the codec and downlink stand-ins, excluding raw SCO and mocking both new ACL callbacks resolved compile and link failures.
+- Temporary host checks reproduced lost A2DP resume after delayed suspend, a takeover retry after target clear, an uncancelled fifth page, early retry termination on synchronous failure, and 20 empty-ring frames counted as full. Also flagged stale sniff state after link loss and the S3 mic read timeout units. No source changes applied.
+
+## 2026-12-26T06:48:42Z - GPT-6 - PR #5 review fix specification and checklist
+
+- Added docs/PR5_DUPLEX_REVIEW_FIXES_SPEC.md and docs/PR5_DUPLEX_REVIEW_FIXES_TODO.md covering all seven findings across the Bluetooth source and S3 receiver. The checklist separates software and physical headset verification.
+- Verified R1–R7 correspondence, local links and anchors, whitespace and Bash syntax in the three command blocks. Documentation only. No firmware changes, test runs or hardware access.
+
+## 2026-12-26T07:00:38Z - Claude Fable 5.2 - PR #5 review fixes: R1 (Bluetooth Unity image builds again)
+
+- Working through `docs/PR5_DUPLEX_REVIEW_FIXES_TODO.md` (Codex review of PR #5 at b251691a, spec in `docs/PR5_DUPLEX_REVIEW_FIXES_SPEC.md`).
+- R1: `test/test_bluetooth` is a chip build with the mock stack (`CONFIG_APP_NO_BLOBS=y`), so `#ifdef ESP_PLATFORM` wrongly selected real-Bluedroid code. New `components/bt_manager/include/bt_real_stack.h` (`BT_MANAGER_REAL_STACK`) now gates the mSBC codec, downlink sender, raw SCO send, link-role calls and the accept-role wrapper. Mocks for the two ACL notification functions added to `bt_manager_api_mock.c`.
+- `ci-device-build.yml` builds the Unity image (compile only) and checks four real-stack symbols in the production map.
+- Verified locally: Unity image builds, production build clean with sdkconfig unchanged, host ctest 103/103. Building the Unity image rewrites its tracked `test/test_bluetooth/sdkconfig` (stale); restored each time.

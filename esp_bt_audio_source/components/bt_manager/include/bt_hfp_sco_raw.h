@@ -3,7 +3,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#ifdef ESP_PLATFORM
+#include "bt_real_stack.h"
+
+#if BT_MANAGER_REAL_STACK
 #include "esp_hf_ag_api.h"
 
 /* Send one CVSD frame (16-bit PCM) straight to Bluedroid's SCO transmit queue,

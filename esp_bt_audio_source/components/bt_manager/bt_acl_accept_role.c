@@ -18,13 +18,12 @@
  * The linker's --wrap (see CMakeLists.txt) routes Bluedroid's two calls of
  * btsnd_hcic_accept_conn() here.
  */
-#if defined(ESP_PLATFORM) && !defined(UNIT_TEST)
+#include "bt_real_stack.h"
+
+#if BT_MANAGER_REAL_STACK && !defined(UNIT_TEST)
 #include <stdbool.h>
 #include <stdint.h>
-#include "sdkconfig.h"
 #include "esp_idf_version.h"
-
-#if defined(CONFIG_BT_ENABLED) && !defined(CONFIG_APP_NO_BLOBS)
 
 /* stack/hcidefs.h */
 #define ACCEPT_ROLE_PERIPHERAL 0x01U
@@ -42,5 +41,4 @@ bool __wrap_btsnd_hcic_accept_conn(uint8_t *bd_addr, uint8_t role)
     return __real_btsnd_hcic_accept_conn(bd_addr, role);
 }
 
-#endif
 #endif

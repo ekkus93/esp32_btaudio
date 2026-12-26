@@ -1,0 +1,130 @@
+# PR #5 — Duplex audio review fixes TODO
+
+[Fix specification](PR5_DUPLEX_REVIEW_FIXES_SPEC.md) · [PR #5](https://github.com/ekkus93/esp32_btaudio/pull/5) · Reviewed head `b251691a`
+
+**Status** — Open. The review used temporary probes. Check off each item only after implementing or verifying it in the repository.
+
+Start with R1 to restore the device-test build. Address R2 and R3 next. Implement R6 alongside R3 so both use the same scheduler and state owner. R4, R5 and R7 can proceed independently. Record hardware results separately from host and compile-only results.
+
+## R1 — Restore the Bluetooth device-test build · High
+
+[Build requirements](PR5_DUPLEX_REVIEW_FIXES_SPEC.md#r1)
+
+- [x] Reproduce the missing `oi_codec_sbc.h` error in a clean `esp_bt_audio_source/test/test_bluetooth` build with `CONFIG_APP_NO_BLOBS=y`.
+- [x] Align the guards in `bt_manager/CMakeLists.txt`, `bt_hfp_msbc.c` and `include/bt_hfp_downlink.h`. Ensure the configuration is visible before evaluating the guards. Select the codec stand-in and downlink stubs for the mock image.
+- [x] Exclude the real `bt_hfp_downlink.c` sender and `bt_hfp_sco_raw.c` implementation from that image. Check for unresolved HFP buffer, BTM, BTU and OSI symbols at link time.
+- [x] Add `bt_connection_manager_note_acl_connected()` and `bt_connection_manager_note_acl_disconnected()` to `test/test_bluetooth/main/bt_manager_api_mock.c`. Confirm the linker no longer brings in duplicate production connection-manager definitions.
+- [x] Add a clean, compile-only Unity image build to [ci-device-build.yml](../.github/workflows/ci-device-build.yml). Check that both the test and production binaries exist. Preserve production configuration checks.
+
+Evidence (local, ESP-IDF 6.1): before the change a clean `idf.py -B <scratch> build` in `test/test_bluetooth` stopped at `bt_hfp_msbc.c:39: fatal error: oi_codec_sbc.h`. A new `bt_real_stack.h` defines `BT_MANAGER_REAL_STACK` (chip build with `CONFIG_BT_ENABLED` and without `CONFIG_APP_NO_BLOBS`), the condition `CMakeLists.txt` already used for the private include directories and the `--wrap` link option. `bt_hfp_msbc.c`, `bt_hfp_downlink.c/.h`, `bt_hfp_sco_raw.c/.h`, `bt_link_role.c/.h` and `bt_acl_accept_role.c` now use it; the selection is made in the sources, the file list is unchanged. After the guards the link failed with the duplicate connection-manager definitions; with the two mocks it produces `esp_bt_audio_source_test_bluetooth.bin`. The production build is clean, `sdkconfig` is unchanged by `idf.py reconfigure`, and its map still contains `OI_CODEC_SBC_DecodeFrame`, `bt_hfp_sco_raw_send`, `bt_hfp_downlink_set_enabled` and `__wrap_btsnd_hcic_accept_conn`; CI now checks those four symbols and builds the Unity image. The CI run itself is still to be confirmed (see Software verification). Note: building the Unity image rewrites its tracked, stale `test/test_bluetooth/sdkconfig`; that file was restored and left as it was.
+
+## R2 — Restore A2DP after a short call · High
+
+[Handoff rules](PR5_DUPLEX_REVIEW_FIXES_SPEC.md#r2)
+
+- [ ] Extend `test_bt_duplex_policy.c` with a media-control spy that records START and SUSPEND requests and can inject immediate errors and delayed acknowledgements.
+- [ ] Reproduce STARTED → HFP_FULL → suspend requested → SCO disconnected → SUSPEND received. Assert exactly one restart, issued after SUSPEND.
+- [ ] In `bt_hfp_manager_fd16.c`, track outstanding requests and the obligation to restart the locally suspended stream. Keep it until completion, cancellation or loss of the relevant binding.
+- [ ] Route media-control acknowledgements through `bt_events_a2dp.c`. Handle rejected requests, failed acknowledgements and missing completion without wedging the cached policy or repeatedly submitting commands.
+- [ ] Cover suspend before SCO disconnect, mode change while pending, duplicate events, independent pause, peer replacement and failed START. Assert single-reader ownership and no restart for the wrong stream.
+
+## R3 — Cancel deferred work on disconnect · High
+
+[Cancellation and ownership rules](PR5_DUPLEX_REVIEW_FIXES_SPEC.md#r3)
+
+- [ ] Make the deferred logic in `bt_connection_manager.c` testable with a fake clock, one-shot timer, work queue and stack. Keep expiry and work execution separately controllable. Register the test in the Bluetooth host CMake suite.
+- [ ] Reproduce a failed first takeover attempt followed by `DISCONNECT` during the 1.5 s wait. Advance time and assert the candidate received exactly one page in total.
+- [ ] Serialize timer, GAP, A2DP and command-side transitions. Capture the round, operation kind and target at scheduling time. Keep the timer callback nonblocking and define a visible recovery path for queue failure.
+- [ ] Invalidate both retry types on target clear and teardown. Clear saved takeover state, restore the page timeout and reject stale work immediately before opening a connection.
+- [ ] Test cancellation before expiry, after expiry while queued, during an open and across deinit/reinit. Inject an old expiration after a new target is selected. Verify zero stale pages and a successful subsequent explicit connection.
+
+## R4 — Detect playback starvation in HFP · Medium
+
+[Frame accounting and thresholds](PR5_DUPLEX_REVIEW_FIXES_SPEC.md#r4)
+
+- [ ] Add a host integration test linking the real `audio_processor_read.c`, playback ring, converter and `hfp_downlink.c`. Start with both rings empty. A synthetic reader returning an error misses the original failure.
+- [ ] Expose actual PCM availability to the HFP pump while retaining the full-size A2DP read contract. Preserve pacing, frame alignment and bounded source pulls.
+- [ ] Track source padding through partial reads and conversion. Prevent double-counting skipped slots and distinguish valid silent PCM from starvation.
+- [ ] Assert 20 empty CVSD frames yield 2,400 padding bytes and 20 empty mSBC frames yield 4,800 PCM padding bytes. Check partial and full frame counts and the `STATS_DL5` output.
+- [ ] Verify no alert at 19 underruns, one alert at 20, no recovery at 132 clean frames and one recovery at 133. Test session stop, restart, stale generations, mute and unrelated health faults.
+
+## R5 — Reset sniff policy on link loss · Medium
+
+[ACL lifecycle rules](PR5_DUPLEX_REVIEW_FIXES_SPEC.md#r5)
+
+- [ ] Introduce a host spy for Bluedroid policy calls that exercises the real reason tracking in `bt_link_role.c`.
+- [ ] Drive STARTED → abrupt ACL loss → same-MAC reconnect → STARTED without a SUSPEND. Assert two sniff-disable calls across the two ACLs.
+- [ ] Route matching ACL teardown from `bt_events_gap.c` to the policy cache. Clear the relevant reason when only A2DP or HFP disconnects and the ACL remains live.
+- [ ] Test duplicate STARTED, both orders of overlapping A2DP/HFP stops, unrelated ACL loss and a stale terminal event. Verify sniff is enabled only after the final active reason clears on a live link.
+
+## R6 — Bound retries without losing takeover opportunities · Medium
+
+[Retry decisions](PR5_DUPLEX_REVIEW_FIXES_SPEC.md#r6) · Uses the R3 scheduler
+
+- [ ] Separate scheduled work, submitted opens and completion in `bt_connection_manager.c`. Count submissions once and preserve the original budget across takeover.
+- [ ] Inject an immediate open failure with no subsequent disconnect callback. Verify another timer is armed. Mix immediate and asynchronous failures and assert exactly five ordinary submissions and no sixth.
+- [ ] After four failures, schedule the fifth page and deliver another peer's ACL before expiry. Assert four old-peer submissions in total. Repeat with the original peer's ACL as a control.
+- [ ] Exercise an ACL arriving during an active open, two failed candidate attempts, and resumption of the original round. Include immediate failure on the second candidate attempt and candidate expiry after link loss.
+- [ ] Exercise the production A2DP event handler as well as direct state-machine calls. Verify a successful connection resets the round, terminal events cannot consume the budget twice and cancellation restores the page timeout.
+
+## R7 — Correct the S3 microphone timeout · Medium
+
+[Timeout contract](PR5_DUPLEX_REVIEW_FIXES_SPEC.md#r7)
+
+- [ ] In `esp_i2s_source/components/mic_in/mic_in.c`, pass `MIC_IN_READ_TIMEOUT_MS` directly to `i2s_channel_read()`. Keep FreeRTOS wait and delay conversions intact.
+- [ ] Capture the driver argument in a focused test at 100 Hz and 1,000 Hz. Expect 200 in each case without changing the tracked tick rate.
+- [ ] Simulate absent clocks, resumed samples and stop during a pending read. Verify timeout counting, state recovery and bounded shutdown.
+
+## Software verification
+
+Run each block from the repository root in a fresh shell. Use a clean checkout or disposable build directory for the device builds. Record the tested revision and any failures. The commands below do not flash hardware.
+
+- [ ] Run the full Bluetooth host suite, including the new regression targets, and the strict S3 suite.
+
+```bash
+set -e
+. .venv/bin/activate
+host=esp_bt_audio_source/test/host_test
+cmake -S "$host" -B "$host/build_host_tests"
+cmake --build "$host/build_host_tests" --parallel "$(nproc)"
+ctest --test-dir "$host/build_host_tests" --output-on-failure
+(cd esp_i2s_source && ./tools/run_host_tests.sh --strict)
+```
+
+- [ ] Run the existing Bluetooth and HFP sanitizer scripts.
+
+```bash
+set -e
+. .venv/bin/activate
+cd esp_bt_audio_source
+for script in tools/run_bt_*_test.sh tools/run_hfp_*_test.sh
+do
+    bash "$script"
+done
+```
+
+- [ ] Build the Bluetooth Unity image and both production images under ESP-IDF 6.1. Inspect any configuration changes and confirm the production Bluetooth configuration stays unchanged.
+
+```bash
+. "$HOME/.espressif/tools/activate_idf_v6.1.sh"
+set -e
+(cd esp_bt_audio_source/test/test_bluetooth && idf.py build)
+test -s esp_bt_audio_source/test/test_bluetooth/build/esp_bt_audio_source_test_bluetooth.bin
+(cd esp_bt_audio_source && idf.py reconfigure && idf.py build)
+test -s esp_bt_audio_source/build/esp_bt_audio_source.bin
+git diff --exit-code -- esp_bt_audio_source/sdkconfig
+(cd esp_i2s_source && idf.py build)
+test -s esp_i2s_source/build/esp_i2s_source.bin
+```
+
+- [ ] Confirm the CI logs show the new mock image build and the existing production and host checks. Record results against the same revision.
+
+## Hardware verification
+
+Obtain explicit confirmation before flashing either board or writing to the WROOM-32 serial port. Record the firmware revision, peer model, negotiated codec and observed results. Leave unrun checks open.
+
+- [ ] **R2** — With a physical headset, end an HFP_FULL call during the A2DP handoff and again after suspension. Verify playback resumes once. Repeat with an independently paused stream and verify it stays paused.
+- [ ] **R3 / R6** — Use two peers to exercise takeover, explicit disconnect during retry, five failed pages and a new successful connection. Capture target addresses and timestamps.
+- [ ] **R4** — Starve and restore the playback source during a call. Compare captured audio, downlink counters and health transitions. Record CVSD and mSBC results separately where supported.
+- [ ] **R5** — Drop the streaming ACL abruptly, reconnect the same headset and start streaming again. Observe the new policy call and verify a second peer connecting and leaving does not drop the stream.
+- [ ] **R7** — On the S3, use `MIC START`, `MIC STATUS` and `MIC STOP` with the clock absent and restored. Check for roughly 200 ms between idle read timeouts, valid samples after recovery and shutdown within 2 s.

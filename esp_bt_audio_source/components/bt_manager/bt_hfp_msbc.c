@@ -1,4 +1,5 @@
 #include "bt_hfp_msbc.h"
+#include "bt_real_stack.h"
 
 #include <string.h>
 
@@ -29,7 +30,7 @@ bool bt_hfp_msbc_decode_zero_frame(int16_t *pcm_out)
     return bt_hfp_msbc_decode(s_zero_frame, sizeof(s_zero_frame), pcm_out);
 }
 
-#ifdef ESP_PLATFORM
+#if BT_MANAGER_REAL_STACK
 
 /* ESP-IDF 6.1 has no public mSBC codec. These are the SBC decoder and encoder
  * Bluedroid bundles and already links for the A2DP source; their headers are
@@ -112,7 +113,7 @@ bool bt_hfp_msbc_encode(const int16_t *pcm, uint8_t *frame_out)
            frame_out[0] == BT_HFP_MSBC_SYNC_BYTE;
 }
 
-#else /* host builds */
+#else /* host builds and the mock-stack device image */
 
 /* The host has no SBC codec. This stand-in keeps the framing rules (57 bytes,
  * sync byte first, 120 samples) so routing can be tested: decoding gives 120

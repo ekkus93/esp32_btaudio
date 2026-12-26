@@ -74,12 +74,37 @@ jobs:
           cp /tmp/esp_bt_audio_source.sdkconfig.before \
             build/sdkconfig.before
 
+      - name: Verify the firmware links the real-stack code paths
+        working-directory: esp_bt_audio_source
+        run: |
+          set -euo pipefail
+          # The mock-stack Unity image must not change what production gets:
+          # the mSBC codec, the raw SCO sender and the ACL accept wrapper.
+          map=build/esp_bt_audio_source.map
+          for symbol in OI_CODEC_SBC_DecodeFrame bt_hfp_sco_raw_send \
+                        __wrap_btsnd_hcic_accept_conn bt_hfp_downlink_set_enabled; do
+            if ! grep -q "$symbol" "$map"; then
+              echo "::error::$symbol is missing from the production image"
+              exit 1
+            fi
+          done
+
+      - name: Build the Bluetooth Unity image (mock stack, no flash)
+        working-directory: esp_bt_audio_source/test/test_bluetooth
+        run: |
+          set -euo pipefail
+          . "$HOME/esp/esp-idf/export.sh"
+          rm -rf build
+          idf.py build
+          test -s build/esp_bt_audio_source_test_bluetooth.bin
+
       - name: Verify compile-only boundary
         run: |
           set -euo pipefail
           echo 'Compile-only validation complete. No flash command was executed.'
           test -f esp_bt_audio_source/build/esp_bt_audio_source.bin
           test -f esp_bt_audio_source/build/esp_bt_audio_source.elf
+          test -s esp_bt_audio_source/test/test_bluetooth/build/esp_bt_audio_source_test_bluetooth.bin
 
       - name: Upload build evidence
         if: always()

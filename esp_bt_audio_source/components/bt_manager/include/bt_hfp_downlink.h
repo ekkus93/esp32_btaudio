@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bt_real_stack.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -36,7 +37,8 @@ typedef struct {
     uint32_t task_min_free_stack_bytes;
 } bt_hfp_downlink_stats_t;
 
-#ifdef ESP_PLATFORM
+/* The sender needs the real stack; everything else gets no-op stubs. */
+#if BT_MANAGER_REAL_STACK
 
 /* Start or stop the downlink for the session identified by generation.
  * codec_rate_hz is the HFP PCM rate (8000 for CVSD). Idempotent. */

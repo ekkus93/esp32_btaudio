@@ -1,5 +1,9 @@
 #include "bt_link_role.h"
 
+/* Real stack only: everything here calls into Bluedroid. Other builds use the
+ * inline no-ops in bt_link_role.h. */
+#if BT_MANAGER_REAL_STACK
+
 #include <stdbool.h>
 #include <string.h>
 
@@ -96,3 +100,5 @@ void bt_link_set_sniff_allowed(const uint8_t *remote_bda,
     ESP_LOGI("BT_LINK_ROLE", "%s: sniff mode %s", tag != NULL ? tag : "?",
              s_reasons == 0U ? "allowed" : "blocked");
 }
+
+#endif /* BT_MANAGER_REAL_STACK */

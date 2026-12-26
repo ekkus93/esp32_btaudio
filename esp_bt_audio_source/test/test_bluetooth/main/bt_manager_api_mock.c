@@ -140,6 +140,19 @@ void bt_connection_manager_clear_reconnect_target(void)
     /* mock has no reconnect machinery */
 }
 
+/* The GAP callback reports ACL links to the connection manager. Without these
+ * the linker pulls the production bt_connection_manager.c out of the
+ * bt_manager library to satisfy it, and that collides with the mocks here. */
+void bt_connection_manager_note_acl_connected(const uint8_t bda[6])
+{
+    (void)bda;
+}
+
+void bt_connection_manager_note_acl_disconnected(const uint8_t bda[6])
+{
+    (void)bda;
+}
+
 void bt_manager_test_gap_auth_complete(const char* mac, bool success)
 {
     (void)mac;

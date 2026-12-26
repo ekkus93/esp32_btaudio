@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "bt_real_stack.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -15,7 +17,7 @@ typedef enum {
     BT_LINK_ACTIVE_FOR_A2DP_AUDIO = 1U << 1,
 } bt_link_active_reason_t;
 
-#ifdef ESP_PLATFORM
+#if BT_MANAGER_REAL_STACK
 /* Ask for the ACL central role on the link to remote_bda (6-byte address) if
  * this device is currently the peripheral. No-op when already central or when
  * there is no link. tag names the caller in the log line. */

@@ -1,6 +1,6 @@
 #include "bt_hfp_sco_raw.h"
 
-#ifdef ESP_PLATFORM
+#if BT_MANAGER_REAL_STACK
 #include <stdatomic.h>
 #include <stddef.h>
 #include "esp_idf_version.h"
@@ -125,4 +125,4 @@ bool bt_hfp_sco_raw_send(uint16_t sync_conn_handle,
 }
 
 #endif
-#endif /* ESP_PLATFORM */
+#endif /* BT_MANAGER_REAL_STACK */

@@ -1,4 +1,9 @@
 #include "bt_hfp_downlink.h"
+
+/* The whole sender is real-stack only: the mock-stack device image and the
+ * host builds use the inline stubs in bt_hfp_downlink.h. */
+#if BT_MANAGER_REAL_STACK
+
 #include "bt_hfp_sco_raw.h"
 
 #include <stdatomic.h>
@@ -437,3 +442,5 @@ esp_err_t bt_hfp_downlink_a2dp_media(bool start)
              start ? "resume" : "suspend", esp_err_to_name(err));
     return err;
 }
+
+#endif /* BT_MANAGER_REAL_STACK */
