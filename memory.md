@@ -537,3 +537,9 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Checks: host ctest 107/107, production build clean, sdkconfig unchanged, Unity image builds.
 - Rig lesson: `$!` inside a `( ... & )` subshell is not the logger's pid; a stale `serd.py` kept /dev/ttyUSB0 and the flash failed. `$SP/btflash` now finds it with pgrep on the script path. The Echo must be blocked on kawa for call tests (unblocked again after).
 - Board left on this build (working tree at commit below), HFP mode DISABLED, codec pref AUTO.
+
+## 2026-12-26T08:55:25Z - Claude Fable 5.2 - PR #5 CI green except BBGW
+
+- The lint gate also covered `tools/rat/host.py` (46 findings; missed at first because a log grep did not match its path). Fixed in c96a8d56, same-syntax-tree check as the other two.
+- At c96a8d56 the pull_request runs pass: BT host tests (lint gate, Python tests, full ctest, sanitizers), device build with the Unity image step, S3 job. "BBGW I2S Source CI" still fails in setup (Python 3.9 not on the runner image); untouched.
+- TODO: CI item ticked. Only R2 (physical headset) remains open.

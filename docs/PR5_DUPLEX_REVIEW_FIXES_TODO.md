@@ -129,7 +129,7 @@ git diff --exit-code -- esp_bt_audio_source/sdkconfig
 test -s esp_i2s_source/build/esp_i2s_source.bin
 ```
 
-- [ ] Confirm the CI logs show the new mock image build and the existing production and host checks. Record results against the same revision.
+- [x] Confirm the CI logs show the new mock image build and the existing production and host checks. Record results against the same revision.
 
 Results for the three ticked blocks, all at revision `263541e6`, run as written above on a fresh local clone (no build directories carried over), nothing flashed:
 
@@ -142,7 +142,7 @@ CI at `b78dd751` (pushed 2026-12-26), item left open because one pull-request jo
 
 - Device build: passed on the pull request, including the new step "Build the Bluetooth Unity image (mock stack, no flash)" and the boundary check.
 - S3 job (host tests and device build): passed.
-- Bluetooth host tests: the push run passed (full host graph and every sanitizer step). The pull-request run of the same revision failed in its first gate, the strict flake8 check on Python files that differ from `master`: `esp_bt_audio_source/tools/run_unity.py`, `flash_and_verify_spiffs.py`, `idf_env.py` and `tools/run_all_tests.py`, 37 style findings. None of these files was touched by the review fixes, and the same job was already red at `b251691a`, when the pull request was opened. The steps after the gate did not run in that job. Cleared afterwards: the findings were all in `run_unity.py` and `flash_and_verify_spiffs.py`, and both files parse to the same syntax tree as before apart from one variable rename.
+- Bluetooth host tests: the push run passed (full host graph and every sanitizer step). The pull-request run of the same revision failed in its first gate, the strict flake8 check on Python files that differ from `master`: `esp_bt_audio_source/tools/run_unity.py`, `flash_and_verify_spiffs.py`, `idf_env.py` and `tools/run_all_tests.py`, 37 style findings. None of these files was touched by the review fixes, and the same job was already red at `b251691a`, when the pull request was opened. The steps after the gate did not run in that job. Cleared afterwards in `run_unity.py`, `flash_and_verify_spiffs.py` and `tools/rat/host.py` with no behaviour change (syntax trees compared). At `c96a8d56` the pull-request runs of the Bluetooth host tests, the device build and the S3 job all pass; only the BBGW job is still red, in setup.
 - "BBGW I2S Source CI": failed before and after, in setup (Python 3.9 is not available on the runner image). Unrelated to this work.
 
 ## Hardware verification
