@@ -568,3 +568,13 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Device-only code, no host test. Device + Unity builds clean, sdkconfig unchanged. On hardware: auto-start after connect works; no "low memory" refusal in two boots.
 - Not shown: the original failure (start refused after a takeover at 32,604 free). In the one takeover run on this build arisu did not accept the board's connection, so no start was attempted there.
 - This boot's MIN_FREE was 7,972 with the feed hold engaged twice: the 12 KiB reserve is checked after the packet's own buffer is taken and other stack allocations still land on top, so the floor is lower than 12 KiB.
+
+## 2026-12-26T10:40:50Z - Claude Fable 5.2 - Stuck A2DP CONNECTING: unanswered central-role request
+
+- Cause: the board asks for the ACL central role at A2DP connect and at the HFP SLC. kawa, while also central to the Echo, never answers the request. The link carries nothing while the request is open, so A2DP stays in CONNECTING (kawa connecting in) or the start is refused (board connecting out), and the controller drops the link 30.6-30.7 s after it came up (rsn 0x22/0x24). Reconnects repeated this.
+- Fix: new `bt_link_central.c`. A peer that leaves the request open for 20 s or more when the link is lost is not asked again until reboot (4 peers remembered); quick refusals and accepted requests change nothing. `bt_link_role.c` now passes a completion callback to `BTM_SwitchRole`; `bt_events_gap.c` reports ACL loss. `bt_events_a2dp.c` logs the A2DP connecting/disconnecting states.
+- Host: new `test_bt_link_central` (11 cases), ctest 108/108, binding-lifecycle sanitizer script passes. Device and Unity builds clean, sdkconfig unchanged.
+- Hardware (kawa with Echo connected): first link lost once at 30.6 s and the peer marked; reconnect 6 s later streamed and held over 90 s. Board DISCONNECT then kawa connecting in: A2DP CONNECTED and streaming within 8 s, still up after 48 s (was stuck in CONNECTING).
+- Limits: the first link to such a peer is still lost once per boot. Links to that peer stay ACL peripheral, where call audio was poor in earlier measurements; a call in that state was not tested. Not tested with arisu or with the Echo disconnected.
+- Seen, not looked into: after a board DISCONNECT the status showed A2DP_PROFILE=DISCONNECTED with A2DP_AUDIO=STARTED.
+- Pending: R2 hardware check (headset not charged).

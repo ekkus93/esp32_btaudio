@@ -8,14 +8,26 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "platform_timing.h"
 
 /* Bluedroid stack-internal role API. ESP-IDF 6.1 has no public call for an
  * ACL role switch, and neither the A2DP source nor the HFP AG profile makes
  * Bluedroid's role manager ask for the central role against a single peer. */
 extern uint8_t BTM_GetRole(uint8_t *remote_bd_addr, uint8_t *p_role);
 extern uint8_t BTM_SwitchRole(uint8_t *remote_bd_addr, uint8_t new_role,
-                              void *p_cb);
+                              void (*p_cb)(void *));
 #define BT_LINK_ROLE_CENTRAL 0U
+#define BT_LINK_BTM_CMD_STARTED 1U        /* BTM_CMD_STARTED */
+
+/* Bluedroid calls this from its own task when the role switch ends, with a
+ * tBTM_ROLE_SWITCH_CMPL: the HCI status is its first byte. It also calls it
+ * with a failure status when the link goes down with the request open. */
+static void role_switch_done(void *p_cmpl)
+{
+    if (p_cmpl == NULL) return;
+    bt_link_central_note_result(*(const uint8_t *)p_cmpl,
+                                platform_get_time_ms());
+}
 
 /* Why the central role, and why early:
  *
@@ -40,7 +52,20 @@ void bt_link_request_central_role(const uint8_t *remote_bda, const char *tag)
     uint8_t role = BT_LINK_ROLE_CENTRAL;
     if (BTM_GetRole(bda, &role) != 0U) return;
     if (role == BT_LINK_ROLE_CENTRAL) return;
-    uint8_t status = BTM_SwitchRole(bda, BT_LINK_ROLE_CENTRAL, NULL);
+    if (!bt_link_central_may_request(bda)) {
+        ESP_LOGI("BT_LINK_ROLE",
+                 "%s: ACL role is peripheral; central role not requested (%s)",
+                 tag != NULL ? tag : "?",
+                 bt_link_central_is_blocked(bda)
+                     ? "this device left an earlier request unanswered"
+                     : "another request is open");
+        return;
+    }
+    uint8_t status = BTM_SwitchRole(bda, BT_LINK_ROLE_CENTRAL,
+                                    role_switch_done);
+    if (status == BT_LINK_BTM_CMD_STARTED) {
+        bt_link_central_note_requested(bda, platform_get_time_ms());
+    }
     ESP_LOGI("BT_LINK_ROLE",
              "%s: ACL role is peripheral; central role requested (status %u)",
              tag != NULL ? tag : "?", (unsigned)status);

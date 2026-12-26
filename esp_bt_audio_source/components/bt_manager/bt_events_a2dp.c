@@ -173,6 +173,14 @@ void bt_events_handle_a2dp_connection(const esp_a2d_cb_param_t *param) {
                                   true, "A2DP closed");
         bt_connection_state_cb(param->conn_stat.state, tmp_addr);
         bt_pairing_handle_connection_failed(tmp_addr);
+    } else {
+        /* In between: the stack is opening or closing the profile. Logged
+         * because nothing else shows where a CONNECTING state came from when
+         * the peer, not this board, started it. */
+        ESP_LOGI(TAG, "A2DP %s: %s",
+                 param->conn_stat.state == ESP_A2D_CONNECTION_STATE_CONNECTING
+                     ? "connecting" : "disconnecting",
+                 bound.peer_mac);
     }
 
     apply_connection_policy(&bound);

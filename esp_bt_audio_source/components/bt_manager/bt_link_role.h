@@ -37,6 +37,27 @@ void bt_link_set_sniff_allowed(const uint8_t *remote_bda,
  * default. An event for any other address changes nothing. */
 void bt_link_note_acl_changed(const uint8_t *remote_bda);
 
+/* Central-role requests (bt_link_central.c): which peers may be asked, and
+ * what became of the request. A peer that leaves the request unanswered until
+ * the link is lost is not asked again until reboot, because every request
+ * costs it the link.
+ *
+ * A request open at least this long when the link goes down was never
+ * answered: the LMP response timeout is 30 s, and a peer that answers at all
+ * does so within a second or two. */
+#define BT_LINK_CENTRAL_UNANSWERED_MS 20000U
+/* False for a peer that is not asked any more, and while another request is
+ * still open (the stack runs one at a time). */
+bool bt_link_central_may_request(const uint8_t *remote_bda);
+/* The stack accepted a request for this peer at now_ms. */
+void bt_link_central_note_requested(const uint8_t *remote_bda, uint64_t now_ms);
+/* The stack's verdict on the open request: HCI status 0 is success. The only
+ * call here that may come from another task. */
+void bt_link_central_note_result(uint8_t hci_status, uint64_t now_ms);
+/* The ACL to remote_bda went down. */
+void bt_link_central_note_acl_down(const uint8_t *remote_bda, uint64_t now_ms);
+bool bt_link_central_is_blocked(const uint8_t *remote_bda);
+
 #if BT_MANAGER_REAL_STACK
 /* Ask for the ACL central role on the link to remote_bda (6-byte address) if
  * this device is currently the peripheral. No-op when already central or when
@@ -61,6 +82,7 @@ typedef void (*bt_link_sniff_policy_hook_t)(const uint8_t *remote_bda,
                                             bool allowed);
 void bt_link_sniff_set_policy_hook_for_test(bt_link_sniff_policy_hook_t hook);
 void bt_link_sniff_reset_for_test(void);
+void bt_link_central_reset_for_test(void);
 #endif
 
 #ifdef __cplusplus

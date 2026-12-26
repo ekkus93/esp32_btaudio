@@ -69,6 +69,7 @@ set(BT_MANAGER_PRODUCTION_SOURCES
     "${PROJECT_DIR}/components/bt_manager/bt_connection.c"
     "${PROJECT_DIR}/components/bt_manager/bt_events_gap.c"
     "${PROJECT_DIR}/components/bt_manager/bt_link_sniff.c"
+    "${PROJECT_DIR}/components/bt_manager/bt_link_central.c"
     "${PROJECT_DIR}/components/bt_manager/bt_events_a2dp.c"
     "${PROJECT_DIR}/components/bt_manager/bt_events_a2dp_binding.c"
     "${PROJECT_DIR}/components/bt_manager/bt_events_a2dp_data.c"

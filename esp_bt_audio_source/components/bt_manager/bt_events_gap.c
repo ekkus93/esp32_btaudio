@@ -2,6 +2,7 @@
 
 #include "bt_link_role.h"
 #include "bt_manager.h"
+#include "platform_timing.h"
 
 /* ACL links coming and going. Compiled for host tests too, so the routing
  * they exercise is the routing the device runs. */
@@ -17,6 +18,8 @@ static void handle_acl_event(esp_bt_gap_cb_event_t event,
             param->acl_conn_cmpl_stat.bda);
     } else if (event == ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT) {
         bt_link_note_acl_changed(param->acl_disconn_cmpl_stat.bda);
+        bt_link_central_note_acl_down(param->acl_disconn_cmpl_stat.bda,
+                                      platform_get_time_ms());
         bt_connection_manager_note_acl_disconnected(
             param->acl_disconn_cmpl_stat.bda);
     }
