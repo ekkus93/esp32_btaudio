@@ -38,6 +38,15 @@ void report_policy_result(const char *event_name, esp_err_t err)
 
 static void apply_connection_policy(a2dp_bound_profile_event_t *bound)
 {
+    if (bound->state == BT_A2DP_PROFILE_CONNECTING ||
+        bound->state == BT_A2DP_PROFILE_CONNECTED) {
+        /* A session left behind by a different peer that is completely
+         * gone must not make this one a wrong peer. */
+        if (bt_manager_hfp_release_idle_session_for(bound->peer_mac)) {
+            ESP_LOGI(TAG, "Ended the idle session of the previous peer: %s is connecting",
+                     bound->peer_mac);
+        }
+    }
     esp_err_t err = refresh_bound_generation(
         bound->peer_mac, bound->conn_handle, bound->lifecycle_serial,
         true, bound->generation, &bound->generation);

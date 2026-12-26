@@ -17,6 +17,11 @@
 #include "../../components/audio_processor/include/audio_processor.h"
 /* CODE_REVIEW5 Task 3.1: Need bt_streaming_info_t for stub */
 #include "bt_manager.h"  /* Defines bt_device_t */
+#include <strings.h>
+
+/* bt_manager_hfp_release_idle_session_for() mock state */
+static bool s_hfp_session_idle = false;
+static unsigned s_hfp_release_calls = 0U;
 #define BT_SOURCE_SKIP_DEVICE_STRUCT 1
 #include "bt_source.h"   /* Defines bt_streaming_info_t */
 #undef BT_SOURCE_SKIP_DEVICE_STRUCT
@@ -71,6 +76,8 @@ void bt_manager_test_reset_btstate_mock(void) {
     s_profile_created_generation = 0U;
     s_hfp_status_calls = 0U;
     s_hfp_profile_calls = 0U;
+    s_hfp_session_idle = false;
+    s_hfp_release_calls = 0U;
     s_hfp_audio_calls = 0U;
     s_last_hfp_profile_generation = 0U;
     s_last_hfp_audio_generation = 0U;
@@ -270,6 +277,22 @@ __attribute__((weak)) esp_err_t bt_manager_hfp_get_status(
     if (s_hfp_status_result != ESP_OK) return s_hfp_status_result;
     *out = s_hfp_status;
     return ESP_OK;
+}
+
+/* Mirrors the real facade on the mock status: the mock session is idle when
+ * the test says so. */
+void bt_manager_test_set_hfp_session_idle(bool idle) { s_hfp_session_idle = idle; }
+unsigned bt_manager_test_get_hfp_release_calls(void) { return s_hfp_release_calls; }
+__attribute__((weak)) bool bt_manager_hfp_release_idle_session_for(
+    const char *connecting_peer) {
+    s_hfp_release_calls++;
+    if (connecting_peer == NULL || !s_hfp_status.duplex.peer_valid ||
+        strcasecmp(connecting_peer, s_hfp_status.duplex.peer_mac) == 0 ||
+        !s_hfp_session_idle) {
+        return false;
+    }
+    s_hfp_status.duplex.peer_valid = false;
+    return true;
 }
 
 __attribute__((weak)) esp_err_t bt_manager_hfp_handle_a2dp_profile_event(

@@ -119,6 +119,19 @@ esp_err_t bt_duplex_session_begin(const char *peer_mac,
                                   bt_duplex_mode_t requested_mode,
                                   uint32_t *generation_out);
 
+/* End the session with a peer that is completely gone, so that a different
+ * peer can begin one. Without this the first peer owns the session until
+ * reboot and every event from another headset is rejected as a wrong peer.
+ *
+ * Releases only the session named by generation and peer_mac, and only when
+ * it is idle: A2DP profile disconnected, HFP profile disconnected (or never
+ * initialised), HFP audio disconnected and I2S stopped. Counters, health and
+ * the generation counter are kept; the next session_begin continues from
+ * them. ESP_OK when released or when there is no session; ESP_ERR_INVALID_STATE
+ * when the session is another one or is not idle. */
+esp_err_t bt_duplex_session_release_idle(uint32_t generation,
+                                         const char *peer_mac);
+
 /* Rotate only the transient HFP audio generation while preserving the active
  * peer, SLC, A2DP state, modes, health, counters, and error history. This is
  * legal only when the same peer is SLC-connected, HFP audio is disconnected,

@@ -411,6 +411,36 @@ void test_stale_generation_policy_event_is_rejected(void)
     TEST_ASSERT_EQUAL_size_t(0U, bt_hfp_event_command_stub_count());
 }
 
+#define SECOND_PEER "aa:bb:cc:dd:ee:02"
+
+void test_second_headset_gets_a_session_once_the_first_is_gone(void)
+{
+    uint32_t first = begin_session(BT_DUPLEX_MODE_HFP_FULL_DUPLEX);
+
+    /* While the first headset is connected the second is turned away. */
+    TEST_ASSERT_FALSE(bt_manager_hfp_release_idle_session_for(SECOND_PEER));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
+                      bt_manager_hfp_handle_a2dp_profile_event(
+                          0U, SECOND_PEER, BT_A2DP_PROFILE_CONNECTED));
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_handle_a2dp_profile_event(
+        first, PEER, BT_A2DP_PROFILE_DISCONNECTED));
+
+    /* The same headset coming back keeps its session. */
+    TEST_ASSERT_FALSE(bt_manager_hfp_release_idle_session_for(PEER));
+
+    TEST_ASSERT_TRUE(bt_manager_hfp_release_idle_session_for(SECOND_PEER));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_handle_a2dp_profile_event(
+        0U, SECOND_PEER, BT_A2DP_PROFILE_CONNECTED));
+    bt_duplex_snapshot_t snapshot;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&snapshot));
+    TEST_ASSERT_TRUE(snapshot.peer_valid);
+    TEST_ASSERT_EQUAL_STRING(SECOND_PEER, snapshot.peer_mac);
+    TEST_ASSERT_NOT_EQUAL(first, snapshot.session_generation);
+    TEST_ASSERT_EQUAL(BT_A2DP_PROFILE_CONNECTED, snapshot.a2dp_profile_state);
+    TEST_ASSERT_EQUAL(BT_DUPLEX_MODE_HFP_FULL_DUPLEX, snapshot.requested_mode);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -427,5 +457,6 @@ int main(void)
     RUN_TEST(test_auto_a2dp_resume_restores_preferred_mode);
     RUN_TEST(test_auto_sco_stop_restores_preferred_mode);
     RUN_TEST(test_stale_generation_policy_event_is_rejected);
+    RUN_TEST(test_second_headset_gets_a_session_once_the_first_is_gone);
     return UNITY_END();
 }

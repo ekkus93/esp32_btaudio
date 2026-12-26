@@ -224,6 +224,32 @@ void bt_duplex_state_deinit(void)
     platform_mutex_delete(lock);
 }
 
+esp_err_t bt_duplex_session_release_idle(uint32_t generation,
+                                         const char *peer_mac)
+{
+    if (!bt_duplex_valid_mac(peer_mac)) return ESP_ERR_INVALID_ARG;
+    esp_err_t err = bt_duplex_lock();
+    if (err != ESP_OK) return err;
+    const bt_duplex_snapshot_t *s = &g_bt_duplex_ctx.snapshot;
+    if (!s->peer_valid) return bt_duplex_unlock_result(ESP_OK);
+    if (generation == 0U || generation != s->session_generation ||
+        !bt_duplex_same_mac(peer_mac, s->peer_mac)) {
+        return bt_duplex_unlock_result(ESP_ERR_INVALID_STATE);
+    }
+    const bool idle =
+        s->a2dp_profile_state == BT_A2DP_PROFILE_DISCONNECTED &&
+        (s->hfp_profile_state == BT_HFP_PROFILE_DISCONNECTED ||
+         s->hfp_profile_state == BT_HFP_PROFILE_UNINITIALIZED) &&
+        bt_duplex_transient_resources_stopped_locked();
+    if (!idle) return bt_duplex_unlock_result(ESP_ERR_INVALID_STATE);
+
+    /* Only the claim on the peer goes. Everything else is reset by the
+     * session_begin that follows, which also needs the old mode and health
+     * to report what changed. */
+    g_bt_duplex_ctx.snapshot.peer_valid = false;
+    return bt_duplex_unlock_result(ESP_OK);
+}
+
 esp_err_t bt_duplex_session_begin(const char *peer_mac,
                                   bt_duplex_mode_t requested_mode,
                                   uint32_t *generation_out)

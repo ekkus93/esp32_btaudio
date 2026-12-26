@@ -113,6 +113,14 @@ esp_err_t bt_manager_hfp_policy_note_hfp_audio_transition(
     const char *peer_mac,
     bt_hfp_audio_state_t old_state,
     bt_hfp_audio_state_t new_state);
+/* A session belongs to one peer and nothing ended it when that peer left, so
+ * after the first headset every other one was rejected as a wrong peer until
+ * reboot (seen on hardware when moving the board between two headsets). Call
+ * this when connecting_peer starts connecting: a session held by a different
+ * peer is let go if it is idle (see bt_duplex_session_release_idle). A
+ * session that still has anything up keeps its claim, and the new peer is
+ * rejected as before. Returns true when a session was released. */
+bool bt_manager_hfp_release_idle_session_for(const char *connecting_peer);
 esp_err_t bt_manager_hfp_handle_a2dp_profile_event(
     uint32_t expected_generation,
     const char *peer_mac,

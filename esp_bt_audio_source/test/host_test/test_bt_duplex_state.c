@@ -2,6 +2,9 @@
 
 void test_initial_state_is_deterministic(void);
 void test_same_peer_is_case_insensitive_and_different_peer_is_rejected(void);
+void test_idle_session_can_be_released_for_another_peer(void);
+void test_session_with_anything_up_is_not_released(void);
+void test_release_names_the_session_it_ends(void);
 void test_hfp_profile_legal_and_illegal_transitions_are_explicit(void);
 void test_same_peer_restart_is_rejected_while_transient_resources_are_live(void);
 void test_stale_generation_is_ignored_and_counted(void);
@@ -24,6 +27,9 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_initial_state_is_deterministic);
     RUN_TEST(test_same_peer_is_case_insensitive_and_different_peer_is_rejected);
+    RUN_TEST(test_idle_session_can_be_released_for_another_peer);
+    RUN_TEST(test_session_with_anything_up_is_not_released);
+    RUN_TEST(test_release_names_the_session_it_ends);
     RUN_TEST(test_hfp_profile_legal_and_illegal_transitions_are_explicit);
     RUN_TEST(test_same_peer_restart_is_rejected_while_transient_resources_are_live);
     RUN_TEST(test_stale_generation_is_ignored_and_counted);

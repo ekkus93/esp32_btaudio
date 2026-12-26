@@ -301,6 +301,22 @@ static esp_err_t get_bound_duplex_locked(uint32_t expected_generation,
     return ESP_OK;
 }
 
+bool bt_manager_hfp_release_idle_session_for(const char *connecting_peer)
+{
+    if (connecting_peer == NULL) return false;
+    if (bt_ctx_lock(PLATFORM_WAIT_FOREVER) != ESP_OK) return false;
+    bool released = false;
+    bt_duplex_snapshot_t duplex;
+    if (bt_ctx.initialized && bt_duplex_get_snapshot(&duplex) == ESP_OK &&
+        duplex.peer_valid &&
+        strcasecmp(connecting_peer, duplex.peer_mac) != 0) {
+        released = bt_duplex_session_release_idle(
+            duplex.session_generation, duplex.peer_mac) == ESP_OK;
+    }
+    bt_ctx_unlock();
+    return released;
+}
+
 esp_err_t bt_manager_hfp_handle_a2dp_profile_event(
     uint32_t expected_generation,
     const char *peer_mac,

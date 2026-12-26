@@ -4,6 +4,7 @@
 #include "bt_events_a2dp.h"
 #include "bt_manager.h"
 #include "bt_manager_internal.h"
+#include "bt_hfp_manager.h"
 #include "mock_a2dp.h"
 #include "mock_avrc.h"
 #include "mock_gap.h"
@@ -21,6 +22,8 @@ extern void bt_manager_test_set_hfp_profile_created_generation(
     uint32_t generation);
 extern unsigned bt_manager_test_get_hfp_audio_policy_calls(void);
 extern unsigned bt_manager_test_get_stale_operation_records(void);
+extern void bt_manager_test_set_hfp_session_idle(bool idle);
+extern unsigned bt_manager_test_get_hfp_release_calls(void);
 extern int bt_manager_test_get_last_audio_state(void);
 
 static const uint8_t PEER_A_BDA[6] = {
@@ -150,6 +153,65 @@ void test_delayed_remote_suspend_from_old_peer_cannot_change_new_session(void)
                              after.stale_handle_rejections);
 }
 
+/* The session of a peer that has left is still there (nothing ends it at
+ * disconnect). A different peer connecting takes over only if it is idle. */
+static void connect_peer_b_over_leftover_session(bool leftover_idle)
+{
+    establish_bound_session(PEER_A_BDA, PEER_A, 7, 41U);
+    send_connection(ESP_A2D_CONNECTION_STATE_DISCONNECTED, PEER_A_BDA, 7);
+
+    bt_hfp_manager_status_t status;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_get_status(&status));
+    TEST_ASSERT_TRUE(status.duplex.peer_valid);
+    TEST_ASSERT_EQUAL_STRING(PEER_A, status.duplex.peer_mac);
+
+    bt_manager_test_set_hfp_session_idle(leftover_idle);
+    bt_manager_test_set_hfp_profile_created_generation(42U);
+    send_connection(ESP_A2D_CONNECTION_STATE_CONNECTED, PEER_B_BDA, 9);
+}
+
+void test_new_peer_takes_over_an_idle_leftover_session(void)
+{
+    connect_peer_b_over_leftover_session(true);
+
+    bt_hfp_manager_status_t status;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_get_status(&status));
+    TEST_ASSERT_TRUE(status.duplex.peer_valid);
+    TEST_ASSERT_EQUAL_STRING(PEER_B, status.duplex.peer_mac);
+    TEST_ASSERT_EQUAL_UINT32(42U, status.duplex.session_generation);
+
+    const bt_events_a2dp_binding_snapshot_t binding = binding_snapshot();
+    TEST_ASSERT_TRUE(binding.valid);
+    TEST_ASSERT_EQUAL_STRING(PEER_B, binding.peer_mac);
+    TEST_ASSERT_EQUAL_UINT32(42U, binding.last_duplex_generation);
+}
+
+void test_new_peer_is_still_rejected_while_the_leftover_session_is_busy(void)
+{
+    connect_peer_b_over_leftover_session(false);
+
+    bt_hfp_manager_status_t status;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_get_status(&status));
+    TEST_ASSERT_TRUE(status.duplex.peer_valid);
+    TEST_ASSERT_EQUAL_STRING(PEER_A, status.duplex.peer_mac);
+    TEST_ASSERT_EQUAL_UINT32(41U, status.duplex.session_generation);
+    TEST_ASSERT_NOT_EQUAL(42U, binding_snapshot().last_duplex_generation);
+}
+
+void test_same_peer_reconnect_does_not_ask_for_a_takeover_effect(void)
+{
+    establish_bound_session(PEER_A_BDA, PEER_A, 7, 41U);
+    send_connection(ESP_A2D_CONNECTION_STATE_DISCONNECTED, PEER_A_BDA, 7);
+    bt_manager_test_set_hfp_session_idle(true);
+    send_connection(ESP_A2D_CONNECTION_STATE_CONNECTED, PEER_A_BDA, 8);
+
+    bt_hfp_manager_status_t status;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_get_status(&status));
+    TEST_ASSERT_TRUE(status.duplex.peer_valid);
+    TEST_ASSERT_EQUAL_STRING(PEER_A, status.duplex.peer_mac);
+    TEST_ASSERT_EQUAL_UINT32(41U, status.duplex.session_generation);
+}
+
 void test_delayed_stop_with_old_handle_cannot_change_reconnected_same_peer(void)
 {
     establish_bound_session(PEER_A_BDA, PEER_A, 7, 41U);
@@ -194,5 +256,8 @@ int main(void)
         test_delayed_remote_suspend_from_old_peer_cannot_change_new_session);
     RUN_TEST(
         test_delayed_stop_with_old_handle_cannot_change_reconnected_same_peer);
+    RUN_TEST(test_new_peer_takes_over_an_idle_leftover_session);
+    RUN_TEST(test_new_peer_is_still_rejected_while_the_leftover_session_is_busy);
+    RUN_TEST(test_same_peer_reconnect_does_not_ask_for_a_takeover_effect);
     return UNITY_END();
 }
