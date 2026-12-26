@@ -9,6 +9,7 @@
 #ifndef BT_EVENTS_A2DP_H
 #define BT_EVENTS_A2DP_H
 
+#include <stddef.h>
 #include "esp_a2dp_api.h"
 #include "esp_err.h"
 #include <stdbool.h>
@@ -96,6 +97,8 @@ typedef struct {
     uint64_t audio_read_failures;
     esp_err_t last_audio_read_error;
     uint32_t suppressed_audio_read_error_logs;
+    uint64_t heap_held_reads;      /* reads answered with no audio: heap low */
+    uint32_t heap_hold_episodes;   /* times the feed went from flowing to held */
 } bt_events_a2dp_data_diag_snapshot_t;
 
 esp_err_t bt_events_a2dp_test_get_binding(
@@ -104,6 +107,7 @@ esp_err_t bt_events_a2dp_test_reset_binding(void);
 void bt_events_a2dp_test_reset_secondary_errors(void);
 void bt_events_a2dp_test_reset_telemetry_errors(void);
 void bt_events_a2dp_test_reset_data_diagnostics(void);
+void bt_events_a2dp_test_set_free_heap(size_t bytes);
 esp_err_t bt_events_a2dp_test_get_last_generation_diag_update_error(void);
 esp_err_t bt_events_a2dp_test_get_last_binding_clear_error(void);
 esp_err_t bt_events_a2dp_test_get_last_stale_record_error(void);

@@ -551,3 +551,13 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Tests: 4 new cases in test_bt_hfp_connection.c (14 total; 3 fail on old code). ctest 107/107, run_bt_hfp_connection_test.sh passes, device + Unity builds clean, sdkconfig unchanged.
 - Hardware: flashed; 4 HFP disconnect/connect cycles with kawa fine. The >10 s SLC connect could not be reproduced (7 tries, Echo connected to kawa), so the timed-out path is not hardware-verified, and it is unproven that Bluedroid emits an HFP event in that case. No ACL-down hook was added for that.
 - Kawa opens the SLC itself about 3 s after A2DP connects when it has one stored.
+
+## 2026-12-26T09:31:56Z - Claude Fable 5.2 - Heap exhaustion traced to the A2DP source packet queue; feed held back on low heap
+
+- The "malloc failed size=4112" caller resolves to `btc_media_aa_prep_sbc_2_send` (btc_a2dp_source.c:1383): one `BTC_MEDIA_AA_BUF_SIZE` (4096+16) buffer per media packet, queue limit `MAX_OUTPUT_A2DP_SRC_FRAME_QUEUE_SZ` = 27 (111 KB). Both are plain #defines in ESP-IDF 6.1, not overridable. Free DRAM while streaming is ~27 KB, so any send stall exhausts the heap.
+- Measured (MEM polled every 0.35 s): ordinary connect to kawa went 35 KB -> 5.4 KB free, min-since-boot 1,040 bytes, malloc failed just after HFP SLC came up; again 8.9 KB and a failure as kawa's link dropped. Not specific to takeover.
+- Mitigation in `bt_events_a2dp_data.c`: the data callback still reads (and so discards) the audio but returns 0 while `heap_caps_get_free_size(MALLOC_CAP_DEFAULT)` < 12 KiB; Bluedroid then frees the empty packet buffer and queues nothing. Logs once per hold start/end. 4 new host tests (8 in the file); ctest 107/107; binding-lifecycle and duplex-policy sanitizer scripts pass; device + Unity builds clean; sdkconfig unchanged.
+- After, 3 runs: min-since-boot 9,356 / 16,660 / 19,240, no malloc failure; hold engaged once. Dip depth varies run to run; only one instrumented "before" run exists.
+- Not changed: `bt_start_audio` low-memory gate (32 KiB free required; idle-connected free is ~38 KB) and START reporting success while the stream stays stopped after a refused auto-start.
+- Other numbers: static DRAM 83.5 KB (.bss 59.6, .data 23.9; libbt 33.4 KB, audio_processor 13.7 KB, bt_manager 10 KB); MEM's INTERNAL minus DRAM (~30 KB) is IRAM-only heap that byte-addressed allocations cannot use.
+- Tools: `$SP/mempoll.py` (poll MEM / report lows between events), `$SP/heaprun`. Resolving an address from an older flashed build: build that commit in a `git worktree` and run addr2line on its ELF (text addresses matched).

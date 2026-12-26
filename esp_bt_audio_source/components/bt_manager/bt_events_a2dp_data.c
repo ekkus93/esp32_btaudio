@@ -4,14 +4,39 @@
 #include "esp_log.h"
 #include "audio_processor.h"
 #include <string.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#endif
 
 #define TAG "BT_EVT_A2DP"
 #define A2DP_DATA_ERROR_LOG_INTERVAL 64U
+
+/* Heap the A2DP feed leaves for everything else.
+ *
+ * The stack puts each outgoing media packet in a 4,112-byte buffer and lets
+ * up to 27 of them queue, far more than this heap holds. Whenever the link
+ * cannot send for a moment (profile setup, a role switch, a peer going away)
+ * the queue grew until allocations failed: 1 KB of heap left was measured on
+ * an ordinary connect. The queue length is not visible from here, but the
+ * heap is, and a read that returns no audio makes the stack queue nothing
+ * for it. So below this reserve the feed is held back; the audio for that
+ * moment is dropped, as it would be once the stack's own queue overflowed.
+ * 12 KB leaves room for about three packets of backlog above the steady
+ * state (about 27 KB free while streaming) and for two more buffers of the
+ * same size for the rest of the stack. */
+#define A2DP_FEED_HEAP_RESERVE_BYTES (12U * 1024U)
 
 typedef struct {
     uint64_t audio_read_failures;
     esp_err_t last_audio_read_error;
     uint32_t suppressed_audio_read_error_logs;
+    uint64_t heap_held_reads;
+    uint32_t heap_hold_episodes;
+    bool heap_hold_active;
+    uint32_t heap_hold_reads_this_episode;
 } a2dp_data_diagnostics_t;
 
 /* The ESP-IDF A2DP source invokes its data callback serially. Only that
@@ -47,6 +72,51 @@ static void a2dp_data_record_audio_read_failure(esp_err_t err,
              (unsigned)s_a2dp_data_diag.suppressed_audio_read_error_logs);
 }
 
+#ifdef UNIT_TEST
+static size_t s_test_free_heap = SIZE_MAX;
+#endif
+
+static size_t a2dp_feed_free_heap(void)
+{
+#ifdef UNIT_TEST
+    return s_test_free_heap;
+#else
+    return heap_caps_get_free_size(MALLOC_CAP_DEFAULT);
+#endif
+}
+
+/* True when this read must hand the stack nothing. Logs once when a hold
+ * begins and once when it ends, never per read. */
+static bool a2dp_feed_hold_for_heap(void)
+{
+    const size_t free_heap = a2dp_feed_free_heap();
+    if (free_heap >= A2DP_FEED_HEAP_RESERVE_BYTES) {
+        if (s_a2dp_data_diag.heap_hold_active) {
+            s_a2dp_data_diag.heap_hold_active = false;
+            ESP_LOGW(TAG, "A2DP feed resumed after %u held reads (free heap %u)",
+                     (unsigned)s_a2dp_data_diag.heap_hold_reads_this_episode,
+                     (unsigned)free_heap);
+        }
+        return false;
+    }
+    if (!s_a2dp_data_diag.heap_hold_active) {
+        s_a2dp_data_diag.heap_hold_active = true;
+        s_a2dp_data_diag.heap_hold_reads_this_episode = 0U;
+        if (s_a2dp_data_diag.heap_hold_episodes != UINT32_MAX) {
+            s_a2dp_data_diag.heap_hold_episodes++;
+        }
+        ESP_LOGW(TAG, "A2DP feed held back: free heap %u below %u",
+                 (unsigned)free_heap, (unsigned)A2DP_FEED_HEAP_RESERVE_BYTES);
+    }
+    if (s_a2dp_data_diag.heap_held_reads != UINT64_MAX) {
+        s_a2dp_data_diag.heap_held_reads++;
+    }
+    if (s_a2dp_data_diag.heap_hold_reads_this_episode != UINT32_MAX) {
+        s_a2dp_data_diag.heap_hold_reads_this_episode++;
+    }
+    return true;
+}
+
 // Updated to match esp_a2d_source_data_cb_t: fill buffer and return bytes written
 int32_t bt_events_a2dp_data_callback(uint8_t *buf, int32_t len)
 {
@@ -74,6 +144,12 @@ int32_t bt_events_a2dp_data_callback(uint8_t *buf, int32_t len)
         return 0;
     }
 
+    /* The audio was read either way, so playback stays in step with its
+     * source: a held read drops its audio and does not delay what follows. */
+    if (a2dp_feed_hold_for_heap()) {
+        return 0;
+    }
+
     return (int32_t)bytes_read;
 }
 
@@ -82,6 +158,12 @@ void bt_events_a2dp_test_reset_data_diagnostics(void)
 {
     memset(&s_a2dp_data_diag, 0, sizeof(s_a2dp_data_diag));
     s_a2dp_data_diag.last_audio_read_error = ESP_OK;
+    s_test_free_heap = SIZE_MAX;
+}
+
+void bt_events_a2dp_test_set_free_heap(size_t bytes)
+{
+    s_test_free_heap = bytes;
 }
 
 esp_err_t bt_events_a2dp_test_get_data_diagnostics(
@@ -92,6 +174,8 @@ esp_err_t bt_events_a2dp_test_get_data_diagnostics(
     out->last_audio_read_error = s_a2dp_data_diag.last_audio_read_error;
     out->suppressed_audio_read_error_logs =
         s_a2dp_data_diag.suppressed_audio_read_error_logs;
+    out->heap_held_reads = s_a2dp_data_diag.heap_held_reads;
+    out->heap_hold_episodes = s_a2dp_data_diag.heap_hold_episodes;
     return ESP_OK;
 }
 #endif
