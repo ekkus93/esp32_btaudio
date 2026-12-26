@@ -50,8 +50,10 @@ static void reader_task(void *arg)
     static int16_t block[MIC_IN_BLOCK_SAMPLES];
     while (!s_stop_requested) {
         size_t got = 0;
+        /* i2s_channel_read() takes milliseconds, not ticks: it converts the
+         * value itself. Passing ticks made this 20 ms at the 100 Hz tick. */
         esp_err_t err = i2s_channel_read(s_rx_chan, block, sizeof(block), &got,
-                                         pdMS_TO_TICKS(MIC_IN_READ_TIMEOUT_MS));
+                                         MIC_IN_READ_TIMEOUT_MS);
         size_t samples = got / sizeof(int16_t);
         xSemaphoreTake(s_lock, portMAX_DELAY);
         if (samples > 0U) {

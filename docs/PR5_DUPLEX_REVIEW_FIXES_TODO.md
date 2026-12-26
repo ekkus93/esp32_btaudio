@@ -81,9 +81,11 @@ Evidence (host only; hardware check still open below): implemented with R3 in th
 
 [Timeout contract](PR5_DUPLEX_REVIEW_FIXES_SPEC.md#r7)
 
-- [ ] In `esp_i2s_source/components/mic_in/mic_in.c`, pass `MIC_IN_READ_TIMEOUT_MS` directly to `i2s_channel_read()`. Keep FreeRTOS wait and delay conversions intact.
-- [ ] Capture the driver argument in a focused test at 100 Hz and 1,000 Hz. Expect 200 in each case without changing the tracked tick rate.
-- [ ] Simulate absent clocks, resumed samples and stop during a pending read. Verify timeout counting, state recovery and bounded shutdown.
+- [x] In `esp_i2s_source/components/mic_in/mic_in.c`, pass `MIC_IN_READ_TIMEOUT_MS` directly to `i2s_channel_read()`. Keep FreeRTOS wait and delay conversions intact.
+- [x] Capture the driver argument in a focused test at 100 Hz and 1,000 Hz. Expect 200 in each case without changing the tracked tick rate.
+- [x] Simulate absent clocks, resumed samples and stop during a pending read. Verify timeout counting, state recovery and bounded shutdown.
+
+Evidence (host only; hardware check still open below): `mic_in.c` passes `MIC_IN_READ_TIMEOUT_MS` to `i2s_channel_read()`; the semaphore wait in `mic_in_stop()` and the error back-off delay keep their tick conversions. `test_mic_in.c` is built twice, as `test_mic_in_100hz` and `test_mic_in_1000hz` (the tick rate is a compile definition of the test targets; the tracked `sdkconfig` is untouched). The reader runs as a real thread and blocks in a driver mock that takes milliseconds, as the driver does, with mock time running ten times fast. Six cases each: the driver gets 200 at both rates; no clock gives `WAITING_FOR_CLOCK`, one counted timeout per read and reads a timeout apart; samples restore `RUNNING` and a lost clock is seen again; a stop during a pending read returns well inside its 2 s and waits with the 2 s tick value; a read that never returns makes the stop give up after 2 s with everything left in place; a restart begins with fresh counters. With the old argument the 100 Hz build fails two cases ("Expected 200 Was 20") and the 1 kHz build passes, which is why the bug went unseen. Strict S3 suite 30/30, also under ASan and UBSan; 50 repeat runs of the new tests without a failure; `esp_i2s_source` builds.
 
 ## Software verification
 

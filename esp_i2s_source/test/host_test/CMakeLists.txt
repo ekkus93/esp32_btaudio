@@ -104,6 +104,26 @@ target_include_directories(test_mic_meter PRIVATE
 target_link_libraries(test_mic_meter unity m)
 add_test(NAME test_mic_meter COMMAND test_mic_meter)
 
+# PR #5 review R7: mic_in.c's reader against a driver mock that takes the
+# timeout as the real driver does, in milliseconds. Built once per tick rate:
+# the reviewed bug only shows when a tick is not 1 ms. Real threads (the
+# reader really blocks in the read), mock time runs 10x fast.
+find_package(Threads REQUIRED)
+foreach(MIC_IN_TICK_HZ 100 1000)
+    add_executable(test_mic_in_${MIC_IN_TICK_HZ}hz test_mic_in.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../components/mic_in/mic_in.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../components/mic_in/mic_meter.c
+        mocks/fake_esp_err.c)
+    target_include_directories(test_mic_in_${MIC_IN_TICK_HZ}hz PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../components/mic_in/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/mocks/stubs
+        ${CMAKE_CURRENT_SOURCE_DIR}/mocks/include)
+    target_compile_definitions(test_mic_in_${MIC_IN_TICK_HZ}hz PRIVATE
+        UNIT_TEST ESP_PLATFORM configTICK_RATE_HZ=${MIC_IN_TICK_HZ}U)
+    target_link_libraries(test_mic_in_${MIC_IN_TICK_HZ}hz unity m Threads::Threads)
+    add_test(NAME test_mic_in_${MIC_IN_TICK_HZ}hz COMMAND test_mic_in_${MIC_IN_TICK_HZ}hz)
+endforeach()
+
 # SIG-1b: pcm_ring SPSC ring
 add_executable(test_pcm_ring test_pcm_ring.c ${I2S_OUT_DIR}/pcm_ring.c)
 target_include_directories(test_pcm_ring PRIVATE ${I2S_OUT_DIR}/include)

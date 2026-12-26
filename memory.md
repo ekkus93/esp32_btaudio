@@ -506,3 +506,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Also fixed on the way: an "allowed" for a different address used to replace the tracked peer, leaving the streaming link's policy blocked for good.
 - `bt_events_gap.c` ACL routing is now host-compiled (host GAP mock gained the two ACL events; weak ACL mocks in `mock_audio_and_btstate.c`). `test_bt_link_sniff` (14) and one more routing case. `test/host_test/a2dp_binding_lifecycle/CMakeLists.txt` has its own source list and needed the new file.
 - Host 107/107, sanitizer scripts pass, both images build, sdkconfig unchanged. Not yet run on hardware. New on-device behaviour to confirm: a sniff-enable policy call when A2DP closes while the ACL stays up.
+
+## 2026-12-26T07:48:50Z - Claude Fable 5.2 - PR #5 review fixes: R7 (S3 mic read timeout in ms)
+
+- `esp_i2s_source/components/mic_in/mic_in.c` passed `pdMS_TO_TICKS(200)` to `i2s_channel_read()`, which takes milliseconds: 20 ms at the 100 Hz tick. Now passes 200.
+- New `test_mic_in.c`, built at 100 Hz and 1 kHz ticks, reader as a real pthread against a ms-taking driver mock (mock time 10x fast). Old argument: 100 Hz build fails ("Expected 200 Was 20"), 1 kHz passes.
+- Host stub `mocks/stubs/driver/i2s_std.h` gained the mono RX bits mic_in needs and `i2s_channel_read`.
+- Strict S3 suite 30/30 (also ASan, UBSan), S3 image builds. Not flashed. On hardware expect idle `read_timeouts` to grow about 5/s instead of 50/s.
