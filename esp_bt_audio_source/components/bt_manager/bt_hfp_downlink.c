@@ -18,9 +18,8 @@
 /* Above the audio engine so a 7.5 ms SCO frame is not held up by it; the work
  * per tick is short and bounded. */
 #define DL_TASK_PRIORITY 12U
-/* CVSD over HCI: 60 samples (7.5 ms) of 16-bit PCM unless the stack says
- * otherwise in ESP_HF_AUDIO_STATE_EVT. */
-#define DL_DEFAULT_FRAME_BYTES 120U
+/* Health text for a call whose link cannot carry our audio. */
+#define DL_NO_FRAME_SIZE_TEXT "HFP downlink unavailable: no SCO transmit frame size"
 /* Health text that marks a DEGRADED state as ours to clear. */
 #define DL_UNDERRUN_TEXT "HFP downlink underrun"
 
@@ -37,6 +36,9 @@ typedef struct {
     atomic_bool alert_clear_pending;
     atomic_uint alert_generation;
     bool alert_raised; /* sender task only */
+    /* Generation already reported as having no transmit frame size; sender
+     * task only. */
+    uint32_t no_frame_size_generation;
     /* Written by the sender task (start_failures by the policy caller), read
      * by get_stats. */
     atomic_uint_least64_t ticks;
@@ -56,15 +58,48 @@ static void bump(atomic_uint_least64_t *counter, uint64_t amount)
     (void)atomic_fetch_add_explicit(counter, amount, memory_order_relaxed);
 }
 
-static size_t frame_bytes_now(void)
+/* CVSD frame size in bytes of 16-bit PCM, as the stack gave it in
+ * ESP_HF_AUDIO_STATE_EVT, or 0 when nothing may be sent.
+ *
+ * The size must be the stack's own. On a plain SCO link (HV packets, which a
+ * peer gets by accepting the call the pre-eSCO way; seen with PulseAudio's
+ * HSP headset role) Bluedroid reports a transmit packet length of 0, and its
+ * CVSD send path, bta_ag_sco_data_send_cvsd(), cuts our buffer into chunks
+ * of that length in a loop that then never ends: it floods the controller
+ * with empty SCO packets until the interrupt watchdog resets the chip
+ * (ESP-IDF v6.1). So with no size there is no safe send at all, whatever
+ * length we pick. */
+static size_t cvsd_frame_bytes_now(void)
 {
-    size_t bytes = atomic_load_explicit(&s_ctx.preferred_frame_size,
-                                        memory_order_relaxed);
+    const size_t bytes = atomic_load_explicit(&s_ctx.preferred_frame_size,
+                                              memory_order_relaxed);
     if (bytes == 0U || bytes > HFP_DOWNLINK_MAX_FRAME_BYTES ||
         (bytes % sizeof(int16_t)) != 0U) {
-        bytes = DL_DEFAULT_FRAME_BYTES;
+        return 0U;
     }
     return bytes;
+}
+
+/* Say once per call that it has no downlink. Sender task only. The health
+ * state is left for the next session to reset: this call stays one-way. */
+static void report_no_frame_size(uint32_t generation)
+{
+    if (s_ctx.no_frame_size_generation == generation) return;
+    s_ctx.no_frame_size_generation = generation;
+    ESP_LOGW(DL_TAG, "no downlink for this call (gen %u): the SCO link "
+             "reports no usable transmit frame size (%u); mic audio only",
+             (unsigned)generation,
+             (unsigned)atomic_load_explicit(&s_ctx.preferred_frame_size,
+                                            memory_order_relaxed));
+    static bt_duplex_snapshot_t snapshot; /* off the task stack */
+    if (bt_duplex_get_snapshot(&snapshot) == ESP_OK && snapshot.peer_valid &&
+        snapshot.session_generation == generation &&
+        snapshot.health == BT_AUDIO_HEALTH_OK) {
+        (void)bt_duplex_set_health(generation, snapshot.peer_mac,
+                                   BT_AUDIO_HEALTH_DEGRADED,
+                                   ESP_ERR_NOT_SUPPORTED,
+                                   DL_NO_FRAME_SIZE_TEXT);
+    }
 }
 
 /* Raise or clear the duplex health state for a downlink underrun. Runs on the
@@ -153,7 +188,12 @@ static void send_one_frame_inner(uint32_t missed_slots,
                                            memory_order_relaxed) ==
                       BT_HFP_MSBC_SAMPLE_RATE_HZ;
     const size_t pcm_bytes = msbc
-        ? BT_HFP_MSBC_FRAME_SAMPLES * sizeof(int16_t) : frame_bytes_now();
+        ? BT_HFP_MSBC_FRAME_SAMPLES * sizeof(int16_t) : cvsd_frame_bytes_now();
+    if (pcm_bytes == 0U) {
+        report_no_frame_size(generation);
+        bump(&s_ctx.frame_failures, 1U);
+        return;
+    }
     const size_t frame_bytes = msbc ? BT_HFP_MSBC_FRAME_BYTES : pcm_bytes;
     /* A source error still leaves whatever is queued; the frame below is
      * padded with counted silence if that is not enough. */
