@@ -583,3 +583,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 
 - PR runs at eeb2e36b: BT host tests, device build and S3 job pass. "BBGW I2S Source CI" still fails in setup, as before.
 - `docs/PR5_DUPLEX_REVIEW_FIXES_TODO.md`: added finding 4 (A2DP stuck in CONNECTING) with fix, hardware result and limits.
+
+## 2026-12-26T11:42:29Z - Claude Fable 5.2 - A2DP_AUDIO stayed STARTED after DISCONNECT
+
+- Cause: a board `DISCONNECT` sends a suspend and closes the profile at once; the stack then reports the profile DISCONNECTED with no audio stop event. The duplex session record outlives the A2DP profile, so `a2dp_audio_state` stayed STARTED (reproduced every time, with HFP connected or not). That value also feeds the call policy's "A2DP is streaming" input.
+- Fix: `bt_duplex_set_a2dp_profile_state` sets A2DP audio to STOPPED when the profile reaches DISCONNECTED (`bt_duplex_state_transitions.c`). Two new cases in `test_bt_duplex_state` (23 total); one failed before the fix.
+- ctest 108/108; duplex state, duplex policy and binding-lifecycle sanitizer scripts pass; device and Unity builds clean, sdkconfig unchanged.
+- Hardware: after DISCONNECT the status reads A2DP_PROFILE=DISCONNECTED, A2DP_AUDIO=STOPPED; CONNECT afterwards streamed again. HFP was not connected in that run (kawa did not open it); the case with HFP connected is covered by the host test only on the new build.
+- Rig: board on this build, streaming to kawa; Echo connected to kawa.

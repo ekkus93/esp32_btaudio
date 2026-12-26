@@ -153,3 +153,37 @@ void test_prelock_health_rejection_is_visible_without_state_mutation(void)
     TEST_ASSERT_EQUAL(before.last_error, after.last_error);
     TEST_ASSERT_EQUAL_STRING(before.last_error_text, after.last_error_text);
 }
+
+/* A profile that is gone carries no stream. The stack can close the profile
+ * without an audio stop event (a local disconnect straight after a suspend
+ * request does), and the session lives on while HFP stays connected. */
+void test_a2dp_profile_disconnect_stops_a2dp_audio(void)
+{
+    const uint32_t generation = prepare_slc_session();
+    bt_duplex_snapshot_t snap;
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_a2dp_profile_state(
+        generation, PEER, BT_A2DP_PROFILE_DISCONNECTING));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&snap));
+    TEST_ASSERT_EQUAL(BT_A2DP_AUDIO_STARTED, snap.a2dp_audio_state);
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_a2dp_profile_state(
+        generation, PEER, BT_A2DP_PROFILE_DISCONNECTED));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&snap));
+    TEST_ASSERT_EQUAL(BT_A2DP_AUDIO_STOPPED, snap.a2dp_audio_state);
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_SLC_CONNECTED, snap.hfp_profile_state);
+    TEST_ASSERT_EQUAL(generation, snap.session_generation);
+}
+
+void test_rejected_a2dp_profile_disconnect_leaves_a2dp_audio(void)
+{
+    const uint32_t generation = prepare_slc_session();
+    bt_duplex_snapshot_t snap;
+
+    /* Wrong session: nothing may change. */
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, bt_duplex_set_a2dp_profile_state(
+        generation + 1U, PEER, BT_A2DP_PROFILE_DISCONNECTED));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&snap));
+    TEST_ASSERT_EQUAL(BT_A2DP_PROFILE_CONNECTED, snap.a2dp_profile_state);
+    TEST_ASSERT_EQUAL(BT_A2DP_AUDIO_STARTED, snap.a2dp_audio_state);
+}

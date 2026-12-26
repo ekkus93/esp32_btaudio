@@ -18,6 +18,8 @@ void test_audio_generation_rotation_preserves_session_state_and_telemetry(void);
 void test_audio_generation_rotation_rejects_invalid_transient_states(void);
 void test_rejected_health_report_is_retained_without_mutating_health(void);
 void test_prelock_health_rejection_is_visible_without_state_mutation(void);
+void test_a2dp_profile_disconnect_stops_a2dp_audio(void);
+void test_rejected_a2dp_profile_disconnect_leaves_a2dp_audio(void);
 void test_faulted_i2s_can_report_proven_stop_without_health_recovery(void);
 void test_strings_are_stable_and_invalid_values_are_visible(void);
 void test_all_state_strings_are_exhaustive(void);
@@ -43,6 +45,8 @@ int main(void)
     RUN_TEST(test_audio_generation_rotation_rejects_invalid_transient_states);
     RUN_TEST(test_rejected_health_report_is_retained_without_mutating_health);
     RUN_TEST(test_prelock_health_rejection_is_visible_without_state_mutation);
+    RUN_TEST(test_a2dp_profile_disconnect_stops_a2dp_audio);
+    RUN_TEST(test_rejected_a2dp_profile_disconnect_leaves_a2dp_audio);
     RUN_TEST(test_faulted_i2s_can_report_proven_stop_without_health_recovery);
     RUN_TEST(test_strings_are_stable_and_invalid_values_are_visible);
     RUN_TEST(test_all_state_strings_are_exhaustive);
