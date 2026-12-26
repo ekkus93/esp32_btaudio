@@ -379,13 +379,15 @@ __attribute__((weak)) void bt_hfp_ag_force_cleanup_after_stack_shutdown(void) {
 __attribute__((weak)) void bt_duplex_state_deinit(void) {
 }
 
-/* Capture forwarded callbacks from bt_manager when host builds supply them. */
-void bt_connection_state_cb(esp_a2d_connection_state_t state, esp_bd_addr_t bd_addr) {
+/* Capture forwarded callbacks from bt_manager when host builds supply them.
+ * Weak, so a test that links the real bt_connection_manager.c gets the real
+ * handlers behind the production event routing. */
+__attribute__((weak)) void bt_connection_state_cb(esp_a2d_connection_state_t state, esp_bd_addr_t bd_addr) {
     (void)bd_addr;
     s_last_conn_state = (int)state;
 }
 
-void bt_audio_state_cb(esp_a2d_audio_state_t state, esp_bd_addr_t bd_addr) {
+__attribute__((weak)) void bt_audio_state_cb(esp_a2d_audio_state_t state, esp_bd_addr_t bd_addr) {
     (void)bd_addr;
     s_last_audio_state = (int)state;
 }

@@ -153,6 +153,16 @@ void bt_connection_manager_note_acl_disconnected(const uint8_t bda[6])
     (void)bda;
 }
 
+/* bt_manager.c brings the reconnect logic up and down around the stack; the
+ * mock has none (see above for why these must be defined here). */
+void bt_connection_manager_start(void)
+{
+}
+
+void bt_connection_manager_stop(void)
+{
+}
+
 void bt_manager_test_gap_auth_complete(const char* mac, bool success)
 {
     (void)mac;

@@ -218,6 +218,7 @@ add_test(NAME test_bt_manager_edge_cases COMMAND $<TARGET_FILE:test_bt_manager_e
 add_executable(test_bt_connection_manager_edge_cases
     test_bt_connection_manager_edge_cases.c
     ../../components/bt_manager/bt_connection_manager.c
+    mocks/fake_reconnect_sched.c
     mocks/mock_a2dp.c
     mocks/mock_gap.c
     mocks/fake_log.c
@@ -864,6 +865,7 @@ target_compile_definitions(test_pairing_seq_hardening PRIVATE TEST_INCLUDE_SEQ)
 add_executable(test_bt_connection_manager
     test_bt_connection_manager.c
     ../../components/bt_manager/bt_connection_manager.c
+    mocks/fake_reconnect_sched.c
     mocks/mock_a2dp.c
     mocks/mock_gap.c
     mocks/nvs_storage_mock.c
@@ -873,6 +875,38 @@ target_include_directories(test_bt_connection_manager PRIVATE
 )
 target_link_libraries(test_bt_connection_manager unity util_safe_host platform_shim_host)
 add_test(NAME test_bt_connection_manager COMMAND $<TARGET_FILE:test_bt_connection_manager>)
+
+# PR #5 review R3/R6: deferred reconnect logic with a fake clock, timer, work
+# queue and stack
+add_executable(test_bt_reconnect_deferred
+    test_bt_reconnect_deferred.c
+    ../../components/bt_manager/bt_connection_manager.c
+    mocks/fake_reconnect_sched.c
+    mocks/mock_a2dp.c
+    mocks/mock_gap.c
+    mocks/nvs_storage_mock.c
+)
+target_include_directories(test_bt_reconnect_deferred PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager/include
+)
+target_link_libraries(test_bt_reconnect_deferred unity util_safe_host platform_shim_host)
+add_test(NAME test_bt_reconnect_deferred COMMAND $<TARGET_FILE:test_bt_reconnect_deferred>)
+
+# PR #5 review R6: the same reconnect logic behind the production A2DP event
+# handler (bt_events_a2dp.c), not called directly
+add_executable(test_bt_reconnect_routing
+    test_bt_reconnect_routing.c
+    ${BT_MANAGER_CORE_SOURCES}
+    ../../components/bt_manager/bt_connection_manager.c
+    ${BT_MANAGER_TEST_MOCKS}
+    mocks/fake_reconnect_sched.c
+    mocks/fake_log.c)
+target_include_directories(test_bt_reconnect_routing PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager/include
+)
+target_compile_definitions(test_bt_reconnect_routing PRIVATE UNIT_TEST CONFIG_BT_MOCK_TESTING=1)
+target_link_libraries(test_bt_reconnect_routing unity util_safe_host platform_shim_host)
+add_test(NAME test_bt_reconnect_routing COMMAND $<TARGET_FILE:test_bt_reconnect_routing>)
 
 add_executable(test_bt_streaming_manager
     test_bt_streaming_manager.c

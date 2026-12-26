@@ -55,6 +55,23 @@ static void bt_app_record_stack_high_water_mark(void)
 static void bt_app_task_handler(void *arg);
 static bool bt_app_send_msg(bt_app_msg_t msg, void *param);
 
+bool bt_app_work_post_token(bt_app_cb_t p_cback, uint16_t event, uintptr_t token)
+{
+    if (s_bt_app_queue == NULL || p_cback == NULL) {
+        return false;
+    }
+    bt_app_evt_msg_t evt_msg;
+    safe_memset(&evt_msg, sizeof(evt_msg), 0, sizeof(evt_msg));
+    evt_msg.msg.sig = BT_APP_SIG_WORK_DISPATCH;
+    evt_msg.msg.event = event;
+    evt_msg.msg.cb = p_cback;
+    /* The token travels by value in the parameter slot: nothing to copy and
+     * nothing to free. */
+    evt_msg.msg.param = (void *)token;
+    evt_msg.param = evt_msg.msg.param;
+    return xQueueSend(s_bt_app_queue, &evt_msg, 0) == pdTRUE;
+}
+
 bool bt_app_work_dispatch(bt_app_cb_t p_cback, uint16_t event, void *p_params, int param_len, bt_app_copy_cb_t p_copy_cback)
 {
     ESP_LOGD(TAG, "%s event: 0x%x, param len: %d", __func__, event, param_len);  // NOLINT(bugprone-branch-clone)

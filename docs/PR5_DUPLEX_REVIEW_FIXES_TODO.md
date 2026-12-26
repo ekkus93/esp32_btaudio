@@ -34,11 +34,13 @@ Evidence (host only; hardware check still open below): the handoff in `bt_hfp_ma
 
 [Cancellation and ownership rules](PR5_DUPLEX_REVIEW_FIXES_SPEC.md#r3)
 
-- [ ] Make the deferred logic in `bt_connection_manager.c` testable with a fake clock, one-shot timer, work queue and stack. Keep expiry and work execution separately controllable. Register the test in the Bluetooth host CMake suite.
-- [ ] Reproduce a failed first takeover attempt followed by `DISCONNECT` during the 1.5 s wait. Advance time and assert the candidate received exactly one page in total.
-- [ ] Serialize timer, GAP, A2DP and command-side transitions. Capture the round, operation kind and target at scheduling time. Keep the timer callback nonblocking and define a visible recovery path for queue failure.
-- [ ] Invalidate both retry types on target clear and teardown. Clear saved takeover state, restore the page timeout and reject stale work immediately before opening a connection.
-- [ ] Test cancellation before expiry, after expiry while queued, during an open and across deinit/reinit. Inject an old expiration after a new target is selected. Verify zero stale pages and a successful subsequent explicit connection.
+- [x] Make the deferred logic in `bt_connection_manager.c` testable with a fake clock, one-shot timer, work queue and stack. Keep expiry and work execution separately controllable. Register the test in the Bluetooth host CMake suite.
+- [x] Reproduce a failed first takeover attempt followed by `DISCONNECT` during the 1.5 s wait. Advance time and assert the candidate received exactly one page in total.
+- [x] Serialize timer, GAP, A2DP and command-side transitions. Capture the round, operation kind and target at scheduling time. Keep the timer callback nonblocking and define a visible recovery path for queue failure.
+- [x] Invalidate both retry types on target clear and teardown. Clear saved takeover state, restore the page timeout and reject stale work immediately before opening a connection.
+- [x] Test cancellation before expiry, after expiry while queued, during an open and across deinit/reinit. Inject an old expiration after a new target is selected. Verify zero stale pages and a successful subsequent explicit connection.
+
+Evidence (host only; hardware check still open below): the reconnect logic in `bt_connection_manager.c` is one state machine for device and host builds; the old host-only inline path is gone. Its state belongs to one lock, taken by the A2DP and GAP callbacks, the deferred work and the command path, and never held across a stack call. Every wait and open is an operation whose id, round, kind and target are fixed when it is scheduled. The timer callback only queues work on the Bluetooth work task (`bt_app_work_post_token`, no wait, no allocation); the work acts only if its operation is still current, in the current round, waiting and due. A full queue is logged, counted and the expiry delivered again after 250 ms. `bt_connection_manager_clear_reconnect_target()` and the new `bt_connection_manager_stop()` (called from `bt_manager_deinit()`) invalidate everything, clear the takeover candidate, restore the page timeout, and close an open that is in flight or being submitted. Tests: `test_bt_reconnect_deferred.c` (12 R3 cases) on `mocks/fake_reconnect_sched.c`, where expiry and work execution are separate steps. The old logic cannot run on this fake (it had no deferred path on the host), so the reproduction is by mutation: with the invalidation removed from the explicit disconnect, 6 of the R3 cases fail, the reviewed one among them; with the identity and due-time checks removed, the old-expiry case fails. Not covered on the host: the GAP ACL events reach the manager through code that only exists in device builds.
 
 ## R4 — Detect playback starvation in HFP · Medium
 
@@ -63,11 +65,13 @@ Evidence (host only; hardware check still open below): the handoff in `bt_hfp_ma
 
 [Retry decisions](PR5_DUPLEX_REVIEW_FIXES_SPEC.md#r6) · Uses the R3 scheduler
 
-- [ ] Separate scheduled work, submitted opens and completion in `bt_connection_manager.c`. Count submissions once and preserve the original budget across takeover.
-- [ ] Inject an immediate open failure with no subsequent disconnect callback. Verify another timer is armed. Mix immediate and asynchronous failures and assert exactly five ordinary submissions and no sixth.
-- [ ] After four failures, schedule the fifth page and deliver another peer's ACL before expiry. Assert four old-peer submissions in total. Repeat with the original peer's ACL as a control.
-- [ ] Exercise an ACL arriving during an active open, two failed candidate attempts, and resumption of the original round. Include immediate failure on the second candidate attempt and candidate expiry after link loss.
-- [ ] Exercise the production A2DP event handler as well as direct state-machine calls. Verify a successful connection resets the round, terminal events cannot consume the budget twice and cancellation restores the page timeout.
+- [x] Separate scheduled work, submitted opens and completion in `bt_connection_manager.c`. Count submissions once and preserve the original budget across takeover.
+- [x] Inject an immediate open failure with no subsequent disconnect callback. Verify another timer is armed. Mix immediate and asynchronous failures and assert exactly five ordinary submissions and no sixth.
+- [x] After four failures, schedule the fifth page and deliver another peer's ACL before expiry. Assert four old-peer submissions in total. Repeat with the original peer's ACL as a control.
+- [x] Exercise an ACL arriving during an active open, two failed candidate attempts, and resumption of the original round. Include immediate failure on the second candidate attempt and candidate expiry after link loss.
+- [x] Exercise the production A2DP event handler as well as direct state-machine calls. Verify a successful connection resets the round, terminal events cannot consume the budget twice and cancellation restores the page timeout.
+
+Evidence (host only; hardware check still open below): implemented with R3 in the same state machine. A submission is counted when the open is actually submitted, once, whatever the stack answers; scheduling or cancelling a wait counts nothing, so the headset's remaining attempts survive a takeover without being saved and restored. A synchronous open failure goes through the same decision as an asynchronous one and arms the next wait on the timer. Tests: 10 R6 cases in `test_bt_reconnect_deferred.c` covering every row of the spec table, and `test_bt_reconnect_routing.c` (3 cases), which sends events through `bt_events_a2dp_callback()` into the real manager. That test also records how the production handler feeds the manager: only CONNECTED and DISCONNECTED are passed on, and the DISCONNECTED of a failed open gets through because Bluedroid reports CONNECTING first (`btc_av.c`), which creates the binding. With the count moved back to scheduling time, 6 of the R6 cases fail. The two existing connection-manager suites (27 cases) now run on the same fake and pass. Host suite 105/105, sanitizer scripts pass, production and Unity images build, `sdkconfig` unchanged. Known limit, unchanged from before: a DISCONNECTED carries an address the stack does not always get right, so the end of an open is recognised by state, not by address.
 
 ## R7 — Correct the S3 microphone timeout · Medium
 

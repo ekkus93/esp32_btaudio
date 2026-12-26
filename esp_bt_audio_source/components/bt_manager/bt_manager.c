@@ -6,6 +6,7 @@
 #include "bt_source.h"      /* For bt_manager_status_t (CODE_REVIEW8 P2) */
 #undef BT_SOURCE_SKIP_DEVICE_STRUCT
 #include "bt_app_core.h"    /* For bt_app_send_mgr_request() (CODE_REVIEW8 P2) */
+#include "bt_reconnect_ops.h"
 #include "bt_api.h"
 #include "bt_pairing_store.h"
 #include "bt_scan.h"
@@ -374,6 +375,9 @@ MAYBE_WEAK bt_err_t bt_manager_init(const bt_manager_init_t* config) {
     }
     work_task_started = true;
 
+    /* Reconnect state and its lock, before any A2DP or GAP event arrives. */
+    bt_connection_manager_start();
+
     ret = bt_manager_init_profiles();
     if (ret != ESP_OK) {
         goto fail;
@@ -498,6 +502,10 @@ fail:
     if (bt_ctx.connected || bt_ctx.connecting) {
         RECORD_DEINIT_ERROR(bt_disconnect(), "Disconnect during deinit");
     }
+
+    /* No reconnect work that is still waiting or queued may start a
+     * connection while the stack is being taken down. */
+    bt_connection_manager_stop();
 
     RECORD_DEINIT_ERROR(bt_manager_deinit_profiles(), "Profile deinit");
     RECORD_DEINIT_ERROR(esp_bluedroid_disable(), "Bluedroid disable");
