@@ -121,6 +121,10 @@ static struct {
     bool cand_wanted;             /* connect to it when the open in flight ends */
     esp_bd_addr_t cand_addr;
     uint64_t cand_noted_ms;
+    /* The next open to the headset pages for the full time (boot connect:
+     * nobody else is waiting to get in yet, and the short page was seen to
+     * miss an idle computer that took 3.1 s to answer). */
+    bool next_page_full;
     bool page_short_wanted;
     bool page_short_applied;
     uint32_t page_seq;
@@ -382,6 +386,7 @@ static void rc_invalidate_locked(void)
     s_rc.round++;
     rc_end_round_locked();
     rc_forget_candidate_locked();
+    s_rc.next_page_full = false;
 }
 
 #if defined(UNIT_TEST) || CONFIG_BT_MOCK_TESTING
@@ -534,7 +539,8 @@ void bt_connection_manager_reconnect_work(uint32_t op_id)
     s_rc.phase = RC_SUBMITTING;
     if (kind == RC_KIND_ORDINARY) {
         s_reconnect_attempts++;
-        s_rc.page_short_wanted = true;
+        s_rc.page_short_wanted = !s_rc.next_page_full;
+        s_rc.next_page_full = false;
     } else {
         s_rc.takeover_tries++;
         s_rc.page_short_wanted = false;
@@ -1071,6 +1077,49 @@ void bt_connection_manager_clear_reconnect_target(void)
 
     rc_sync_page_timeout();
     if (close_open) (void)ops_close(open_addr);
+}
+
+/* Connect to a known headset the way a lost one is got back: up to
+ * BT_RECONNECT_MAX_ATTEMPTS opens, the first at once. This is what the boot
+ * auto-connect uses. A single open is not enough there: a headset that pages
+ * the board at the moment the board pages it can make both pages fail, and
+ * nothing then tried again. */
+esp_err_t bt_connection_manager_connect_with_retries(const char *mac)
+{
+    esp_bd_addr_t addr;
+    if (mac == NULL || !util_parse_mac(mac, addr)) return ESP_ERR_INVALID_ARG;
+
+    rc_lock();
+    if (!s_auto_reconnect || s_rc.phase != RC_IDLE ||
+        s_a2d_conn_state == ESP_A2D_CONNECTION_STATE_CONNECTED ||
+        s_a2d_conn_state == ESP_A2D_CONNECTION_STATE_DISCONNECTING) {
+        rc_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+    util_format_mac(addr, s_last_connected_addr, sizeof(s_last_connected_addr));
+    s_rc.round++;
+    rc_end_round_locked();
+    rc_forget_candidate_locked();
+    s_reconnect_attempts = 0;
+    s_rc.next_page_full = true;
+    bool ok = true;
+    if (s_a2d_conn_state == ESP_A2D_CONNECTION_STATE_CONNECTING) {
+        /* A connection is already coming in. The first open waits for its
+         * outcome, like any attempt that is overtaken by one. */
+        if (++s_rc.op_seq == 0U) s_rc.op_seq = 1U;
+        s_rc.op.valid = true;
+        s_rc.op.id = s_rc.op_seq;
+        s_rc.op.round = s_rc.round;
+        s_rc.op.kind = RC_KIND_ORDINARY;
+        memcpy(s_rc.op.addr, addr, sizeof(s_rc.op.addr));
+        s_rc.op.delay_ms = s_reconnect_delay_ms;
+        s_rc.op.due_ms = ops_now_ms();
+        s_rc.phase = RC_HELD;
+    } else {
+        ok = rc_schedule_locked(RC_KIND_ORDINARY, addr, 0U);
+    }
+    rc_unlock();
+    return ok ? ESP_OK : ESP_FAIL;
 }
 
 void bt_connection_manager_start(void)

@@ -21,6 +21,7 @@ void bt_connection_manager_age_takeover_for_test(uint32_t ms);
 void bt_connection_manager_note_acl_connected(const uint8_t bda[6]);
 void bt_connection_manager_note_acl_disconnected(const uint8_t bda[6]);
 void bt_connection_manager_clear_reconnect_target(void);
+esp_err_t bt_connection_manager_connect_with_retries(const char *mac);
 
 #define HEADSET_MAC "A0:A1:A2:A3:A4:A5"
 #define OTHER_MAC   "B0:B1:B2:B3:B4:B5"
@@ -441,6 +442,7 @@ void test_r6_candidate_that_leaves_during_the_retry_wait_is_dropped(void)
     TEST_ASSERT_EQUAL_UINT32(4000U, fake_reconnect_timer_delay_ms());
     wait_and_submit();
     TEST_ASSERT_EQUAL_size_t(2U, fake_reconnect_opens_to(HEADSET_MAC));
+    TEST_ASSERT_TRUE(fake_reconnect_page_timeout_is_short());    /* retries */
 }
 
 void test_r6_a_connection_resets_the_round(void)
@@ -506,6 +508,101 @@ void test_r6_cancelling_a_waiting_attempt_consumes_nothing(void)
     assert_nothing_more_happens(1U);
 }
 
+/* ---------------- Boot auto-connect: a round, not one open ---------------- */
+
+void test_boot_connect_opens_at_once_and_retries_a_failed_open(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      bt_connection_manager_connect_with_retries(HEADSET_MAC));
+    TEST_ASSERT_FALSE(fake_reconnect_timer_armed());      /* no wait first */
+    TEST_ASSERT_TRUE(fake_reconnect_run_one());
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_opens_to(HEADSET_MAC));
+    TEST_ASSERT_EQUAL_UINT8(1U, attempts());
+    TEST_ASSERT_FALSE(fake_reconnect_page_timeout_is_short());   /* full page */
+
+    /* The collision: the open ends without ever having been connected. */
+    event(ESP_A2D_CONNECTION_STATE_CONNECTING, s_headset);
+    open_fails();
+    TEST_ASSERT_TRUE(fake_reconnect_timer_armed());
+    TEST_ASSERT_EQUAL_UINT32(4000U, fake_reconnect_timer_delay_ms());
+    wait_and_submit();
+    TEST_ASSERT_EQUAL_size_t(2U, fake_reconnect_opens_to(HEADSET_MAC));
+
+    event(ESP_A2D_CONNECTION_STATE_CONNECTED, s_headset);
+    TEST_ASSERT_EQUAL_UINT8(0U, attempts());
+    assert_nothing_more_happens(2U);
+}
+
+void test_boot_connect_gives_up_after_five_opens(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      bt_connection_manager_connect_with_retries(HEADSET_MAC));
+    TEST_ASSERT_TRUE(fake_reconnect_run_one());
+    open_fails();
+    for (int i = 0; i < 4; i++) {
+        wait_and_submit();
+        open_fails();
+    }
+    TEST_ASSERT_EQUAL_UINT8(5U, attempts());
+    assert_nothing_more_happens(5U);
+}
+
+void test_boot_connect_is_cancelled_by_a_disconnect(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      bt_connection_manager_connect_with_retries(HEADSET_MAC));
+    TEST_ASSERT_TRUE(fake_reconnect_run_one());
+    open_fails();
+    TEST_ASSERT_TRUE(fake_reconnect_timer_armed());
+
+    bt_connection_manager_clear_reconnect_target();
+    assert_nothing_more_happens(1U);
+}
+
+void test_boot_connect_waits_for_a_connection_that_is_coming_in(void)
+{
+    /* The headset got in first: no open on top of its connection. */
+    event(ESP_A2D_CONNECTION_STATE_CONNECTING, s_headset);
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      bt_connection_manager_connect_with_retries(HEADSET_MAC));
+    (void)fake_reconnect_settle();
+    TEST_ASSERT_EQUAL_size_t(0U, fake_reconnect_open_count());
+
+    /* It came to nothing: now the board tries. */
+    event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, s_headset);
+    wait_and_submit();
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_opens_to(HEADSET_MAC));
+}
+
+void test_boot_connect_headset_connecting_in_during_the_wait_holds_the_page(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      bt_connection_manager_connect_with_retries(HEADSET_MAC));
+    TEST_ASSERT_TRUE(fake_reconnect_run_one());
+    open_fails();
+    event(ESP_A2D_CONNECTION_STATE_CONNECTING, s_headset);   /* its own try */
+    TEST_ASSERT_FALSE(fake_reconnect_timer_armed());
+    event(ESP_A2D_CONNECTION_STATE_CONNECTED, s_headset);
+    assert_nothing_more_happens(1U);
+}
+
+void test_boot_connect_is_refused_while_connected_or_busy(void)
+{
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+                      bt_connection_manager_connect_with_retries(NULL));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+                      bt_connection_manager_connect_with_retries("nonsense"));
+
+    event(ESP_A2D_CONNECTION_STATE_CONNECTED, s_headset);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
+                      bt_connection_manager_connect_with_retries(OTHER_MAC));
+    event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, s_headset);   /* round runs */
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
+                      bt_connection_manager_connect_with_retries(OTHER_MAC));
+    TEST_ASSERT_EQUAL_STRING(
+        HEADSET_MAC, bt_connection_manager_get_last_connected_addr_for_test());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -531,5 +628,11 @@ int main(void)
     RUN_TEST(test_r6_a_connection_resets_the_round);
     RUN_TEST(test_r6_terminal_events_do_not_consume_the_budget_twice);
     RUN_TEST(test_r6_cancelling_a_waiting_attempt_consumes_nothing);
+    RUN_TEST(test_boot_connect_opens_at_once_and_retries_a_failed_open);
+    RUN_TEST(test_boot_connect_gives_up_after_five_opens);
+    RUN_TEST(test_boot_connect_is_cancelled_by_a_disconnect);
+    RUN_TEST(test_boot_connect_waits_for_a_connection_that_is_coming_in);
+    RUN_TEST(test_boot_connect_headset_connecting_in_during_the_wait_holds_the_page);
+    RUN_TEST(test_boot_connect_is_refused_while_connected_or_busy);
     return UNITY_END();
 }

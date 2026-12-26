@@ -268,6 +268,12 @@ bt_err_t bt_unpair(const char* mac);
  */
 void bt_connection_manager_clear_reconnect_target(void);
 
+/* Connect to a known headset with the retries a lost headset gets: up to
+ * five opens, the first at once and with the full page timeout. Used for
+ * the auto-connect at boot. ESP_ERR_INVALID_STATE if a connection is up or a
+ * round is already running; an explicit disconnect cancels it. */
+esp_err_t bt_connection_manager_connect_with_retries(const char *mac);
+
 /* Tell the connection manager that a device has connected at the link level
  * (ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT, success). If it is not the headset a
  * reconnect round is trying to reach, the round is abandoned and its
