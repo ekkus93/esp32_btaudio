@@ -44,7 +44,18 @@ esp_err_t record_rejected_bound_event(uint32_t generation,
 #ifdef UNIT_TEST
     s_test_last_stale_record_error = err;
 #endif
-    if (err != ESP_OK) {
+    if (err == ESP_ERR_INVALID_STATE) {
+        /* The event does not belong to the current session, typically a
+         * different peer's (the board's own abandoned reconnect attempt to
+         * the previous headset, during a switch). The duplex state counted
+         * it as a wrong-peer or stale-generation event while refusing it, so
+         * nothing was lost and this is not an error. */
+        ESP_LOGD(TAG,
+                 "A2DP rejected event not attributed to the session: peer=%s generation=%u reason=%s",
+                 event_peer,
+                 (unsigned)generation,
+                 reason != NULL ? reason : "UNKNOWN");
+    } else if (err != ESP_OK) {
         ESP_LOGE(TAG,
                  "A2DP stale-operation telemetry failed: peer=%s generation=%u reason=%s error=%s",
                  event_peer,

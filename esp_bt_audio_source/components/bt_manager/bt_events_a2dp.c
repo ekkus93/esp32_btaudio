@@ -120,6 +120,16 @@ static void apply_audio_policy(a2dp_bound_audio_event_t *bound)
 void bt_events_handle_a2dp_connection(const esp_a2d_cb_param_t *param) {
     a2dp_bound_profile_event_t bound;
     esp_err_t identity_err = prepare_connection_event(param, &bound);
+    if (identity_err == ESP_ERR_INVALID_STATE) {
+        /* An event for a link other than the bound one: another peer, or an
+         * old handle of the same peer. It is counted in the binding's
+         * rejection counters and is routine during a headset switch, when
+         * the board's own reconnect attempt to the previous headset ends. */
+        ESP_LOGI(TAG, "A2DP connection event ignored (not the bound link): peer=%s state=%d handle=%u",
+                 bound.peer_mac, (int)param->conn_stat.state,
+                 (unsigned)param->conn_stat.conn_hdl);
+        return;
+    }
     if (identity_err != ESP_OK) {
         report_policy_result("A2DP connection identity", identity_err);
         return;

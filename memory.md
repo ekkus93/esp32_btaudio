@@ -419,3 +419,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - If it recurs: save the serial log first, and note the order of `HFP CONNECT` and the A2DP connection.
 - Rig side effect: the user asked whether audio on arisu had been killed. During this work arisu's adapter was powered off/on repeatedly (`bluetoothctl power off`), `pkill paplay` was run there (stops every paplay of the user, not only the test one), a test tone was played into the board's bluez sink and the board's card profile was changed. Do not power arisu's adapter down or use pkill there; to move the board away from arisu use the board (`LAST_MAC clear` + reset) and kawa only, and stop test players by pid.
 - Rig restored: board on kawa (committed build b24188c3), both adapters on, Echo connected.
+
+## 2026-12-26T02:45:26Z - Claude Fable 5.2 - Quieted the two error lines logged during a headset switch
+
+- Both came from events of the board's own abandoned reconnect attempt to the previous headset, which the A2DP binding correctly rejects as a wrong peer:
+  - "A2DP stale-operation telemetry failed ... PROFILE_WRONG_PEER error=ESP_ERR_INVALID_STATE" (`record_rejected_bound_event`, bt_events_a2dp_binding.c): ESP_ERR_INVALID_STATE from `bt_duplex_record_stale_operation_event` means the event is not the session's; the duplex state has already counted it as wrong-peer/stale. Now ESP_LOGD. Other errors (lock failures) stay ESP_LOGE. Return value unchanged.
+  - "A2DP connection identity policy update failed: ESP_ERR_INVALID_STATE" (`bt_events_handle_a2dp_connection`, bt_events_a2dp.c): now ESP_LOGI "A2DP connection event ignored (not the bound link): peer=... state=... handle=...". Other identity errors still go through `report_policy_result`. Counters untouched.
+- Host tests 103/103 ctest targets pass; device build clean, sdkconfig unchanged. Hardware: kawa -> arisu switch logged no `BT_EVT_A2DP` error line; the new info line appeared once for kawa's event.
+- arisu was touched with one `bluetoothctl connect` only; a board reset did not move it back (arisu's BlueZ reconnects after a link loss); the board's own `DISCONNECT`, then `LAST_MAC clear` and `CONNECT <kawa>` did, with no reset and nothing run on arisu.
