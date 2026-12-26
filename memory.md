@@ -591,3 +591,12 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - ctest 108/108; duplex state, duplex policy and binding-lifecycle sanitizer scripts pass; device and Unity builds clean, sdkconfig unchanged.
 - Hardware: after DISCONNECT the status reads A2DP_PROFILE=DISCONNECTED, A2DP_AUDIO=STOPPED; CONNECT afterwards streamed again. HFP was not connected in that run (kawa did not open it); the case with HFP connected is covered by the host test only on the new build.
 - Rig: board on this build, streaming to kawa; Echo connected to kawa.
+
+## 2026-12-26T12:22:39Z - Claude Fable 5.2 - Call test with kawa as ACL central (board peripheral)
+
+- Setup: build eb44acf2, kawa marked as not answering the role request, so the board stayed ACL peripheral (confirmed on kawa: `hcitool con` shows kawa CENTRAL on the ACL). Echo connected to kawa. mSBC calls, about 12 minutes in total.
+- Uplink (kawa to board), 20 s windows from HFP STATS: 26 windows, 0.2% to 4.3% of packets bad; most between 0.5% and 1.4%, four windows at 4.0-4.3% (about one packet every 174 ms). Lifetime over the calls: 1,352 of 105,513 (1.3%), 1,341 concealed. HEALTH stayed OK, no over-budget callbacks, no link loss. Blocking the Echo during a call made no clear difference (0.8-1.4% without it, 0.6-2.4% with it).
+- Downlink (board to kawa): all frames sent full, no underrun alert. A 7 s recording of the beep on kawa: 260.3 Hz, two gaps (40 ms and 30 ms), 1.0% of 10 ms frames quiet.
+- The earlier "under 10% arrived as peripheral" result did not recur. The cause of the 4% periods was not found.
+- Found, not role related: one call takes MEM LARGEST from 21,504 to 12,800 bytes and it stays there after the call and after a disconnect (free DRAM recovers to about 27 KB). `bt_start_audio` needs a 16 KiB largest block, so music does not restart after a call: auto-start returns ESP_ERR_NO_MEM, and A2DP stayed REMOTE_SUSPENDED/STOPPED until a RESET. A manual `START` once answered "skipping start due to low memory" and once `OK|START|STARTED` with nothing started (the known open item). What keeps the block split was not looked into.
+- Rig: board reset, mode DISABLED, streaming to kawa; Echo connected to kawa.
