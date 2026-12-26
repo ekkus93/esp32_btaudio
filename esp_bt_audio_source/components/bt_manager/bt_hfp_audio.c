@@ -660,7 +660,8 @@ static void production_incoming_callback(esp_hf_sync_conn_hdl_t sync_conn_hdl,
     bt_hfp_downlink_note_incoming(
         sync_conn_hdl,
         (uint16_t)atomic_load_explicit(&s_audio.preferred_frame_size,
-                                       memory_order_relaxed));
+                                       memory_order_relaxed),
+        audio_buf != NULL ? audio_buf->data_len : 0U);
     if (!callback_try_enter()) {
         if (audio_buf != NULL) {
             /* Required by the ESP-IDF HCI callback ownership contract even

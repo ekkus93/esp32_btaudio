@@ -44,9 +44,12 @@ void bt_hfp_downlink_set_enabled(bool enabled, uint32_t generation,
                                  uint32_t codec_rate_hz);
 
 /* Called from the HFP incoming audio callback for every SCO frame, good or
- * bad. Nonblocking: stores two integers and notifies the sender task. */
+ * bad. Nonblocking: stores a few integers and notifies the sender task.
+ * incoming_frame_bytes is the length of the frame that arrived, 0 if it had
+ * no data; on a link without a preferred size it sets the size we send. */
 void bt_hfp_downlink_note_incoming(uint16_t sync_conn_handle,
-                                   uint16_t preferred_frame_size);
+                                   uint16_t preferred_frame_size,
+                                   uint16_t incoming_frame_bytes);
 
 esp_err_t bt_hfp_downlink_get_stats(bt_hfp_downlink_stats_t *out);
 
@@ -70,10 +73,12 @@ static inline void bt_hfp_downlink_set_enabled(bool enabled,
 }
 
 static inline void bt_hfp_downlink_note_incoming(uint16_t sync_conn_handle,
-                                                 uint16_t preferred_frame_size)
+                                                 uint16_t preferred_frame_size,
+                                                 uint16_t incoming_frame_bytes)
 {
     (void)sync_conn_handle;
     (void)preferred_frame_size;
+    (void)incoming_frame_bytes;
 }
 
 static inline esp_err_t bt_hfp_downlink_get_stats(bt_hfp_downlink_stats_t *out)

@@ -1,4 +1,5 @@
 #include "bt_hfp_downlink.h"
+#include "bt_hfp_sco_raw.h"
 
 #include <stdatomic.h>
 #include <string.h>
@@ -18,6 +19,9 @@
 /* Above the audio engine so a 7.5 ms SCO frame is not held up by it; the work
  * per tick is short and bounded. */
 #define DL_TASK_PRIORITY 12U
+/* Sender wakes without a usable frame size before the call is reported as
+ * having no downlink (about a quarter of a second). */
+#define DL_NO_FRAME_SIZE_REPORT_TICKS 64U
 /* Health text for a call whose link cannot carry our audio. */
 #define DL_NO_FRAME_SIZE_TEXT "HFP downlink unavailable: no SCO transmit frame size"
 /* Health text that marks a DEGRADED state as ours to clear. */
@@ -29,6 +33,8 @@ typedef struct {
     atomic_uint generation;
     atomic_uint sync_conn_handle;
     atomic_uint preferred_frame_size;
+    /* Length of the last incoming SCO frame that carried data. */
+    atomic_uint incoming_frame_bytes;
     /* HFP PCM rate of the running session: 8000 (CVSD) or 16000 (mSBC). */
     atomic_uint codec_rate_hz;
     /* Set when a session ends so the sender task clears an alert it raised;
@@ -39,6 +45,11 @@ typedef struct {
     /* Generation already reported as having no transmit frame size; sender
      * task only. */
     uint32_t no_frame_size_generation;
+    /* Sender wakes of no_frame_size_pending_generation that had no size. */
+    uint32_t no_frame_size_pending_generation;
+    uint32_t no_frame_size_ticks;
+    /* Generation already logged as using the raw send; sender task only. */
+    uint32_t raw_generation;
     /* Written by the sender task (start_failures by the policy caller), read
      * by get_stats. */
     atomic_uint_least64_t ticks;
@@ -67,11 +78,30 @@ static void bump(atomic_uint_least64_t *counter, uint64_t amount)
  * CVSD send path, bta_ag_sco_data_send_cvsd(), cuts our buffer into chunks
  * of that length in a loop that then never ends: it floods the controller
  * with empty SCO packets until the interrupt watchdog resets the chip
- * (ESP-IDF v6.1). So with no size there is no safe send at all, whatever
- * length we pick. */
+ * (ESP-IDF v6.1). So with no size there is no safe send through the
+ * hands-free API at all, whatever length we pick; see raw_cvsd_frame_bytes_now()
+ * for what is done instead. */
 static size_t cvsd_frame_bytes_now(void)
 {
     const size_t bytes = atomic_load_explicit(&s_ctx.preferred_frame_size,
+                                              memory_order_relaxed);
+    if (bytes == 0U || bytes > HFP_DOWNLINK_MAX_FRAME_BYTES ||
+        (bytes % sizeof(int16_t)) != 0U) {
+        return 0U;
+    }
+    return bytes;
+}
+
+/* Frame size for a link the stack gave no size for, sent with
+ * bt_hfp_sco_raw_send(), or 0 when that is not possible either.
+ *
+ * SCO is symmetric, so what the peer's frames look like when they reach us
+ * is what ours must look like: on an HV3 link frames arrive as 60 bytes (30
+ * samples, 3.75 ms), one per sender wake. */
+static size_t raw_cvsd_frame_bytes_now(void)
+{
+    if (!bt_hfp_sco_raw_available()) return 0U;
+    const size_t bytes = atomic_load_explicit(&s_ctx.incoming_frame_bytes,
                                               memory_order_relaxed);
     if (bytes == 0U || bytes > HFP_DOWNLINK_MAX_FRAME_BYTES ||
         (bytes % sizeof(int16_t)) != 0U) {
@@ -85,6 +115,13 @@ static size_t cvsd_frame_bytes_now(void)
 static void report_no_frame_size(uint32_t generation)
 {
     if (s_ctx.no_frame_size_generation == generation) return;
+    /* The first frames of a call can arrive empty, before any length is
+     * known; that is not yet a link we cannot send on. */
+    if (s_ctx.no_frame_size_pending_generation != generation) {
+        s_ctx.no_frame_size_pending_generation = generation;
+        s_ctx.no_frame_size_ticks = 0U;
+    }
+    if (++s_ctx.no_frame_size_ticks < DL_NO_FRAME_SIZE_REPORT_TICKS) return;
     s_ctx.no_frame_size_generation = generation;
     ESP_LOGW(DL_TAG, "no downlink for this call (gen %u): the SCO link "
              "reports no usable transmit frame size (%u); mic audio only",
@@ -187,8 +224,19 @@ static void send_one_frame_inner(uint32_t missed_slots,
     const bool msbc = atomic_load_explicit(&s_ctx.codec_rate_hz,
                                            memory_order_relaxed) ==
                       BT_HFP_MSBC_SAMPLE_RATE_HZ;
-    const size_t pcm_bytes = msbc
+    size_t pcm_bytes = msbc
         ? BT_HFP_MSBC_FRAME_SAMPLES * sizeof(int16_t) : cvsd_frame_bytes_now();
+    bool raw = false;
+    if (pcm_bytes == 0U && !msbc) {
+        pcm_bytes = raw_cvsd_frame_bytes_now();
+        raw = pcm_bytes != 0U;
+        if (raw && s_ctx.raw_generation != generation) {
+            s_ctx.raw_generation = generation;
+            ESP_LOGI(DL_TAG, "plain SCO link (gen %u): sending %u-byte frames "
+                     "directly, past the stack's packetiser",
+                     (unsigned)generation, (unsigned)pcm_bytes);
+        }
+    }
     if (pcm_bytes == 0U) {
         report_no_frame_size(generation);
         bump(&s_ctx.frame_failures, 1U);
@@ -219,7 +267,13 @@ static void send_one_frame_inner(uint32_t missed_slots,
     buffer->data_len = (uint16_t)frame_bytes;
     const uint16_t handle = (uint16_t)atomic_load_explicit(
         &s_ctx.sync_conn_handle, memory_order_relaxed);
-    if (esp_hf_ag_audio_data_send(handle, buffer) != ESP_OK) {
+    if (raw) {
+        /* Consumes the buffer either way. */
+        if (!bt_hfp_sco_raw_send(handle, buffer)) {
+            bump(&s_ctx.send_failures, 1U);
+            return;
+        }
+    } else if (esp_hf_ag_audio_data_send(handle, buffer) != ESP_OK) {
         /* On failure the buffer is still ours. */
         esp_hf_ag_audio_buff_free(buffer);
         bump(&s_ctx.send_failures, 1U);
@@ -305,6 +359,9 @@ void bt_hfp_downlink_set_enabled(bool enabled, uint32_t generation,
         ESP_LOGW(DL_TAG, "downlink start failed: %s", esp_err_to_name(err));
         return;
     }
+    /* The previous call's link says nothing about this one. */
+    atomic_store_explicit(&s_ctx.incoming_frame_bytes, 0U,
+                          memory_order_relaxed);
     atomic_store_explicit(&s_ctx.generation, generation, memory_order_release);
     atomic_store_explicit(&s_ctx.codec_rate_hz, codec_rate_hz,
                           memory_order_release);
@@ -315,13 +372,18 @@ void bt_hfp_downlink_set_enabled(bool enabled, uint32_t generation,
 }
 
 void bt_hfp_downlink_note_incoming(uint16_t sync_conn_handle,
-                                   uint16_t preferred_frame_size)
+                                   uint16_t preferred_frame_size,
+                                   uint16_t incoming_frame_bytes)
 {
     if (!atomic_load_explicit(&s_ctx.enabled, memory_order_relaxed)) return;
     atomic_store_explicit(&s_ctx.sync_conn_handle, sync_conn_handle,
                           memory_order_relaxed);
     atomic_store_explicit(&s_ctx.preferred_frame_size, preferred_frame_size,
                           memory_order_relaxed);
+    if (incoming_frame_bytes != 0U) {
+        atomic_store_explicit(&s_ctx.incoming_frame_bytes,
+                              incoming_frame_bytes, memory_order_relaxed);
+    }
     TaskHandle_t task = (TaskHandle_t)atomic_load_explicit(
         &s_ctx.task, memory_order_acquire);
     if (task != NULL) (void)xTaskNotifyGive(task);
@@ -345,8 +407,10 @@ esp_err_t bt_hfp_downlink_get_stats(bt_hfp_downlink_stats_t *out)
         atomic_load_explicit(&s_ctx.sent_bytes, memory_order_relaxed);
     out->alloc_failures =
         atomic_load_explicit(&s_ctx.alloc_failures, memory_order_relaxed);
+    /* Raw sends are refused later, on the Bluetooth host task. */
     out->send_failures =
-        atomic_load_explicit(&s_ctx.send_failures, memory_order_relaxed);
+        atomic_load_explicit(&s_ctx.send_failures, memory_order_relaxed) +
+        bt_hfp_sco_raw_failures();
     out->frame_failures =
         atomic_load_explicit(&s_ctx.frame_failures, memory_order_relaxed);
     out->start_failures =
