@@ -513,3 +513,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - New `test_mic_in.c`, built at 100 Hz and 1 kHz ticks, reader as a real pthread against a ms-taking driver mock (mock time 10x fast). Old argument: 100 Hz build fails ("Expected 200 Was 20"), 1 kHz passes.
 - Host stub `mocks/stubs/driver/i2s_std.h` gained the mono RX bits mic_in needs and `i2s_channel_read`.
 - Strict S3 suite 30/30 (also ASan, UBSan), S3 image builds. Not flashed. On hardware expect idle `read_timeouts` to grow about 5/s instead of 50/s.
+
+## 2026-12-26T07:54:22Z - Claude Fable 5.2 - PR #5 review fixes: software verification at 263541e6
+
+- All seven review items (R1-R7) are fixed and committed locally: 791e8da1 (R1), 12a4061f (R2), e5482add (R3+R6), 0ed19d69 (R4), a8531c8b (R5), 263541e6 (R7). Nothing pushed yet.
+- Checklist software block run on a fresh local clone at 263541e6: BT host 107/107, strict S3 30/30, 17/17 sanitizer scripts, Unity + production BT + S3 images build, production sdkconfig unchanged.
+- Still open in `docs/PR5_DUPLEX_REVIEW_FIXES_TODO.md`: CI confirmation (needs a push) and all five hardware checks (need flashing; R2 needs a physical headset).
+- The Unity image build rewrites tracked `test/test_bluetooth/sdkconfig` (stale, from an older IDF); always `git checkout` it after building in-tree.
