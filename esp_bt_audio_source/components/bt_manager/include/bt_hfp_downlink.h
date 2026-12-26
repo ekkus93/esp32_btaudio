@@ -40,6 +40,14 @@ typedef struct {
 /* The sender needs the real stack; everything else gets no-op stubs. */
 #if BT_MANAGER_REAL_STACK
 
+/* Create the sender task and its lock ahead of the first call. They live
+ * until reboot either way; made at the first call they land in the middle of
+ * the heap's one big free block (the 4 KiB stack cut 25.7 KiB down to 12 to
+ * 15 KiB, measured on a WROOM-32), made at boot they sit below everything
+ * the Bluetooth stack allocates later. The task sleeps until a call's audio
+ * wakes it. Safe to call again. On failure the first call tries once more. */
+esp_err_t bt_hfp_downlink_prepare(void);
+
 /* Start or stop the downlink for the session identified by generation.
  * codec_rate_hz is the HFP PCM rate (8000 for CVSD). Idempotent. */
 void bt_hfp_downlink_set_enabled(bool enabled, uint32_t generation,
@@ -64,6 +72,11 @@ bool bt_hfp_downlink_is_running(void);
 esp_err_t bt_hfp_downlink_a2dp_media(bool start);
 
 #else
+
+static inline esp_err_t bt_hfp_downlink_prepare(void)
+{
+    return ESP_OK;
+}
 
 static inline void bt_hfp_downlink_set_enabled(bool enabled,
                                                uint32_t generation,

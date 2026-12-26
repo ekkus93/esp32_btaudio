@@ -619,3 +619,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Not changed. Options: create the task and mutex at boot, before the heap is carved up (same permanent cost, no split), or delete the task when the call ends (gives the 4.4 KiB back to music).
 - Seen once at boot and not looked into (log kept only in the session scratch area): 3.6 s after connecting to kawa, right after an accepted role switch, the stack reported a failed connection (status 0x04, handle 0xfff) for the address it was already linked to and closed A2DP and HFP. kawa kept its side of the link, so all five reconnect pages failed until kawa was told to disconnect.
 - Rig: board back on f97ceecb, mode DISABLED, streaming to kawa; Echo connected.
+
+## 2026-12-26T13:00:01Z - Claude Fable 5.2 - HFP downlink task created at boot
+
+- `bt_hfp_downlink_prepare()` (new, `bt_hfp_downlink.c`) creates the sender task and its lock; `bt_manager_init` calls it right after the duplex state init, before the controller and Bluedroid are initialised. Failure is logged and not fatal: the first call still tries. Stub returns ESP_OK in builds without the real stack.
+- ctest 108/108, device and Unity builds clean, sdkconfig unchanged. No host test: device-only code.
+- Hardware, three HFP_FULL calls with kawa: largest free block while streaming 16,384 bytes before the first call and after each call (was 12.3-14.8 KiB after a call). Stream stopped after the calls: DRAM 33,080, LARGEST 16,384 (before this change 31,840 / 14,336). Downlink sent full frames in every call, no underrun alert, task min free stack 2,692. Music resumed after each call.
+- MIN_FREE read 3,748 on the first boot before any call: the known dip when the role switch lands on a running stream (feed held at 8,152 0.8 s after the request). Two further boots: 14,576 and 11,904.
+- Rig: board on this build, mode DISABLED, streaming to kawa; Echo connected.

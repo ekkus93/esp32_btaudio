@@ -1,3 +1,4 @@
+#include "bt_hfp_downlink.h"
 #include "bt_manager.h"
 #include "bt_manager_internal.h"
 #include "platform_memory.h"
@@ -315,6 +316,13 @@ MAYBE_WEAK bt_err_t bt_manager_init(const bt_manager_init_t* config) {
         goto fail;
     }
     duplex_state_initialized = true;
+
+    /* Before the controller and Bluedroid take their memory: see
+     * bt_hfp_downlink_prepare(). Not fatal; the first call tries again. */
+    ret = bt_hfp_downlink_prepare();
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "HFP downlink task not created at boot: %s", esp_err_to_name(ret));
+    }
 
     // Initialize Bluetooth controller
     esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();

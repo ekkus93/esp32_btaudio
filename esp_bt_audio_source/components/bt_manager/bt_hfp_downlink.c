@@ -292,6 +292,11 @@ static bool ensure_task(void)
     return true;
 }
 
+esp_err_t bt_hfp_downlink_prepare(void)
+{
+    return ensure_task() ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
 void bt_hfp_downlink_set_enabled(bool enabled, uint32_t generation,
                                  uint32_t codec_rate_hz)
 {
