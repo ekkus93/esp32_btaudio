@@ -657,3 +657,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Not tested: a call (HFP) with this build, any real headset. ctest 109/109, device + Unity builds clean, sdkconfig unchanged.
 - The user asked whether their "LG 1117" headset is visible: a 12 s scan from kawa showed no LG/HBS/Tone device; not in kawa's or the board's paired list.
 - Rig: board on this build streaming to kawa, HFP mode DISABLED, LAST_MAC was cleared once for a test and is set again by the later connects (boot auto-connect works).
+
+## 2026-12-26T19:17:24Z - Claude Fable 5.2 - First try with the LG HBS750 headset: paired, A2DP open refused
+
+- Headset: LG HBS750, `00:18:6B:76:D7:1C` (the user first called it "LG 1117"; it may also be paired to their Samsung A54). Found by kawa and by the board's `SCAN` once it was in pairing mode.
+- Board paired with it (`EVENT|PAIR|SUCCESS`), but every `CONNECT` ended the same way, 4 times: ACL up (hdl 0x81), `BTA_AV_OPEN_EVT::FAILED status: 3` (stream connection failed) 250 to 300 ms later, headset drops the link 2 s after that (rsn 0x13). Same result on the previous build (532911c3 files flashed temporarily, then restored), so the central-role change is not the cause. Cause not found. Afterwards the headset was no longer discoverable.
+- Seen before the headset attempts, with only the kawa link up (board central, link in sniff): `Conn Limit Exceeded` (0x09) for remote name requests during `SCAN` and for Create_Connection to the headset, until the kawa ACL went 70 s after `DISCONNECT`. `DISCONNECT` closes A2DP but kawa keeps the ACL. Controller limit is 2 ACLs. Not checked whether this also happened before the central-role change.
+- Rig: board on d1d32862 build, not connected, `LAST_MAC` cleared (no auto-connect at boot until the next successful connect), board no longer connected to kawa. Log copy: scratchpad `serial_lg_hbs750.log`.
