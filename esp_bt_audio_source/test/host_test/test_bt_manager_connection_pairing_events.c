@@ -5,6 +5,7 @@
 #include "bt_connection.h"
 #include "bt_events_gap.h"
 #include "bt_events_a2dp.h"
+#include "bt_duplex_policy.h"
 #include "bt_events_avrc.h"
 #include "mock_a2dp.h"
 #include "mock_avrc.h"
@@ -487,6 +488,52 @@ void test_unconfirmed_callback_shutdown_preserves_binding_and_quarantines(void)
     bt_manager_test_deinit_mutex();
 }
 
+/* PR #5 R2: the stack's answers to A2DP start/suspend reach the playback
+ * handoff; answers to other media commands do not. */
+unsigned bt_manager_test_get_hfp_media_ack_calls(void);
+int bt_manager_test_get_last_hfp_media_ack_cmd(void);
+bool bt_manager_test_get_last_hfp_media_ack_accepted(void);
+
+static void send_media_ack(esp_a2d_media_ctrl_t cmd,
+                           esp_a2d_media_ctrl_ack_t status)
+{
+    esp_a2d_cb_param_t param = {0};
+    param.media_ctrl_stat.cmd = cmd;
+    param.media_ctrl_stat.status = status;
+    bt_events_a2dp_callback(ESP_A2D_MEDIA_CTRL_ACK_EVT, &param);
+}
+
+void test_a2dp_media_acks_are_routed_to_the_playback_handoff(void)
+{
+    const unsigned before = bt_manager_test_get_hfp_media_ack_calls();
+
+    send_media_ack(ESP_A2D_MEDIA_CTRL_CHECK_SRC_RDY,
+                   ESP_A2D_MEDIA_CTRL_ACK_FAILURE);
+    send_media_ack(ESP_A2D_MEDIA_CTRL_STOP, ESP_A2D_MEDIA_CTRL_ACK_SUCCESS);
+    bt_events_a2dp_callback(ESP_A2D_MEDIA_CTRL_ACK_EVT, NULL);
+    TEST_ASSERT_EQUAL_UINT(before, bt_manager_test_get_hfp_media_ack_calls());
+
+    send_media_ack(ESP_A2D_MEDIA_CTRL_SUSPEND, ESP_A2D_MEDIA_CTRL_ACK_SUCCESS);
+    TEST_ASSERT_EQUAL_UINT(before + 1U,
+                           bt_manager_test_get_hfp_media_ack_calls());
+    TEST_ASSERT_EQUAL(BT_A2DP_MEDIA_CMD_SUSPEND,
+                      bt_manager_test_get_last_hfp_media_ack_cmd());
+    TEST_ASSERT_TRUE(bt_manager_test_get_last_hfp_media_ack_accepted());
+
+    send_media_ack(ESP_A2D_MEDIA_CTRL_START, ESP_A2D_MEDIA_CTRL_ACK_FAILURE);
+    TEST_ASSERT_EQUAL(BT_A2DP_MEDIA_CMD_START,
+                      bt_manager_test_get_last_hfp_media_ack_cmd());
+    TEST_ASSERT_FALSE(bt_manager_test_get_last_hfp_media_ack_accepted());
+
+    /* Busy means the command was not taken. */
+    send_media_ack(ESP_A2D_MEDIA_CTRL_SUSPEND, ESP_A2D_MEDIA_CTRL_ACK_BUSY);
+    TEST_ASSERT_EQUAL(BT_A2DP_MEDIA_CMD_SUSPEND,
+                      bt_manager_test_get_last_hfp_media_ack_cmd());
+    TEST_ASSERT_FALSE(bt_manager_test_get_last_hfp_media_ack_accepted());
+    TEST_ASSERT_EQUAL_UINT(before + 3U,
+                           bt_manager_test_get_hfp_media_ack_calls());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -513,6 +560,7 @@ int main(void)
     RUN_TEST(test_a2dp_unbound_started_is_rejected_without_state_mutation);
     RUN_TEST(test_a2dp_stale_terminal_from_prior_session_cannot_change_new_session);
     RUN_TEST(test_clean_manager_deinit_init_cycle_starts_with_empty_binding);
+    RUN_TEST(test_a2dp_media_acks_are_routed_to_the_playback_handoff);
 
     /* Quarantine is intentionally irreversible until reboot. Keep this last. */
     RUN_TEST(test_unconfirmed_callback_shutdown_preserves_binding_and_quarantines);

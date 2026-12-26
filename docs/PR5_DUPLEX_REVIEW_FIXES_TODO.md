@@ -22,11 +22,13 @@ Evidence (local, ESP-IDF 6.1): before the change a clean `idf.py -B <scratch> bu
 
 [Handoff rules](PR5_DUPLEX_REVIEW_FIXES_SPEC.md#r2)
 
-- [ ] Extend `test_bt_duplex_policy.c` with a media-control spy that records START and SUSPEND requests and can inject immediate errors and delayed acknowledgements.
-- [ ] Reproduce STARTED → HFP_FULL → suspend requested → SCO disconnected → SUSPEND received. Assert exactly one restart, issued after SUSPEND.
-- [ ] In `bt_hfp_manager_fd16.c`, track outstanding requests and the obligation to restart the locally suspended stream. Keep it until completion, cancellation or loss of the relevant binding.
-- [ ] Route media-control acknowledgements through `bt_events_a2dp.c`. Handle rejected requests, failed acknowledgements and missing completion without wedging the cached policy or repeatedly submitting commands.
-- [ ] Cover suspend before SCO disconnect, mode change while pending, duplicate events, independent pause, peer replacement and failed START. Assert single-reader ownership and no restart for the wrong stream.
+- [x] Extend `test_bt_duplex_policy.c` with a media-control spy that records START and SUSPEND requests and can inject immediate errors and delayed acknowledgements.
+- [x] Reproduce STARTED → HFP_FULL → suspend requested → SCO disconnected → SUSPEND received. Assert exactly one restart, issued after SUSPEND.
+- [x] In `bt_hfp_manager_fd16.c`, track outstanding requests and the obligation to restart the locally suspended stream. Keep it until completion, cancellation or loss of the relevant binding.
+- [x] Route media-control acknowledgements through `bt_events_a2dp.c`. Handle rejected requests, failed acknowledgements and missing completion without wedging the cached policy or repeatedly submitting commands.
+- [x] Cover suspend before SCO disconnect, mode change while pending, duplicate events, independent pause, peer replacement and failed START. Assert single-reader ownership and no restart for the wrong stream.
+
+Evidence (host only; hardware check still open below): the handoff in `bt_hfp_manager_fd16.c` is now a four-state record of what is owed to the stream (idle, suspend sent, suspended by us, start sent) that survives SCO teardown and is dropped when the A2DP binding or the session ends. It runs on every policy evaluation, before the unchanged-input shortcut. `ESP_A2D_MEDIA_CTRL_ACK_EVT` is routed from `bt_events_a2dp.c`; a failed or busy answer releases the one outstanding request. Each obligation gets at most 3 requests, failures are counted in `a2dp_handoff_failures_lifetime` and logged, and the HFP reader stays off while A2DP streams or a start is on its way. 14 new cases in `test_bt_duplex_policy.c` (28 total) and one routing case in `test_bt_manager_connection_pairing_events.c`. Run against the old logic, `test_handoff_short_call_restarts_after_the_late_suspend` fails with requests `P` instead of `PS` (suspend, no restart). Host suite 103/103, sanitizer scripts pass, production and Unity images build, `sdkconfig` unchanged. Limit: a retry is triggered by the next event or answer, there is no timer; an accepted start that never produces a STARTED event waits until the binding ends.
 
 ## R3 — Cancel deferred work on disconnect · High
 

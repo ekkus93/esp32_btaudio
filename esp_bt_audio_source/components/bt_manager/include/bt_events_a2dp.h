@@ -61,6 +61,9 @@ void bt_events_handle_a2dp_connection(const esp_a2d_cb_param_t *param);
  */
 void bt_events_handle_a2dp_audio(const esp_a2d_cb_param_t *param);
 
+/* The stack's answer to an A2DP media command (start, suspend). */
+void bt_events_handle_a2dp_media_ack(const esp_a2d_cb_param_t *param);
+
 /**
  * @brief Clear the complete A2DP profile-binding state under the manager mutex
  *

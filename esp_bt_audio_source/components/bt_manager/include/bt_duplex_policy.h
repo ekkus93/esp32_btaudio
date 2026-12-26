@@ -81,6 +81,9 @@ typedef struct {
     uint64_t effective_mode_changes_lifetime;
     uint64_t incompatibilities_lifetime;
     uint64_t a2dp_interruptions_lifetime;
+    /* A2DP suspend or start requests made for a call that the stack refused
+     * or failed. */
+    uint64_t a2dp_handoff_failures_lifetime;
 } bt_duplex_policy_snapshot_t;
 
 /* Pure and allocation-free. The result always names exactly one downlink
@@ -129,8 +132,31 @@ esp_err_t bt_manager_hfp_handle_a2dp_audio_event(
     uint32_t expected_generation,
     const char *peer_mac,
     bt_a2dp_audio_state_t state);
+/* The A2DP media commands the playback handoff cares about. */
+typedef enum {
+    BT_A2DP_MEDIA_CMD_OTHER = 0,
+    BT_A2DP_MEDIA_CMD_START,
+    BT_A2DP_MEDIA_CMD_SUSPEND,
+} bt_a2dp_media_cmd_t;
+
+/* The stack's answer to an A2DP media command. It names the command and the
+ * outcome, not the peer or the request, so it is matched against the one
+ * request the handoff has outstanding; anything else is ignored. A failed
+ * answer releases that request (see the handoff notes in
+ * bt_hfp_manager_fd16.c). */
+esp_err_t bt_manager_hfp_handle_a2dp_media_ack(bt_a2dp_media_cmd_t cmd,
+                                               bool accepted);
 esp_err_t bt_manager_hfp_get_policy_snapshot(
     bt_duplex_policy_snapshot_t *out);
+
+#ifdef UNIT_TEST
+/* Replace the function that submits A2DP start (true) / suspend (false);
+ * NULL restores the real one. */
+void bt_manager_hfp_policy_set_media_request_for_test(
+    esp_err_t (*request)(bool start));
+/* Whether the HFP reader of the playback ring was last told to run. */
+bool bt_manager_hfp_policy_reader_running_for_test(void);
+#endif
 
 /* Internal helpers. Caller must hold bt_ctx. */
 bt_duplex_mode_t bt_manager_hfp_configured_mode_locked(void);

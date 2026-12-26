@@ -62,6 +62,9 @@ void bt_manager_test_set_hfp_policy_results(esp_err_t profile_result,
 void bt_manager_test_set_hfp_profile_created_generation(uint32_t generation);
 unsigned bt_manager_test_get_hfp_profile_calls(void);
 unsigned bt_manager_test_get_hfp_audio_policy_calls(void);
+unsigned bt_manager_test_get_hfp_media_ack_calls(void);
+int bt_manager_test_get_last_hfp_media_ack_cmd(void);
+bool bt_manager_test_get_last_hfp_media_ack_accepted(void);
 uint32_t bt_manager_test_get_last_hfp_profile_generation(void);
 uint32_t bt_manager_test_get_last_hfp_audio_generation(void);
 unsigned bt_manager_test_get_stale_operation_records(void);

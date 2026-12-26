@@ -86,6 +86,12 @@ typedef enum {
     ESP_A2D_MEDIA_CTRL_SUSPEND,
 } esp_a2d_media_ctrl_t;
 
+typedef enum {
+    ESP_A2D_MEDIA_CTRL_ACK_SUCCESS = 0,
+    ESP_A2D_MEDIA_CTRL_ACK_FAILURE,
+    ESP_A2D_MEDIA_CTRL_ACK_BUSY,
+} esp_a2d_media_ctrl_ack_t;
+
 // Bluetooth device address
 typedef uint8_t esp_bd_addr_t[ESP_BD_ADDR_LEN];
 typedef uint16_t esp_a2d_conn_hdl_t;
@@ -93,6 +99,7 @@ typedef uint16_t esp_a2d_conn_hdl_t;
 typedef enum {
     ESP_A2D_CONNECTION_STATE_EVT = 0,
     ESP_A2D_AUDIO_STATE_EVT,
+    ESP_A2D_MEDIA_CTRL_ACK_EVT,
 } esp_a2d_cb_event_t;
 
 typedef struct {
@@ -112,6 +119,10 @@ typedef struct {
 typedef union esp_a2d_cb_param_t {
     esp_a2d_conn_stat_t conn_stat;
     esp_a2d_audio_stat_t audio_stat;
+    struct {
+        esp_a2d_media_ctrl_t cmd;
+        esp_a2d_media_ctrl_ack_t status;
+    } media_ctrl_stat;
 } esp_a2d_cb_param_t;
 
 #define ESP_A2D_HOST_STRUCT_DEFINED 1

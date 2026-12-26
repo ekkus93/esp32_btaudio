@@ -201,6 +201,32 @@ void bt_events_handle_a2dp_audio(const esp_a2d_cb_param_t *param) {
 }
 
 // A2DP callback for audio events
+void bt_events_handle_a2dp_media_ack(const esp_a2d_cb_param_t *param) {
+    if (param == NULL) {
+        return;
+    }
+    /* The playback handoff for a call waits on its own suspend and start
+     * requests (bt_hfp_manager_fd16.c). Readiness checks and stops are not
+     * part of it. */
+    bt_a2dp_media_cmd_t cmd = BT_A2DP_MEDIA_CMD_OTHER;
+    if (param->media_ctrl_stat.cmd == ESP_A2D_MEDIA_CTRL_START) {
+        cmd = BT_A2DP_MEDIA_CMD_START;
+    } else if (param->media_ctrl_stat.cmd == ESP_A2D_MEDIA_CTRL_SUSPEND) {
+        cmd = BT_A2DP_MEDIA_CMD_SUSPEND;
+    } else {
+        return;
+    }
+    const bool accepted =
+        param->media_ctrl_stat.status == ESP_A2D_MEDIA_CTRL_ACK_SUCCESS;
+    if (!accepted) {
+        ESP_LOGW(TAG, "A2DP %s was not accepted (status %d)",
+                 cmd == BT_A2DP_MEDIA_CMD_START ? "start" : "suspend",
+                 (int)param->media_ctrl_stat.status);
+    }
+    /* No session to apply it to is not an error here. */
+    (void)bt_manager_hfp_handle_a2dp_media_ack(cmd, accepted);
+}
+
 void bt_events_a2dp_callback(esp_a2d_cb_event_t event, esp_a2d_cb_param_t *param) {
     switch (event) {
         case ESP_A2D_CONNECTION_STATE_EVT:
@@ -208,6 +234,9 @@ void bt_events_a2dp_callback(esp_a2d_cb_event_t event, esp_a2d_cb_param_t *param
             break;
         case ESP_A2D_AUDIO_STATE_EVT:
             bt_events_handle_a2dp_audio(param);
+            break;
+        case ESP_A2D_MEDIA_CTRL_ACK_EVT:
+            bt_events_handle_a2dp_media_ack(param);
             break;
         default:
             break;

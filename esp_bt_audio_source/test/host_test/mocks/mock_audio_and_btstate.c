@@ -45,6 +45,10 @@ static uint32_t s_profile_created_generation;
 static unsigned s_hfp_status_calls;
 static unsigned s_hfp_profile_calls;
 static unsigned s_hfp_audio_calls;
+/* bt_manager_hfp_handle_a2dp_media_ack() mock state */
+static unsigned s_hfp_media_ack_calls;
+static bt_a2dp_media_cmd_t s_last_hfp_media_ack_cmd;
+static bool s_last_hfp_media_ack_accepted;
 static uint32_t s_last_hfp_profile_generation;
 static uint32_t s_last_hfp_audio_generation;
 static bt_a2dp_profile_state_t s_last_hfp_profile_state;
@@ -79,6 +83,7 @@ void bt_manager_test_reset_btstate_mock(void) {
     s_hfp_session_idle = false;
     s_hfp_release_calls = 0U;
     s_hfp_audio_calls = 0U;
+    s_hfp_media_ack_calls = 0U;
     s_last_hfp_profile_generation = 0U;
     s_last_hfp_audio_generation = 0U;
     s_last_hfp_profile_state = BT_A2DP_PROFILE_DISCONNECTED;
@@ -130,6 +135,26 @@ unsigned bt_manager_test_get_hfp_profile_calls(void) {
 
 unsigned bt_manager_test_get_hfp_audio_policy_calls(void) {
     return s_hfp_audio_calls;
+}
+
+unsigned bt_manager_test_get_hfp_media_ack_calls(void) {
+    return s_hfp_media_ack_calls;
+}
+
+int bt_manager_test_get_last_hfp_media_ack_cmd(void) {
+    return (int)s_last_hfp_media_ack_cmd;
+}
+
+bool bt_manager_test_get_last_hfp_media_ack_accepted(void) {
+    return s_last_hfp_media_ack_accepted;
+}
+
+__attribute__((weak)) esp_err_t bt_manager_hfp_handle_a2dp_media_ack(
+    bt_a2dp_media_cmd_t cmd, bool accepted) {
+    s_hfp_media_ack_calls++;
+    s_last_hfp_media_ack_cmd = cmd;
+    s_last_hfp_media_ack_accepted = accepted;
+    return ESP_OK;
 }
 
 uint32_t bt_manager_test_get_last_hfp_profile_generation(void) {

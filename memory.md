@@ -473,3 +473,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - R1: `test/test_bluetooth` is a chip build with the mock stack (`CONFIG_APP_NO_BLOBS=y`), so `#ifdef ESP_PLATFORM` wrongly selected real-Bluedroid code. New `components/bt_manager/include/bt_real_stack.h` (`BT_MANAGER_REAL_STACK`) now gates the mSBC codec, downlink sender, raw SCO send, link-role calls and the accept-role wrapper. Mocks for the two ACL notification functions added to `bt_manager_api_mock.c`.
 - `ci-device-build.yml` builds the Unity image (compile only) and checks four real-stack symbols in the production map.
 - Verified locally: Unity image builds, production build clean with sdkconfig unchanged, host ctest 103/103. Building the Unity image rewrites its tracked `test/test_bluetooth/sdkconfig` (stale); restored each time.
+
+## 2026-12-26T07:14:10Z - Claude Fable 5.2 - PR #5 review fixes: R2 (A2DP restarts after a short call)
+
+- Bug: `bt_hfp_manager_fd16.c` dropped the pending A2DP restart when SCO closed while A2DP still reported streaming; the suspend that landed afterwards left playback paused for good.
+- Fix: the handoff is now explicit state (idle / suspend sent / suspended by us / start sent), kept until settled or until the A2DP binding or session ends, and stepped on every policy evaluation. `ESP_A2D_MEDIA_CTRL_ACK_EVT` is handled in `bt_events_a2dp.c` and routed to `bt_manager_hfp_handle_a2dp_media_ack()`; failed/busy answers release the request. At most 3 requests per obligation; failures counted in the policy snapshot (`a2dp_handoff_failures_lifetime`, not printed by any command yet).
+- A stream paused by the user or peer before the call is never started by us. The HFP reader does not run while a start is pending.
+- Tests: 14 handoff cases + 1 routing case; the short-call case fails on the old logic. Host 103/103, sanitizer scripts pass, production + Unity images build, sdkconfig unchanged. Not yet tried on hardware (needs a real headset).
