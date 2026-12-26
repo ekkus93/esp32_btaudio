@@ -4,6 +4,7 @@
 #include "esp_log.h"
 #include "bt_pairing_store.h"
 #include "bt_scan.h"
+#include "bt_manager.h"
 
 #define TAG "BT_EVT_GAP"
 
@@ -46,6 +47,18 @@ void bt_events_gap_callback(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *
             bt_pairing_handle_auth_complete(param->auth_cmpl.bda, param->auth_cmpl.stat);
             break;
         }
+
+        case ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT:
+            if (param->acl_conn_cmpl_stat.stat == ESP_BT_STATUS_SUCCESS) {
+                bt_connection_manager_note_acl_connected(
+                    param->acl_conn_cmpl_stat.bda);
+            }
+            break;
+
+        case ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT:
+            bt_connection_manager_note_acl_disconnected(
+                param->acl_disconn_cmpl_stat.bda);
+            break;
 
         default:
             break;

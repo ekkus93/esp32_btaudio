@@ -19,6 +19,12 @@
 #include "util_safe.h"
 #include "platform_timing.h"
 #include "nvs_storage.h"
+#if defined(ESP_PLATFORM) && !defined(UNIT_TEST)
+#include "esp_timer.h"
+#define BT_RECONNECT_DEFERRED 1
+#else
+#define BT_RECONNECT_DEFERRED 0
+#endif
 
 static const char *TAG = "BT_CONNECTION_MGR";
 
@@ -35,8 +41,21 @@ static esp_a2d_audio_state_t s_a2d_audio_state = ESP_A2D_AUDIO_STATE_STOPPED;
 
 /* Reconnection parameters */
 #define BT_RECONNECT_MAX_ATTEMPTS 5
-#define BT_RECONNECT_DELAY_MS 2000
+/* Pause between attempts. While an attempt is paging (about 5 s) the board
+ * hardly hears anyone else, so the pause is also the window in which a
+ * different headset can get its link in; that takes up to two page-scan
+ * intervals (2.56 s), so 2 s was too short. */
+#define BT_RECONNECT_DELAY_MS 4000
 static uint8_t s_reconnect_attempts = 0;
+/* A device that connected at the link level while an attempt to the old
+ * headset was in flight: its own A2DP connection was turned away by the
+ * stack, so we connect to it once that attempt has ended. */
+static bool s_takeover_pending = false;
+static esp_bd_addr_t s_takeover_addr;
+static uint8_t s_attempts_before_takeover = 0;
+/* An outgoing reconnection is paging. The stack reports no CONNECTING state
+ * for it, so this is the only record that one is in flight. */
+static bool s_outgoing_attempt = false;
 static bool s_auto_reconnect = true;
 static uint32_t s_reconnect_delay_ms = BT_RECONNECT_DELAY_MS;
 static char s_last_connected_addr[(ESP_BD_ADDR_LEN*2)+6] = {0}; // XX:XX:XX:XX:XX:XX format
@@ -67,31 +86,131 @@ void bt_connection_manager_reset_state_for_test(void);
 /*
  * A2DP connection state callback
  */
+#if BT_RECONNECT_DEFERRED
+static esp_timer_handle_t s_reconnect_timer;
+
+/* While the board pages the old headset it cannot be reached by anyone
+ * else. Retries therefore page for 2.56 s, not the stack's 5.12 s: with the
+ * 4 s pause that leaves a listening gap in any 5 s stretch, which is how
+ * long a headset trying to connect to us keeps paging. Units of 0.625 ms. */
+#define BT_RECONNECT_PAGE_TIMEOUT 0x1000
+#define BT_DEFAULT_PAGE_TIMEOUT   0x2000
+static bool s_short_page_timeout;
+
+static void set_short_page_timeout(bool enable)
+{
+    if (enable == s_short_page_timeout) return;
+    if (esp_bt_gap_set_page_timeout(enable ? BT_RECONNECT_PAGE_TIMEOUT
+                                           : BT_DEFAULT_PAGE_TIMEOUT) == ESP_OK) {
+        s_short_page_timeout = enable;
+    }
+}
+
+/* esp_timer task. Only starts the connection; the stack's own CONNECTING and
+ * DISCONNECTED events then drive the state in the A2DP callback as usual. */
+static void reconnect_timer_fired(void *arg)
+{
+    (void)arg;
+    esp_bd_addr_t addr;
+    /* Anything that happened during the wait wins: another connection, an
+     * explicit disconnect, or the reconnect target being cleared. */
+    if (!s_auto_reconnect || s_last_connected_addr[0] == '\0' ||
+        s_a2d_conn_state != ESP_A2D_CONNECTION_STATE_DISCONNECTED ||
+        !util_parse_mac(s_last_connected_addr, addr)) {
+        return;
+    }
+    set_short_page_timeout(true);
+    if (initiate_connection(addr) == ESP_OK) {
+        s_outgoing_attempt = true;
+    } else {
+        ESP_LOGE(TAG, "Failed to initiate reconnection");
+    }
+}
+
+static void cancel_pending_reconnection(void)
+{
+    if (s_reconnect_timer != NULL) (void)esp_timer_stop(s_reconnect_timer);
+}
+
+/* Returns false if the wait could not be scheduled. */
+static bool schedule_reconnection(uint32_t delay_ms)
+{
+    if (s_reconnect_timer == NULL) {
+        const esp_timer_create_args_t args = {
+            .callback = reconnect_timer_fired,
+            .name = "bt_reconnect",
+        };
+        if (esp_timer_create(&args, &s_reconnect_timer) != ESP_OK) {
+            s_reconnect_timer = NULL;
+            return false;
+        }
+    }
+    (void)esp_timer_stop(s_reconnect_timer);
+    return esp_timer_start_once(s_reconnect_timer,
+                                (uint64_t)delay_ms * 1000ULL) == ESP_OK;
+}
+#else
+static void cancel_pending_reconnection(void) {}
+static void set_short_page_timeout(bool enable) { (void)enable; }
+#endif
+
 static void bt_connection_state_handler(esp_a2d_connection_state_t state, esp_bd_addr_t bd_addr)
 {
     ESP_LOGI(TAG, "Connection state changed: %d", state);  // NOLINT(bugprone-branch-clone)
+    const esp_a2d_connection_state_t previous_state = s_a2d_conn_state;
     s_a2d_conn_state = state;
     char addr_str[sizeof(s_last_connected_addr)] = {0};
     
     switch (state) {
         case ESP_A2D_CONNECTION_STATE_DISCONNECTED:
             ESP_LOGI(TAG, "Device disconnected");  // NOLINT(bugprone-branch-clone)
+            s_outgoing_attempt = false;
             update_connection_state(BT_CONNECTION_STATE_DISCONNECTED);
             
             /* Save last connected address for reconnection */
             if (s_auto_reconnect && s_last_connected_addr[0] != '\0') {
-                s_reconnect_attempts = 0;
+                /* Only the loss of a connection that was up starts a fresh
+                 * round. A DISCONNECTED that ends one of our own attempts
+                 * must keep the count, or the round never ends: the board
+                 * then pages the old headset for ever and a different one
+                 * cannot get in. */
+                if (previous_state == ESP_A2D_CONNECTION_STATE_CONNECTED ||
+                    previous_state == ESP_A2D_CONNECTION_STATE_DISCONNECTING) {
+                    s_reconnect_attempts = 0;
+                }
+                if (s_takeover_pending) {
+                    /* The attempt to the old headset has ended and the round
+                     * was abandoned for this device. */
+                    s_takeover_pending = false;
+                    set_short_page_timeout(false);
+                    ESP_LOGI(TAG, "Connecting to the device that linked up while the headset was away");
+                    if (initiate_connection(s_takeover_addr) != ESP_OK) {
+                        ESP_LOGW(TAG, "Could not start that connection");
+                    }
+                    break;
+                }
                 attempt_reconnection();
             }
             break;
             
         case ESP_A2D_CONNECTION_STATE_CONNECTING:
             ESP_LOGI(TAG, "Connecting to device");  // NOLINT(bugprone-branch-clone)
+            /* A connection is on its way, ours or a peer's: a retry that is
+             * still waiting must not start another one on top of it. */
+            cancel_pending_reconnection();
+            if (s_takeover_pending &&
+                memcmp(bd_addr, s_takeover_addr, sizeof(s_takeover_addr)) == 0) {
+                s_takeover_pending = false; /* it got through by itself */
+            }
             update_connection_state(BT_CONNECTION_STATE_CONNECTING);
             break;
             
         case ESP_A2D_CONNECTION_STATE_CONNECTED:
             ESP_LOGI(TAG, "Connected to device");  // NOLINT(bugprone-branch-clone)
+            cancel_pending_reconnection();
+            set_short_page_timeout(false);
+            s_takeover_pending = false;
+            s_outgoing_attempt = false;
             util_format_mac(bd_addr, addr_str, sizeof(addr_str));
             safe_memset(s_last_connected_addr, sizeof(s_last_connected_addr), 0, sizeof(s_last_connected_addr));
             safe_memcpy(s_last_connected_addr, sizeof(s_last_connected_addr), addr_str, strlen(addr_str));
@@ -198,16 +317,28 @@ static void attempt_reconnection(void)
 {
     if (s_reconnect_attempts >= BT_RECONNECT_MAX_ATTEMPTS) {
         ESP_LOGI(TAG, "Max reconnection attempts reached");  // NOLINT(bugprone-branch-clone)
+        set_short_page_timeout(false);
         return;
     }
     
     ESP_LOGI(TAG, "Attempting reconnection (%d/%d) to %s",  // NOLINT(bugprone-branch-clone)
              s_reconnect_attempts + 1, BT_RECONNECT_MAX_ATTEMPTS, s_last_connected_addr);
 
+#if BT_RECONNECT_DEFERRED
+    /* Wait on a timer, not here: this runs in the Bluetooth callback task,
+     * and sleeping in it stalls every other Bluetooth event for the whole
+     * wait, including a different headset trying to connect. */
+    if (s_reconnect_delay_ms > 0U &&
+        schedule_reconnection(s_reconnect_delay_ms)) {
+        s_reconnect_attempts++;
+        return;
+    }
+#else
     /* Wait before trying to reconnect */
     if (s_reconnect_delay_ms > 0U) {
         platform_delay_ms(s_reconnect_delay_ms);
     }
+#endif
     
     /* Attempt reconnection */
     esp_bd_addr_t addr;
@@ -390,6 +521,7 @@ void bt_conn_test_reset_state(void)
     s_a2d_conn_state = ESP_A2D_CONNECTION_STATE_DISCONNECTED;
     s_a2d_audio_state = ESP_A2D_AUDIO_STATE_STOPPED;
     s_reconnect_attempts = 0;
+    s_takeover_pending = false;
     s_auto_reconnect = true;
     s_reconnect_delay_ms = BT_RECONNECT_DELAY_MS;
     s_last_connected_addr[0] = '\0';
@@ -434,6 +566,7 @@ void bt_connection_manager_reset_state_for_test(void)
     s_a2d_conn_state = ESP_A2D_CONNECTION_STATE_DISCONNECTED;
     s_a2d_audio_state = ESP_A2D_AUDIO_STATE_STOPPED;
     s_reconnect_attempts = 0;
+    s_takeover_pending = false;
     s_auto_reconnect = true;
     s_reconnect_delay_ms = BT_RECONNECT_DELAY_MS;
     s_last_connected_addr[0] = '\0';
@@ -459,7 +592,65 @@ uint8_t bt_connection_manager_get_reconnect_attempts_for_test(void)
 }
 #endif
 
+void bt_connection_manager_note_acl_connected(const uint8_t bda[6])
+{
+    esp_bd_addr_t target;
+    if (bda == NULL || !s_auto_reconnect ||
+        s_last_connected_addr[0] == '\0' ||
+        !util_parse_mac(s_last_connected_addr, target) ||
+        memcmp(bda, target, sizeof(target)) == 0) {
+        return;
+    }
+    if (s_a2d_conn_state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
+        /* The headset is still connected as far as we know, so the stack
+         * turns this device's A2DP connection away. If the headset has in
+         * fact gone, its loss is reported seconds later; this device is then
+         * connected first, before any attempt to get the headset back. */
+        memcpy(s_takeover_addr, bda, sizeof(s_takeover_addr));
+        s_takeover_pending = true;
+        s_attempts_before_takeover = 0;
+        return;
+    }
+    if (s_reconnect_attempts == 0U) return;
+    const bool round_over = s_reconnect_attempts >= BT_RECONNECT_MAX_ATTEMPTS;
+    const bool attempt_in_flight = s_outgoing_attempt ||
+        s_a2d_conn_state == ESP_A2D_CONNECTION_STATE_CONNECTING ||
+        s_connection_state == BT_CONNECTION_STATE_CONNECTING;
+    if (round_over && !attempt_in_flight) return;
+
+    ESP_LOGI(TAG, "Another device connected: reconnection to %s abandoned",
+             s_last_connected_addr);
+    s_attempts_before_takeover = s_reconnect_attempts;
+    s_reconnect_attempts = BT_RECONNECT_MAX_ATTEMPTS;
+    cancel_pending_reconnection();
+    if (attempt_in_flight) {
+        /* Ask the stack to end the outgoing open (it may still run to its
+         * page timeout). Until it has, the newcomer's own A2DP connection is
+         * refused, so we make that connection ourselves when the attempt's
+         * DISCONNECTED event arrives. */
+        (void)esp_a2d_source_disconnect(target);
+        memcpy(s_takeover_addr, bda, sizeof(s_takeover_addr));
+        s_takeover_pending = true;
+    }
+}
+
+void bt_connection_manager_note_acl_disconnected(const uint8_t bda[6])
+{
+    if (bda == NULL || !s_takeover_pending ||
+        memcmp(bda, s_takeover_addr, sizeof(s_takeover_addr)) != 0) {
+        return;
+    }
+    /* The waiting device left again: nothing to connect to, and a round
+     * that was abandoned for it carries on where it stopped. */
+    s_takeover_pending = false;
+    if (s_attempts_before_takeover != 0U) {
+        s_reconnect_attempts = s_attempts_before_takeover;
+        s_attempts_before_takeover = 0;
+    }
+}
+
 void bt_connection_manager_clear_reconnect_target(void)
 {
+    s_takeover_pending = false;
     s_last_connected_addr[0] = '\0';
 }

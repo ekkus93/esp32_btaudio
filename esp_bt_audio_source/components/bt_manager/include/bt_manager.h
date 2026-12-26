@@ -268,6 +268,20 @@ bt_err_t bt_unpair(const char* mac);
  */
 void bt_connection_manager_clear_reconnect_target(void);
 
+/* Tell the connection manager that a device has connected at the link level
+ * (ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT, success). If it is not the headset a
+ * reconnect round is trying to reach, the round is abandoned and its
+ * outgoing attempt cancelled: while that attempt is in flight the stack
+ * turns away anyone else's A2DP connection, so a different headset could not
+ * take over until the round had run out. A device that links up while the
+ * headset still counts as connected is remembered and connected first if the
+ * headset then turns out to be gone. Call from the Bluetooth callback task. */
+void bt_connection_manager_note_acl_connected(const uint8_t bda[6]);
+
+/* The counterpart (ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT): a device that was
+ * waiting to take over is forgotten when its link goes. */
+void bt_connection_manager_note_acl_disconnected(const uint8_t bda[6]);
+
 /**
  * @brief Check whether the manager reports an active connection
  *
