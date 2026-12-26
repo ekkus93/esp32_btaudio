@@ -610,3 +610,12 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Hardware (kawa, Echo connected): four HFP_FULL calls in a row, music resumed by itself after each; both suspend orders seen. Manual START after a call worked with LARGEST=13,312. Lowest free heap since boot 5,136 during a call start over a running stream; no allocation failure.
 - What keeps the largest block split after the first call was not identified.
 - Rig: board on this build, mode DISABLED, streaming to kawa; Echo connected.
+
+## 2026-12-26T12:52:57Z - Claude Fable 5.2 - What splits the heap after the first call
+
+- Method: temporary heap-map output in the MEM command (`heap_caps_walk`, removed again, not committed); maps taken with the stream stopped before, during and after one call.
+- Result: two allocations made at the first call are never freed. A 4,096-byte block that is the stack of the HFP downlink sender task `hfp_dl_tx` (address matched with `pxTaskGetStackStart`: 0x3fffbe3c), and an 84-byte block that fits the downlink mutex from `hfp_downlink_init` (not address-checked). `ensure_task()` in `bt_hfp_downlink.c` creates the task on first use and nothing deletes it. Its TCB (about 350 bytes) stays too.
+- Effect: the stack lands in the middle of the big free block (25.7 KiB before a call with the stream stopped), leaving 12.3 to 14.8 KiB as the largest piece. Free DRAM with the stream stopped is 36.6 KiB before the first call and 31.8 KiB after it.
+- Not changed. Options: create the task and mutex at boot, before the heap is carved up (same permanent cost, no split), or delete the task when the call ends (gives the 4.4 KiB back to music).
+- Seen once at boot and not looked into (log kept only in the session scratch area): 3.6 s after connecting to kawa, right after an accepted role switch, the stack reported a failed connection (status 0x04, handle 0xfff) for the address it was already linked to and closed A2DP and HFP. kawa kept its side of the link, so all five reconnect pages failed until kawa was told to disconnect.
+- Rig: board back on f97ceecb, mode DISABLED, streaming to kawa; Echo connected.
