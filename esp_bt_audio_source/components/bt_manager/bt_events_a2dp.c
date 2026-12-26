@@ -171,6 +171,9 @@ void bt_events_handle_a2dp_connection(const esp_a2d_cb_param_t *param) {
          * nothing else needs it awake. */
         bt_link_set_sniff_allowed(tmp_addr, BT_LINK_ACTIVE_FOR_A2DP_AUDIO,
                                   true, "A2DP closed");
+        /* The stack can lose a live link without the controller hearing of
+         * it; see bt_link_drop_forgotten_acl. */
+        bt_link_drop_forgotten_acl(tmp_addr);
         bt_connection_state_cb(param->conn_stat.state, tmp_addr);
         bt_pairing_handle_connection_failed(tmp_addr);
     } else {

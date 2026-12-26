@@ -71,6 +71,43 @@ void bt_link_request_central_role(const uint8_t *remote_bda, const char *tag)
              tag != NULL ? tag : "?", (unsigned)status);
 }
 
+/* More stack-internal calls: ESP-IDF 6.1 has no public way to ask whether an
+ * ACL exists or to disconnect one by handle. */
+extern uint8_t BTM_IsAclConnectionUp(uint8_t *remote_bda, uint8_t transport);
+extern uint8_t btsnd_hcic_disconnect(uint16_t handle, uint8_t reason);
+#define BT_LINK_TRANSPORT_BR_EDR 1U       /* BT_TRANSPORT_BR_EDR */
+#define BT_LINK_HCI_PEER_USER 0x13U       /* remote user terminated */
+
+/* When this device pages a peer and the peer connects in at the same moment,
+ * the stack accepts the incoming link but the ESP32 controller goes on paging.
+ * 5.12 s later the page times out, and Bluedroid takes that "connection
+ * failed" for the link it is using (l2c_link_hci_conn_comp, "got conn_comp in
+ * bad state"): it closes A2DP and HFP and forgets the link without telling the
+ * controller and without an ACL disconnect event. The controller and the peer
+ * keep the link, so every reconnect is refused with "connection exists" until
+ * the peer gives up, which took kawa 26 s. Cancelling the page does not help:
+ * the controller answers "connection exists" and keeps paging.
+ *
+ * So: when a profile reports the peer gone, the stack has no link, and no ACL
+ * disconnect came, disconnect the handle noted when the link came up. The
+ * next reconnect then finds the controller free. */
+void bt_link_drop_forgotten_acl(const uint8_t *remote_bda)
+{
+    if (remote_bda == NULL) return;
+    uint8_t bda[6];
+    memcpy(bda, remote_bda, sizeof(bda));
+    if (BTM_IsAclConnectionUp(bda, BT_LINK_TRANSPORT_BR_EDR) != 0U) return;
+    uint16_t handle = 0;
+    if (!bt_link_acl_take_handle(bda, &handle)) return;
+    const uint8_t sent = btsnd_hcic_disconnect(handle, BT_LINK_HCI_PEER_USER);
+    ESP_LOGW("BT_LINK_ROLE",
+             "stack dropped its link to %02x:%02x:%02x:%02x:%02x:%02x without "
+             "an ACL disconnect: telling the controller to drop handle 0x%x "
+             "(sent %u)",
+             bda[0], bda[1], bda[2], bda[3], bda[4], bda[5],
+             (unsigned)handle, (unsigned)sent);
+}
+
 /* Bluedroid-internal link policy hooks (BTA system manager). The profiles use
  * these themselves; there is no public API for them in ESP-IDF 6.1. */
 extern void bta_sys_set_policy(uint8_t id, uint8_t policy, uint8_t *peer_addr);

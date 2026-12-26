@@ -95,6 +95,7 @@ set(BT_MANAGER_CORE_SOURCES
     ../../components/bt_manager/bt_events_gap.c
     ../../components/bt_manager/bt_link_sniff.c
     ../../components/bt_manager/bt_link_central.c
+    ../../components/bt_manager/bt_link_acl.c
     ../../components/bt_manager/bt_events_a2dp.c
     ../../components/bt_manager/bt_events_a2dp_binding.c
     ../../components/bt_manager/bt_events_a2dp_data.c
@@ -940,6 +941,18 @@ target_compile_definitions(test_bt_link_central PRIVATE UNIT_TEST CONFIG_BT_MOCK
 target_link_libraries(test_bt_link_central unity util_safe_host platform_shim_host)
 add_test(NAME test_bt_link_central COMMAND $<TARGET_FILE:test_bt_link_central>)
 
+# ACL handles by peer, kept so a link the stack forgot can still be dropped.
+add_executable(test_bt_link_acl
+    test_bt_link_acl.c
+    ../../components/bt_manager/bt_link_acl.c)
+target_include_directories(test_bt_link_acl PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager
+)
+target_compile_definitions(test_bt_link_acl PRIVATE UNIT_TEST CONFIG_BT_MOCK_TESTING=1)
+target_link_libraries(test_bt_link_acl unity)
+add_test(NAME test_bt_link_acl COMMAND $<TARGET_FILE:test_bt_link_acl>)
+
 add_executable(test_bt_streaming_manager
     test_bt_streaming_manager.c
     ../../components/bt_manager/bt_streaming_manager.c
@@ -1109,6 +1122,7 @@ add_executable(test_autoconnect
     ../../components/bt_manager/bt_events_gap.c
     ../../components/bt_manager/bt_link_sniff.c
     ../../components/bt_manager/bt_link_central.c
+    ../../components/bt_manager/bt_link_acl.c
     ../../components/bt_manager/bt_events_a2dp.c
     ../../components/bt_manager/bt_events_a2dp_binding.c
     ../../components/bt_manager/bt_events_a2dp_data.c
@@ -1178,6 +1192,7 @@ set(A2DP_STABILIZATION_MANAGER_SOURCES
     ../../components/bt_manager/bt_events_gap.c
     ../../components/bt_manager/bt_link_sniff.c
     ../../components/bt_manager/bt_link_central.c
+    ../../components/bt_manager/bt_link_acl.c
     ../../components/bt_manager/bt_events_a2dp.c
     ../../components/bt_manager/bt_events_a2dp_binding.c
     ../../components/bt_manager/bt_events_a2dp_data.c
@@ -1338,6 +1353,7 @@ add_executable(test_bt_hfp_ag test_bt_hfp_ag.c
     ../../components/bt_manager/bt_hfp_ag_events.c
     ../../components/bt_manager/bt_link_sniff.c
     ../../components/bt_manager/bt_link_central.c
+    ../../components/bt_manager/bt_link_acl.c
     ../../components/bt_manager/bt_hfp_manager_fd16.c
     ../../components/bt_manager/bt_duplex_policy.c
     ../../components/bt_manager/bt_duplex_state_core.c

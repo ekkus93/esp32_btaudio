@@ -14,10 +14,13 @@ static void handle_acl_event(esp_bt_gap_cb_event_t event,
         if (param->acl_conn_cmpl_stat.stat != ESP_BT_STATUS_SUCCESS) return;
         /* A new link: nothing remembered for an earlier one applies. */
         bt_link_note_acl_changed(param->acl_conn_cmpl_stat.bda);
+        bt_link_acl_note_up(param->acl_conn_cmpl_stat.bda,
+                            param->acl_conn_cmpl_stat.handle);
         bt_connection_manager_note_acl_connected(
             param->acl_conn_cmpl_stat.bda);
     } else if (event == ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT) {
         bt_link_note_acl_changed(param->acl_disconn_cmpl_stat.bda);
+        bt_link_acl_note_down(param->acl_disconn_cmpl_stat.bda);
         bt_link_central_note_acl_down(param->acl_disconn_cmpl_stat.bda,
                                       platform_get_time_ms());
         bt_connection_manager_note_acl_disconnected(

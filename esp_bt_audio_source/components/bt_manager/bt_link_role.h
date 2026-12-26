@@ -58,7 +58,18 @@ void bt_link_central_note_result(uint8_t hci_status, uint64_t now_ms);
 void bt_link_central_note_acl_down(const uint8_t *remote_bda, uint64_t now_ms);
 bool bt_link_central_is_blocked(const uint8_t *remote_bda);
 
+/* ACL handles by peer (bt_link_acl.c), kept from the GAP link events. */
+void bt_link_acl_note_up(const uint8_t *remote_bda, uint16_t handle);
+void bt_link_acl_note_down(const uint8_t *remote_bda);
+/* The handle noted for remote_bda, which is then forgotten. False if none. */
+bool bt_link_acl_take_handle(const uint8_t *remote_bda, uint16_t *handle);
+
 #if BT_MANAGER_REAL_STACK
+/* Call when a profile reports remote_bda disconnected. If the stack has no
+ * link to it but no ACL disconnect was reported either, the controller is
+ * still holding one: tell it to drop it. No-op otherwise. */
+void bt_link_drop_forgotten_acl(const uint8_t *remote_bda);
+
 /* Ask for the ACL central role on the link to remote_bda (6-byte address) if
  * this device is currently the peripheral. No-op when already central or when
  * there is no link. tag names the caller in the log line. */
@@ -73,6 +84,10 @@ static inline void bt_link_request_central_role(const uint8_t *remote_bda,
     (void)remote_bda;
     (void)tag;
 }
+static inline void bt_link_drop_forgotten_acl(const uint8_t *remote_bda)
+{
+    (void)remote_bda;
+}
 #endif
 
 #ifdef UNIT_TEST
@@ -83,6 +98,7 @@ typedef void (*bt_link_sniff_policy_hook_t)(const uint8_t *remote_bda,
 void bt_link_sniff_set_policy_hook_for_test(bt_link_sniff_policy_hook_t hook);
 void bt_link_sniff_reset_for_test(void);
 void bt_link_central_reset_for_test(void);
+void bt_link_acl_reset_for_test(void);
 #endif
 
 #ifdef __cplusplus
