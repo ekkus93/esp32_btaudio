@@ -14,11 +14,11 @@ from .common import TMP_DIR
 def generate_coverage_report(build_dir: Path, output_dir: Path) -> dict:
     """
     Generate code coverage report using lcov/genhtml.
-    
+
     Args:
         build_dir: Build directory containing .gcda files
         output_dir: Directory to store coverage reports
-        
+
     Returns:
         dict with success status, report paths, and summary
     """
@@ -31,24 +31,24 @@ def generate_coverage_report(build_dir: Path, output_dir: Path) -> dict:
         "summary": None,
         "error": None,
     }
-    
+
     # Check if lcov is available
     rc_lcov, _ = run_cmd(["which", "lcov"])
     result["lcov_available"] = (rc_lcov == 0)
-    
+
     rc_genhtml, _ = run_cmd(["which", "genhtml"])
     result["genhtml_available"] = (rc_genhtml == 0)
-    
+
     if not result["lcov_available"]:
         result["error"] = "lcov not found - install with: sudo apt-get install lcov"
         return result
-    
+
     try:
         # Capture coverage data
         coverage_info = output_dir / "coverage.info"
         coverage_filtered = output_dir / "coverage_filtered.info"
         html_dir = output_dir / "coverage_html"
-        
+
         print(f"  Capturing coverage data from {build_dir}...")
         rc, out = run_cmd([
             "lcov",
@@ -57,13 +57,13 @@ def generate_coverage_report(build_dir: Path, output_dir: Path) -> dict:
             "--output-file", str(coverage_info),
             "--quiet"
         ])
-        
+
         if rc != 0:
             result["error"] = f"lcov capture failed (rc={rc})"
             return result
-        
+
         # Filter out system files, build artifacts, and mocks
-        print(f"  Filtering coverage data...")
+        print("  Filtering coverage data...")
         rc, out = run_cmd([
             "lcov",
             "--remove", str(coverage_info),
@@ -75,53 +75,58 @@ def generate_coverage_report(build_dir: Path, output_dir: Path) -> dict:
             "--output-file", str(coverage_filtered),
             "--quiet"
         ])
-        
+
         if rc != 0:
             result["error"] = f"lcov filter failed (rc={rc})"
             return result
-        
+
         result["coverage_info"] = str(coverage_filtered)
-        
+
         # Extract summary statistics
         rc, summary_out = run_cmd([
             "lcov",
             "--summary", str(coverage_filtered)
         ])
-        
+
         # Parse summary for lines coverage percentage
         import re
         match = re.search(r"lines\.*:\s*([\d.]+)%", summary_out)
         if match:
             result["summary"] = f"Line coverage: {match.group(1)}%"
-        
+
         # Generate HTML report if genhtml is available
         if result["genhtml_available"]:
-            print(f"  Generating HTML report...")
+            print("  Generating HTML report...")
             rc, out = run_cmd([
                 "genhtml",
                 str(coverage_filtered),
                 "--output-directory", str(html_dir),
                 "--quiet"
             ])
-            
+
             if rc == 0:
                 result["html_report"] = str(html_dir / "index.html")
             else:
                 result["error"] = f"genhtml failed (rc={rc})"
-        
+
         result["success"] = True
-        
+
     except Exception as e:
         result["error"] = f"Exception during coverage generation: {str(e)}"
-    
+
     return result
 
 
-def run_host_tests(root: Path, build_dir_name: str = "build_host_tests", jobs: int = 0, valgrind: bool = False, coverage: bool = False, asan: bool = False) -> dict:
+def run_host_tests(root: Path, build_dir_name: str = "build_host_tests", jobs: int = 0,
+                   valgrind: bool = False, coverage: bool = False, asan: bool = False) -> dict:
     host_dir = root / "esp_bt_audio_source" / "test" / "host_test"
     build_dir = host_dir / build_dir_name
     build_dir.mkdir(parents=True, exist_ok=True)
-    summary = {"host": {"configured": False, "build": False, "ctest_rc": None, "ctest_output": None, "lasttest_path": None, "valgrind_enabled": valgrind, "coverage_enabled": coverage, "asan_enabled": asan}}
+    summary = {"host": {
+        "configured": False, "build": False, "ctest_rc": None, "ctest_output": None,
+        "lasttest_path": None, "valgrind_enabled": valgrind, "coverage_enabled": coverage,
+        "asan_enabled": asan,
+    }}
 
     # configure
     cmake_cmd = ["cmake", ".."]
@@ -164,7 +169,7 @@ def run_host_tests(root: Path, build_dir_name: str = "build_host_tests", jobs: i
     outpath = TMP_DIR / "host_ctest_output.log"
     outpath.write_text(out)
     summary["host"]["ctest_log"] = str(outpath)
-    
+
     # After ctest completes, run each REGISTERED CTest test (not just each
     # unique executable file) to capture per-test Unity case counts (ctest's
     # own default output suppresses stdout for passing tests, so it doesn't
@@ -272,13 +277,13 @@ def run_host_tests(root: Path, build_dir_name: str = "build_host_tests", jobs: i
         "zero_test_binaries": zero_test_binaries,
         "valgrind_errors": valgrind_errors,
     }
-    
+
     # Print Valgrind summary if enabled
     if valgrind and valgrind_errors:
         print(f"\n⚠️  Valgrind detected memory errors in {len(valgrind_errors)} test(s):")
         for binary_name in valgrind_errors.keys():
             print(f"  - {binary_name}")
-    
+
     # Generate coverage report if enabled
     if coverage:
         print("\n📊 Generating code coverage report...")
@@ -290,22 +295,22 @@ def run_host_tests(root: Path, build_dir_name: str = "build_host_tests", jobs: i
                 print(f"  📈 {coverage_result.get('summary')}")
         else:
             print(f"  ⚠️  Coverage generation had issues: {coverage_result.get('error', 'unknown error')}")
-    
+
     return summary
 
 
 def run_standalone_host_tests(root: Path, jobs: int = 0) -> dict:
     """Run standalone host tests (matches CI build exactly).
-    
+
     This performs a clean build from scratch in test/host_test/build_host_tests,
     exactly matching the GitHub Actions CI workflow. This catches linking errors
     that incremental builds might miss.
-    
+
     Returns a summary dict with build and test results.
     """
     host_dir = root / "esp_bt_audio_source" / "test" / "host_test"
     build_dir = host_dir / "build_host_tests"
-    
+
     summary = {
         "configured": False,
         "build": False,
@@ -314,58 +319,58 @@ def run_standalone_host_tests(root: Path, jobs: int = 0) -> dict:
         "total_tests": 0,
         "failures": 0,
     }
-    
+
     print(f"  Standalone build dir: {build_dir}")
-    
+
     # Clean build (like CI)
     if build_dir.exists():
         import shutil
-        print(f"  Removing existing build dir...")
+        print("  Removing existing build dir...")
         shutil.rmtree(build_dir)
-    
+
     build_dir.mkdir(parents=True, exist_ok=True)
-    
+
     # Configure
-    print(f"  Running cmake...")
+    print("  Running cmake...")
     rc, out = run_cmd(["cmake", ".."], cwd=str(build_dir))
     summary["configured"] = (rc == 0)
     summary["configure_output"] = out
-    
+
     if rc != 0:
-        print(f"  ❌ Configure FAILED")
+        print("  ❌ Configure FAILED")
         return summary
-    
+
     # Build
-    print(f"  Building with cmake --build...")
+    print("  Building with cmake --build...")
     build_cmd = ["cmake", "--build", "."]
     if jobs and jobs > 1:
         build_cmd += ["--", f"-j{jobs}"]
     rc, out = run_cmd(build_cmd, cwd=str(build_dir))
     summary["build"] = (rc == 0)
     summary["build_output"] = out
-    
+
     if rc != 0:
-        print(f"  ❌ Build FAILED")
+        print("  ❌ Build FAILED")
         return summary
-    
+
     # Run ctest
-    print(f"  Running ctest...")
+    print("  Running ctest...")
     rc, out = run_cmd(["ctest", "--output-on-failure"], cwd=str(build_dir))
     summary["ctest_rc"] = rc
     summary["ctest_output"] = out
-    
+
     # Parse test counts from ctest output
     # Look for pattern like: "100% tests passed, 0 tests failed out of 36"
     match = re.search(r"(\d+)%\s+tests\s+passed,\s+(\d+)\s+tests\s+failed\s+out\s+of\s+(\d+)", out)
     if match:
         summary["failures"] = int(match.group(2))
         summary["total_tests"] = int(match.group(3))
-    
+
     if rc == 0:
         print(f"  ✅ Standalone tests PASSED ({summary['total_tests']} tests)")
     else:
         print(f"  ❌ Standalone tests FAILED ({summary['failures']}/{summary['total_tests']} failures)")
-    
+
     return summary
 
 
