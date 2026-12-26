@@ -348,15 +348,17 @@ size_t i2s_source_fill(uint8_t *dst, size_t dst_bytes)
 			         (phase >> 4) & 0xF, phase & 0xF);
 			s_payload_phase = phase;
 		}
-		if (phase < 0) {
-			return 0;  /* phase never seen — deliver silence, not garbage */
-		}
-		/* In-place extraction is safe (the extractor reads each frame's
+		/* No phase seen yet means the block carried no energy: nothing is
+		 * driving the data line. The clock still ran for these frames, so
+		 * hand back the same number of zero samples. Returning 0 here told
+		 * the engine "data is on its way" and it wrote nothing at all, which
+		 * starved A2DP and the HFP downlink whenever no source was wired.
+		 * In-place extraction is safe (the extractor reads each frame's
 		 * halves before writing). Output is s16 stereo at the link rate —
 		 * already the engine format, so copy directly; the generic
 		 * convert/resample stages would be identity here (host-verified). */
-		size_t nsamp = i2s_frame_extract(h, nh, phase,
-		                                 (int16_t *)s_mgr.bufs.raw_buf);
+		size_t nsamp = i2s_frame_extract_or_silence(h, nh, phase,
+		                                            (int16_t *)s_mgr.bufs.raw_buf);
 		size_t nbytes = nsamp * sizeof(int16_t);
 		size_t n = (nbytes < dst_bytes) ? nbytes : dst_bytes;
 		util_safe_memcpy(dst, dst_bytes, s_mgr.bufs.raw_buf, n);
