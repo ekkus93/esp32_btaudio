@@ -1518,3 +1518,31 @@ add_executable(test_hfp_downlink test_hfp_downlink.c
 target_link_libraries(test_hfp_downlink unity util_safe_host platform_shim_host m)
 target_compile_definitions(test_hfp_downlink PRIVATE UNIT_TEST)
 add_test(NAME test_hfp_downlink COMMAND $<TARGET_FILE:test_hfp_downlink>)
+
+# PR #5 review R4: playback starvation through the real read path, the real
+# playback ring, the converter and the downlink ring, up to session health
+add_executable(test_hfp_downlink_starvation test_hfp_downlink_starvation.c
+    ../../components/audio_processor/hfp_downlink.c
+    ../../components/audio_processor/hfp_pcm_ring.c
+    ../../components/audio_processor/hfp_voice_convert.c
+    ../../components/audio_processor/audio_util.c
+    ../../components/audio_processor/audio_processor_read.c
+    ../../components/audio_processor/audio_processor_state.c
+    ../../components/audio_processor/audio_processor_diag.c
+    ../../components/audio_processor/audio_ringbuffer.c
+    ../../components/bt_manager/bt_hfp_downlink_alert.c
+    ../../components/bt_manager/bt_duplex_state_core.c
+    ../../components/bt_manager/bt_duplex_state_audio.c
+    ../../components/bt_manager/bt_duplex_state_events.c
+    ../../components/bt_manager/bt_duplex_state_mode.c
+    ../../components/bt_manager/bt_duplex_state_profile.c
+    ../../components/bt_manager/bt_duplex_state_strings.c
+    ../../components/bt_manager/bt_duplex_state_transitions.c
+    ../../components/bt_manager/bt_hfp_event_contract.c
+    mocks/bt_hfp_event_command_stub.c
+    mocks/fake_log.c
+    mocks/fake_esp_err.c
+    mocks/esp_heap_caps_mock.c)
+target_link_libraries(test_hfp_downlink_starvation unity util_safe_host platform_shim_host m)
+target_compile_definitions(test_hfp_downlink_starvation PRIVATE CONFIG_BT_MOCK_TESTING UNIT_TEST)
+add_test(NAME test_hfp_downlink_starvation COMMAND $<TARGET_FILE:test_hfp_downlink_starvation>)

@@ -37,8 +37,11 @@ extern "C" {
 #define HFP_DOWNLINK_UNDERRUN_ALERT_FRAMES 20U
 #define HFP_DOWNLINK_UNDERRUN_CLEAR_FRAMES 133U
 
-/* Same contract as audio_processor_read(): fills the whole buffer with
- * 16-bit interleaved stereo and reports the byte count written. */
+/* Contract of audio_processor_read_available(): 16-bit interleaved stereo,
+ * and *bytes_read is the number of leading bytes that are source audio. A
+ * short count means the source ran dry; whatever follows in the buffer is
+ * padding and is not queued. The missing audio is made up, and counted, when
+ * the SCO frame is assembled, so every missing byte is counted once. */
 typedef esp_err_t (*hfp_downlink_source_read_fn)(uint8_t *buffer, size_t size,
                                                  size_t *bytes_read);
 
@@ -100,7 +103,8 @@ esp_err_t hfp_downlink_feed_stereo16(const int16_t *interleaved, size_t frames,
                                      uint32_t generation);
 
 /* Pull from the playback source until HFP_DOWNLINK_TARGET_FILL_FRAMES frames
- * of frame_bytes are queued, or the pull bound is reached. */
+ * of frame_bytes are queued, the source runs dry, or the pull bound is
+ * reached. */
 esp_err_t hfp_downlink_pump(hfp_downlink_source_read_fn read_source,
                             size_t frame_bytes, uint32_t generation);
 
@@ -122,6 +126,11 @@ esp_err_t hfp_downlink_note_skipped_frames(uint32_t frames,
 hfp_downlink_alert_t hfp_downlink_take_alert(uint32_t generation);
 
 esp_err_t hfp_downlink_get_stats(hfp_downlink_stats_t *out);
+
+/* The underrun fields of HFP STATS (the STATS_DL5 line), without the line's
+ * name. Returns the length written, 0 if it does not fit. */
+size_t hfp_downlink_format_underrun_stats(const hfp_downlink_stats_t *stats,
+                                          char *out, size_t out_size);
 
 #ifdef __cplusplus
 }

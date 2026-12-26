@@ -490,3 +490,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Seams: `include/bt_reconnect_ops.h`; fake in `test/host_test/mocks/fake_reconnect_sched.c`. New suites `test_bt_reconnect_deferred` (22) and `test_bt_reconnect_routing` (3). Learned: the production A2DP handler forwards only CONNECTED/DISCONNECTED to the manager, and a DISCONNECTED with no binding is dropped; Bluedroid emits CONNECTING first for outgoing opens, which is what lets the failed open's DISCONNECTED through.
 - Unity image needed mocks for the new start/stop functions. Host 105/105, sanitizer scripts pass, both images build, sdkconfig unchanged. Not yet run on hardware.
 - Process note: a build-error grep of " error " missed "fatal error:" lines for a while; use "error:".
+
+## 2026-12-26T07:38:55Z - Claude Fable 5.2 - PR #5 review fixes: R4 (HFP downlink sees playback starvation)
+
+- Cause: `audio_processor_read()` zero-pads and reports the full size, so the HFP pump queued padding as audio; an empty playback ring showed as full frames with no underrun.
+- Fix: new `audio_processor_read_available()` (same read, plus the count of bytes the ring really supplied, whole stereo frames only). The HFP sender uses it; the pump queues only real audio and stops when the source is dry. A2DP read contract unchanged.
+- Moved, behaviour unchanged, to make them host-testable: alert-to-health mapping -> `bt_hfp_downlink_alert.c`; STATS_DL5 text -> `hfp_downlink_format_underrun_stats()`.
+- New `test_hfp_downlink_starvation` (17 cases, real read path + rings + converter + duplex state). Old behaviour reproduced: 10/17 fail with the pump on the padded read. Host 106/106, ASan/UBSan clean on the new test, both images build, sdkconfig unchanged. Not yet run on hardware.
+- Side effect to watch on hardware: with playback starved, the peer now gets explicit silent frames flagged as underruns (same audio as before, different counters), and HFP health goes DEGRADED after 150 ms of it.

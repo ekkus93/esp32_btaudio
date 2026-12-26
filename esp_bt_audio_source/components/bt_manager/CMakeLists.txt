@@ -42,6 +42,7 @@ idf_component_register(
         "bt_hfp_connection.c"
         "bt_hfp_audio.c"
         "bt_hfp_downlink.c"
+        "bt_hfp_downlink_alert.c"
         "bt_hfp_sco_raw.c"
         "bt_acl_accept_role.c"
         "bt_hfp_msbc.c"

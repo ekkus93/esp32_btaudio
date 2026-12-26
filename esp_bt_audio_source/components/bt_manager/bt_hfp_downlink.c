@@ -18,6 +18,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "hfp_downlink.h"
+#include "bt_hfp_downlink_alert.h"
 
 #define DL_TAG "BT_HFP_DL"
 #define DL_TASK_STACK_BYTES 4096U
@@ -30,7 +31,6 @@
 /* Health text for a call whose link cannot carry our audio. */
 #define DL_NO_FRAME_SIZE_TEXT "HFP downlink unavailable: no SCO transmit frame size"
 /* Health text that marks a DEGRADED state as ours to clear. */
-#define DL_UNDERRUN_TEXT "HFP downlink underrun"
 
 typedef struct {
     atomic_uintptr_t task;
@@ -149,32 +149,7 @@ static void report_no_frame_size(uint32_t generation)
  * a DEGRADED state that still carries our text is cleared. */
 static void report_underrun_alert(bool raised, uint32_t generation)
 {
-    static bt_duplex_snapshot_t snapshot; /* off the task stack */
-    if (bt_duplex_get_snapshot(&snapshot) != ESP_OK || !snapshot.peer_valid ||
-        snapshot.session_generation != generation) {
-        s_ctx.alert_raised = false;
-        return;
-    }
-    if (raised) {
-        ESP_LOGW(DL_TAG, "downlink underrun: %u frames in a row without "
-                 "enough playback audio", HFP_DOWNLINK_UNDERRUN_ALERT_FRAMES);
-        if (snapshot.health == BT_AUDIO_HEALTH_OK &&
-            bt_duplex_set_health(generation, snapshot.peer_mac,
-                                 BT_AUDIO_HEALTH_DEGRADED, ESP_ERR_TIMEOUT,
-                                 DL_UNDERRUN_TEXT) == ESP_OK) {
-            s_ctx.alert_raised = true;
-        }
-        return;
-    }
-    if (s_ctx.alert_raised) {
-        s_ctx.alert_raised = false;
-        ESP_LOGI(DL_TAG, "downlink underrun cleared");
-        if (snapshot.health == BT_AUDIO_HEALTH_DEGRADED &&
-            strcmp(snapshot.last_error_text, DL_UNDERRUN_TEXT) == 0) {
-            (void)bt_duplex_set_health(generation, snapshot.peer_mac,
-                                       BT_AUDIO_HEALTH_OK, ESP_OK, NULL);
-        }
-    }
+    bt_hfp_downlink_alert_report(raised, generation, &s_ctx.alert_raised);
 }
 
 static void poll_underrun_alert(uint32_t generation)
@@ -250,7 +225,8 @@ static void send_one_frame_inner(uint32_t missed_slots,
     const size_t frame_bytes = msbc ? BT_HFP_MSBC_FRAME_BYTES : pcm_bytes;
     /* A source error still leaves whatever is queued; the frame below is
      * padded with counted silence if that is not enough. */
-    (void)hfp_downlink_pump(audio_processor_read, pcm_bytes, generation);
+    (void)hfp_downlink_pump(audio_processor_read_available, pcm_bytes,
+                            generation);
 
     esp_hf_audio_buff_t *buffer =
         esp_hf_ag_audio_buff_alloc((uint16_t)frame_bytes);

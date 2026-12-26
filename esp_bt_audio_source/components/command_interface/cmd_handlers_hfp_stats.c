@@ -336,16 +336,12 @@ bool send_downlink_lines(void)
         audio_processor_get_read_contention_count())) {
         return false;
     }
-    return send_stats_line(
-        "STATS_DL5",
-        "UNDERRUN_ALERT=%s,ALERTS=%" PRIu64 ",UNDERRUN_FRAMES=%" PRIu64
-        ",SKIPPED_FRAMES=%" PRIu64 ",CONSECUTIVE=%" PRIu32
-        ",MAX_CONSECUTIVE=%" PRIu32 ",ALERT_AT=%u,CLEAR_AT=%u",
-        tap.underrun_alert_active ? "ACTIVE" : "CLEAR",
-        tap.underrun_alerts, tap.underrun_frames, tap.skipped_frames,
-        tap.consecutive_underruns, tap.max_consecutive_underruns,
-        HFP_DOWNLINK_UNDERRUN_ALERT_FRAMES,
-        HFP_DOWNLINK_UNDERRUN_CLEAR_FRAMES);
+    char underrun[192];
+    if (hfp_downlink_format_underrun_stats(&tap, underrun,
+                                           sizeof(underrun)) == 0U) {
+        return false;
+    }
+    return send_stats_line("STATS_DL5", "%s", underrun);
 
 #else
     return true;

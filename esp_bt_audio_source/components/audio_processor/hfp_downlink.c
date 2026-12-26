@@ -1,5 +1,7 @@
 #include "hfp_downlink.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "hfp_pcm_ring.h"
@@ -242,8 +244,10 @@ esp_err_t hfp_downlink_pump(hfp_downlink_source_read_fn read_source,
         }
         add_saturating(&s_dl.stats.source_pulls, 1U);
         const size_t frames = got / (2U * sizeof(int16_t));
-        if (frames == 0U) break;
-        feed_chunk_locked(s_dl.source, frames);
+        if (frames > 0U) feed_chunk_locked(s_dl.source, frames);
+        /* A short read means the source is dry: asking again in this tick
+         * only spends the pull budget on padding. */
+        if (got < sizeof(s_dl.source)) break;
     }
     unlock();
     return result;
@@ -336,4 +340,25 @@ esp_err_t hfp_downlink_get_stats(hfp_downlink_stats_t *out)
     }
     unlock();
     return ESP_OK;
+}
+
+size_t hfp_downlink_format_underrun_stats(const hfp_downlink_stats_t *stats,
+                                          char *out, size_t out_size)
+{
+    if (stats == NULL || out == NULL || out_size == 0U) return 0U;
+    const int n = snprintf(
+        out, out_size,
+        "UNDERRUN_ALERT=%s,ALERTS=%" PRIu64 ",UNDERRUN_FRAMES=%" PRIu64
+        ",SKIPPED_FRAMES=%" PRIu64 ",CONSECUTIVE=%" PRIu32
+        ",MAX_CONSECUTIVE=%" PRIu32 ",ALERT_AT=%u,CLEAR_AT=%u",
+        stats->underrun_alert_active ? "ACTIVE" : "CLEAR",
+        stats->underrun_alerts, stats->underrun_frames, stats->skipped_frames,
+        stats->consecutive_underruns, stats->max_consecutive_underruns,
+        HFP_DOWNLINK_UNDERRUN_ALERT_FRAMES,
+        HFP_DOWNLINK_UNDERRUN_CLEAR_FRAMES);
+    if (n <= 0 || (size_t)n >= out_size) {
+        out[0] = '\0';
+        return 0U;
+    }
+    return (size_t)n;
 }

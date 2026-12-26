@@ -150,7 +150,16 @@ static void log_read_summary(const char *phase, size_t requested, size_t produce
              (unsigned)s_audio_stats.buffer_overruns);
 }
 
-static esp_err_t read_exclusive(uint8_t* buffer, size_t size, size_t* bytes_read)
+/* Output PCM is always 16-bit stereo, whatever the I2S input depth. */
+#define READ_OUT_FRAME_BYTES 4U
+
+/* valid_out: NULL for the A2DP contract (the caller only learns the padded
+ * size). When given, it receives how many leading bytes are audio the ring
+ * supplied; the rest of the buffer is padding. Such a read also takes whole
+ * stereo frames only, so a short ring cannot leave the next read starting
+ * mid-frame. */
+static esp_err_t read_exclusive(uint8_t* buffer, size_t size, size_t* bytes_read,
+                                size_t* valid_out)
 {
     AUDIO_PROC_LOG_ONCE();
     
@@ -205,6 +214,8 @@ static esp_err_t read_exclusive(uint8_t* buffer, size_t size, size_t* bytes_read
         read_rate_note_locked((uint32_t)platform_get_time_ms(), size);
         portEXIT_CRITICAL(&s_audio_stats_lock);
         *bytes_read = size;
+        /* Deliberate silence ahead of a beep, not starvation. */
+        if (valid_out != NULL) *valid_out = size;
         log_read_summary("drain", size, size);
         return ESP_OK;
     }
@@ -214,7 +225,14 @@ static esp_err_t read_exclusive(uint8_t* buffer, size_t size, size_t* bytes_read
      * HOW: Direct non-blocking read from ring, zero-fill on underrun
      * CORRECTNESS: Never blocks (A2DP callback safe), tracks underruns */
     
-    size_t read = audio_rb_read(s_audio_ring, buffer, size);
+    size_t want = size;
+    if (valid_out != NULL) {
+        size_t available = audio_rb_available_to_read(s_audio_ring);
+        available -= available % READ_OUT_FRAME_BYTES;
+        if (want > available) want = available;
+    }
+    size_t read = (want > 0U) ? audio_rb_read(s_audio_ring, buffer, want) : 0U;
+    if (valid_out != NULL) *valid_out = read;
     
     /* Update statistics (CODE_REVIEW 2602101453, P1.2.4)
      * Protected by spinlock - audio_processor_read() called from ISR-like context */
@@ -287,19 +305,34 @@ uint32_t audio_processor_get_read_contention_count(void)
                                           memory_order_relaxed);
 }
 
-esp_err_t audio_processor_read(uint8_t* buffer, size_t size, size_t* bytes_read)
+static esp_err_t read_gated(uint8_t* buffer, size_t size, size_t* bytes_read,
+                            size_t* valid_out)
 {
+    if (valid_out != NULL) *valid_out = 0U;
     if (buffer == NULL || bytes_read == NULL) {
-        return read_exclusive(buffer, size, bytes_read);
+        return read_exclusive(buffer, size, bytes_read, valid_out);
     }
     if (atomic_flag_test_and_set_explicit(&s_read_gate, memory_order_acquire)) {
         (void)atomic_fetch_add_explicit(&s_read_gate_contended, 1U,
                                         memory_order_relaxed);
         util_safe_memset(buffer, size, 0, size);
         *bytes_read = size;
-        return ESP_OK;
+        return ESP_OK;   /* the loser got no audio: valid stays 0 */
     }
-    esp_err_t ret = read_exclusive(buffer, size, bytes_read);
+    esp_err_t ret = read_exclusive(buffer, size, bytes_read, valid_out);
     atomic_flag_clear_explicit(&s_read_gate, memory_order_release);
     return ret;
+}
+
+esp_err_t audio_processor_read(uint8_t* buffer, size_t size, size_t* bytes_read)
+{
+    return read_gated(buffer, size, bytes_read, NULL);
+}
+
+esp_err_t audio_processor_read_available(uint8_t* buffer, size_t size,
+                                         size_t* valid_bytes)
+{
+    if (valid_bytes == NULL) return ESP_ERR_INVALID_ARG;
+    size_t padded = 0U;
+    return read_gated(buffer, size, &padded, valid_bytes);
 }
