@@ -809,3 +809,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Unchanged: the call itself. 8.1% bad uplink frames in that run; the user heard the call tone as scratchy and staticky.
 - Checks: ctest 109/109, sanitizer scripts rc 0, prod build 0, sdkconfig unchanged, Unity build 0.
 - Left as is: the drain-until-empty logic from b94629f1 and its fixed 20,992 target. With small packets it should rarely engage; not re-examined.
+
+## 2026-12-27T07:42:22Z - Claude Fable 5.2 - Headset call loss: channel selection is a real lever (kawa uses 20 channels here; board uses all 79)
+
+- kawa as audio gateway to the LG HBS750 (mSBC, kawa central, board not involved), 10 s 262 Hz tone with `paplay`: the user heard it "weak and a little scratchy but not as scratchy as with the ESP32". So the headset's call audio is not clean from kawa either, but the board is worse.
+- `hcitool afh` on kawa for that link: 0x0000204010400cd0e63f, i.e. only 20 channels in use (21, 30, 36, 46, 50, 51, 60, 62, 63, 65, 66, 69-77 by my reading of the byte order), mostly above Wi-Fi channel 11. `hcitool rssi` 0 (in the golden range), link quality 255.
+- Board as central with a temporary `esp_bt_gap_set_afh_channels` switch (removed), map = kawa's channels plus 58-78 (27 channels), set between calls, mSBC calls of about 14 s to the headset, bad uplink frames: all channels 14.6%, 12.6%; kawa-like map 6.2%, 2.2%, then 8.3%, 7.0%. No controller hang this time (map set outside a call, 27 channels). Music tone afterwards 0 holds.
+- Reading (mine): the ESP32 as central does not avoid the busy Wi-Fi channels by itself for this headset, and a static map copied from kawa roughly halves the loss but does not cure it; the band here is crowded and changes. The earlier test with BT 0-22 picked a busy part of the band. With kawa as the peer the board got under 1%; whether kawa's channel reports are what protect that link is not checked.
+- Idea, not started: the S3 has Wi-Fi and could scan for busy channels and send the WROOM-32 a channel map over the command link.
