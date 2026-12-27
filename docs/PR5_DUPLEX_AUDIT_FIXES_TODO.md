@@ -226,7 +226,13 @@ Obtain explicit confirmation before flashing either board or writing to the WROO
   - A device that took over could lose its hands-free link: the stack reported it while the session was still the previous device's, and the session never learned of it (`WRONG_PEER=1`, `ILLEGAL=1`; HFP CONNECT then hung, HFP DISCONNECT did nothing). It is now remembered and handed to the new session (`test_bt_hfp_ag`, 3 cases). Board: same early report, link kept.
   - See the next item for the third.
 
-  Takeover while the board retries the other device: kawa got in during a pause and after a page, 3 of 5; twice its page went unanswered (`br-connection-page`). Not explained. Open: a race at boot (seen, see the end).
+  Takeover while the board retries the other device, first 3 of 5. Looked into with 34 more tries at different points of the retry cycle, two causes:
+
+  - The retry fell due in the 0.25 s in which kawa's accepted link was being set up. The controller refused the page (`Conn Limit Exceeded`), kawa's link came to nothing, and when kawa got in 7 s later it had no music. Seen once in 10 tries. Fixed: no attempt starts while an incoming link is being set up, for at most 10 s (`test_bt_reconnect_routing`, 2 new cases). Not seen again in 24 tries, but none of these fell into that moment, so the wait itself is only shown by host tests.
+  - The board cannot hear a page while it pages itself (2.6 s), and otherwise listens for 11 ms every 1.28 s, the stack's default. A page of 5.1 s that overlaps the board's own can go unheard; seen once in the 24. The next try gets in. Not changed.
+
+  The other miss of the 24 was the known dead link after closing from both ends (0x22), brought on by the test script. The two misses of the first five were not logged closely enough to say which cause they had.
+ Open: a race at boot (seen, see the end).
 - [ ] **H3 · Roles and authentication** — Compare requested and negotiated roles before and after F12 for incoming, outgoing, concurrent and manual reconnects. Measure call quality and streaming continuity. Investigate any 0x05 authentication failure separately using the event trace.
 
   Partly done: see the F12 results. Open: concurrent peers and the 0x05 failure, which did not recur.

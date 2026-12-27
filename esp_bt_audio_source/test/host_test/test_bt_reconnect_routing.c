@@ -586,6 +586,42 @@ void test_connect_to_the_device_whose_link_is_up_does_not_wait(void)
     TEST_ASSERT_EQUAL(1, mock_a2dp_get_connect_calls());
 }
 
+/* ---- A device is connecting in while a retry falls due ---- */
+
+static void lose_headset_with_link(void)
+{
+    acl_event(HEADSET, true);
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE);
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE);
+    acl_event(HEADSET, false);
+}
+
+void test_no_page_while_an_incoming_link_is_being_set_up(void)
+{
+    lose_headset_with_link();
+    bt_connection_manager_note_incoming_link(WANTED, true);
+    run_for_ms(6000U);
+    TEST_ASSERT_EQUAL_size_t(0U, fake_reconnect_open_count());
+    TEST_ASSERT_EQUAL_UINT8(
+        0U, bt_connection_manager_get_reconnect_attempts_for_test());
+
+    /* Another link's failure says nothing about it; its own does. */
+    bt_connection_manager_note_incoming_link(HEADSET, false);
+    run_for_ms(1000U);
+    TEST_ASSERT_EQUAL_size_t(0U, fake_reconnect_open_count());
+    bt_connection_manager_note_incoming_link(WANTED, false);
+    run_for_ms(1000U);
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_opens_to(HEADSET_MAC));
+}
+
+void test_an_incoming_link_never_reported_does_not_hold_the_retries(void)
+{
+    lose_headset_with_link();
+    bt_connection_manager_note_incoming_link(WANTED, true);
+    run_for_ms(11000U);
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_opens_to(HEADSET_MAC));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -611,5 +647,7 @@ int main(void)
     RUN_TEST(test_connect_does_not_wait_for_ever);
     RUN_TEST(test_disconnect_ends_the_wait_for_a_link);
     RUN_TEST(test_connect_to_the_device_whose_link_is_up_does_not_wait);
+    RUN_TEST(test_no_page_while_an_incoming_link_is_being_set_up);
+    RUN_TEST(test_an_incoming_link_never_reported_does_not_hold_the_retries);
     return UNITY_END();
 }

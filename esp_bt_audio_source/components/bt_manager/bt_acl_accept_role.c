@@ -52,6 +52,7 @@
 #include "esp_idf_version.h"
 #include "esp_log.h"
 #include "platform_timing.h"
+#include "bt_manager.h"
 
 /* stack/hcimsgs.h: BOOLEAN btsnd_hcic_accept_conn(BD_ADDR bd_addr, UINT8 role) */
 bool __real_btsnd_hcic_accept_conn(uint8_t *bd_addr, uint8_t role);
@@ -86,6 +87,7 @@ bool __wrap_btsnd_hcic_accept_conn(uint8_t *bd_addr, uint8_t role)
              role == BT_LINK_ACCEPT_CENTRAL ? "central" : "peripheral",
              (int)can_switch, links, (int)paging, (int)failed_before);
 #endif
+    bt_connection_manager_note_incoming_link(bd_addr, true);
     return __real_btsnd_hcic_accept_conn(bd_addr, role);
 }
 

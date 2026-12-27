@@ -23,6 +23,8 @@ static void handle_acl_event(esp_bt_gap_cb_event_t event,
     if (event == ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT) {
         if (param->acl_conn_cmpl_stat.stat != ESP_BT_STATUS_SUCCESS) {
             note_accepted_link_closed(param->acl_conn_cmpl_stat.bda);
+            bt_connection_manager_note_incoming_link(
+                param->acl_conn_cmpl_stat.bda, false);
             return;
         }
         /* A new link: nothing remembered for an earlier one applies. */
@@ -31,6 +33,8 @@ static void handle_acl_event(esp_bt_gap_cb_event_t event,
                             param->acl_conn_cmpl_stat.handle);
         bt_connection_manager_note_acl_connected(
             param->acl_conn_cmpl_stat.bda);
+        bt_connection_manager_note_incoming_link(
+            param->acl_conn_cmpl_stat.bda, false);
     } else if (event == ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT) {
         bt_link_note_acl_changed(param->acl_disconn_cmpl_stat.bda);
         bt_link_acl_note_down(param->acl_disconn_cmpl_stat.bda);

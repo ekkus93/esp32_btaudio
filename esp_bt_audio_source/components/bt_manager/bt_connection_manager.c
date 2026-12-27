@@ -97,6 +97,9 @@ static esp_a2d_audio_state_t s_a2d_audio_state = ESP_A2D_AUDIO_STATE_STOPPED;
  * that is still there after this long is not closing. */
 #define BT_OTHER_LINK_WAIT_MS 35000U
 #define BT_OTHER_LINK_POLL_MS 500U
+/* An incoming link that was accepted and has reported neither success nor
+ * failure for this long is no longer waited for. */
+#define BT_INCOMING_LINK_MAX_MS 10000U
 #define BT_ACL_SLOTS 3U
 
 typedef enum {
@@ -552,9 +555,48 @@ static void rc_reset_link_wait_locked(void)
     s_rc.link_wait_over = false;
 }
 
+/* The incoming link that is being set up: accepted, not up yet. Its own
+ * atomics, as it is noted from the stack's task, which must not wait for the
+ * lock. The address is 0 when there is none. */
+static _Atomic uint64_t s_incoming_addr;
+static _Atomic uint32_t s_incoming_ms;
+
+static uint64_t incoming_key(const uint8_t bda[6])
+{
+    uint64_t v = 1U;   /* never 0 */
+    for (size_t i = 0; i < 6U; i++) v = (v << 8) | bda[i];
+    return v;
+}
+
+void bt_connection_manager_note_incoming_link(const uint8_t bda[6],
+                                              bool setting_up)
+{
+    if (bda == NULL) return;
+    uint64_t key = incoming_key(bda);
+    if (setting_up) {
+        atomic_store(&s_incoming_ms, (uint32_t)ops_now_ms());
+        atomic_store(&s_incoming_addr, key);
+    } else {
+        (void)atomic_compare_exchange_strong(&s_incoming_addr, &key, 0U);
+    }
+}
+
+static bool incoming_link_setting_up(void)
+{
+    return atomic_load(&s_incoming_addr) != 0U &&
+           (uint32_t)ops_now_ms() - atomic_load(&s_incoming_ms) <
+               BT_INCOMING_LINK_MAX_MS;
+}
+
 /* True: the open to addr has to wait for another device's link. */
 static bool rc_wait_for_other_link_locked(const uint8_t addr[6])
 {
+    /* A page now would be refused, and it would break the link that is being
+     * set up: the device connecting to us would not get in. */
+    if (incoming_link_setting_up()) {
+        ESP_LOGI(TAG, "A device is connecting to us: this attempt waits");
+        return true;
+    }
     if (s_rc.link_wait_over || !rc_other_link_up_locked(addr)) return false;
     const uint64_t now = ops_now_ms();
     if (!s_rc.link_wait_started) {
@@ -586,6 +628,7 @@ static void rc_reset_reconnect_for_test(void)
     rc_set_armed_locked(0U, 0U);
     atomic_store(&s_undelivered_expiries, 0U);
     atomic_store(&s_lost_expiries, 0U);
+    atomic_store(&s_incoming_addr, 0U);
     s_reconnect_attempts = 0;
 }
 #endif
@@ -1607,6 +1650,7 @@ void bt_connection_manager_stop(void)
     s_rc.conn_addr_valid = false;
     s_rc.cancelled_valid = false;
     for (size_t i = 0; i < BT_ACL_SLOTS; i++) s_rc.acl[i].up = false;
+    atomic_store(&s_incoming_addr, 0U);
     /* The stack is going away and takes its page timeout with it. */
     s_rc.page_short_applied = false;
     rc_unlock();

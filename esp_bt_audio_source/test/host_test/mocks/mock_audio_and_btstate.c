@@ -439,6 +439,11 @@ __attribute__((weak)) void bt_connection_manager_note_acl_connected(const uint8_
     (void)bda;
 }
 
+__attribute__((weak)) void bt_connection_manager_note_incoming_link(const uint8_t bda[6], bool setting_up) {
+    (void)bda;
+    (void)setting_up;
+}
+
 __attribute__((weak)) void bt_connection_manager_note_acl_disconnected(const uint8_t bda[6]) {
     (void)bda;
 }

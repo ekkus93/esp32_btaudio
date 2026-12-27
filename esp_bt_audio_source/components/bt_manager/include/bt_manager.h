@@ -309,6 +309,14 @@ void bt_connection_manager_note_acl_connected(const uint8_t bda[6]);
 void bt_connection_manager_note_acl_disconnected(const uint8_t bda[6]);
 
 /**
+ * @brief An incoming link was accepted and is being set up, or that ended
+ *
+ * No connection attempt is started while one is being set up. Does not block.
+ */
+void bt_connection_manager_note_incoming_link(const uint8_t bda[6],
+                                              bool setting_up);
+
+/**
  * @brief Check whether the manager reports an active connection
  *
  * @return 1 if connected, 0 otherwise

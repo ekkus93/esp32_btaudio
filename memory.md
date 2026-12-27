@@ -1000,3 +1000,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Checked with kawa: busy answer, and a 0.5 s wait instead of "Conn Limit Exceeded". The 31 s close was only tested on the host.
 - Host 111/111, sanitizers 17/17, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build, connected to kawa with music.
 - Open: missed pages during takeover, H1 rare ordering, H2 silent loss and headset.
+
+## 2026-12-27T23:07:04Z - Claude Opus 5.6 - Missed takeovers explained, one cause fixed
+
+- A retry that fell due while another device's incoming link was being set up (0.25 s) broke that link. Attempts now wait for it, at most 10 s. The wait is shown by host tests only; no board run hit that moment.
+- 24 takeovers with the fix: 22 in, with music and hands-free. One page went unheard (the board pages itself for 2.6 s and else listens 11 ms every 1.28 s), one hit the known dead link after closing from both ends.
+- Host 111/111, sanitizers 17/17, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build, connected to kawa. arisu's Bluetooth is off again.
+- Open: H1 rare ordering, H2 silent loss and headset.
