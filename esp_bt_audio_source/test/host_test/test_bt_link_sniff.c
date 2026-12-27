@@ -215,11 +215,14 @@ void test_both_profiles_a2dp_stops_first(void)
     a2dp_reason(HEADSET, true);
     hfp_audio(HEADSET, true);
     ASSERT_CALLS(1U, 0U);
+    /* The call still needs the link awake, and the stack has just switched
+     * sniff back on for the stopped stream: the block is said again. */
     a2dp_reason(HEADSET, false);
-    ASSERT_CALLS(1U, 0U);            /* the call still needs the link awake */
+    ASSERT_CALLS(2U, 0U);
     hfp_audio(HEADSET, false);
-    ASSERT_CALLS(1U, 1U);
+    ASSERT_CALLS(2U, 1U);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(HEADSET, s_last_bda, 6U);
+    TEST_ASSERT_EQUAL_STRING("BBA", s_order);
 }
 
 void test_both_profiles_hfp_stops_first(void)
@@ -228,13 +231,13 @@ void test_both_profiles_hfp_stops_first(void)
     a2dp_reason(HEADSET, true);
     ASSERT_CALLS(1U, 0U);
     hfp_audio(HEADSET, false);
-    ASSERT_CALLS(1U, 0U);            /* the stream still needs it */
-    hfp_audio(HEADSET, false);       /* said twice: still nothing */
-    ASSERT_CALLS(1U, 0U);
+    ASSERT_CALLS(2U, 0U);            /* the stream still needs it: said again */
+    hfp_audio(HEADSET, false);       /* a reason not held: nothing */
+    ASSERT_CALLS(2U, 0U);
     a2dp_reason(HEADSET, false);
-    ASSERT_CALLS(1U, 1U);
+    ASSERT_CALLS(2U, 1U);
     a2dp_reason(HEADSET, false);
-    ASSERT_CALLS(1U, 1U);
+    ASSERT_CALLS(2U, 1U);
 }
 
 void test_a2dp_profile_closing_under_a_call_keeps_the_link_awake(void)
@@ -248,9 +251,9 @@ void test_a2dp_profile_closing_under_a_call_keeps_the_link_awake(void)
 
     /* A2DP goes without a stop event; the ACL and the call stay. */
     a2dp_connection(ESP_A2D_CONNECTION_STATE_DISCONNECTED, 7);
-    ASSERT_CALLS(1U, 0U);
+    ASSERT_CALLS(2U, 0U);
     hfp_audio(HEADSET, false);
-    ASSERT_CALLS(1U, 1U);
+    ASSERT_CALLS(2U, 1U);
 }
 
 void test_hfp_closing_under_a_stream_keeps_the_link_awake(void)
@@ -260,9 +263,9 @@ void test_hfp_closing_under_a_stream_keeps_the_link_awake(void)
     /* bt_hfp_ag_events.c on a service-level disconnect, no audio event. */
     bt_link_set_sniff_allowed(HEADSET, BT_LINK_ACTIVE_FOR_HFP_AUDIO, true,
                               "HFP closed");
-    ASSERT_CALLS(1U, 0U);
+    ASSERT_CALLS(2U, 0U);
     a2dp_reason(HEADSET, false);
-    ASSERT_CALLS(1U, 1U);
+    ASSERT_CALLS(2U, 1U);
 }
 
 /* ---- other links, late events ---- */

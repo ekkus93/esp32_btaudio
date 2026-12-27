@@ -66,8 +66,14 @@ void bt_link_set_sniff_allowed(const uint8_t *remote_bda,
          * that arrives after its link is gone, must not touch the policy of
          * the link that is streaming. */
         if (!is_tracked(remote_bda) || s_link.reasons == 0U) return;
+        if ((s_link.reasons & (unsigned)reason) == 0U) return;
         s_link.reasons &= ~(unsigned)reason;
-        if (s_link.reasons == 0U) apply_policy(remote_bda, true, tag);
+        /* Another reason still holds the link awake. Say so again: the stack
+         * switches sniff back on by itself when a stream stops (bta_av sets
+         * the policy on suspend), which would undo the block under a call
+         * that began while music was playing. The link then sniffed at
+         * 100 ms and the call lost one frame in ten in both directions. */
+        apply_policy(remote_bda, s_link.reasons == 0U, tag);
         return;
     }
     if (!is_tracked(remote_bda)) {
