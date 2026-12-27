@@ -229,7 +229,19 @@ Obtain explicit confirmation before flashing either board or writing to the WROO
 - [x] **H5 · HFP connection** — Inject service-level connection timeout with no report and with a late report in host tests. Verify bounded recovery and a successful later request. Record device evidence separately if the slow connection recurs.
 
   `98a11d8e`, host: 5 new cases in `test_bt_hfp_connection` (19). After a timeout with no report the next request is refused for 10 s and then goes out; no disconnect is made up, and a late report still settles the state. The slow connection did not recur on hardware.
-- [ ] **H5 · Downlink** — Starve the actual playback ring, then restore valid samples. Compare CVSD and mSBC audio, padding, `STATS_DL5` and health transitions. Confirm an unrelated degradation survives recovery.
+- [x] **H5 · Downlink** — Starve the actual playback ring, then restore valid samples. Compare CVSD and mSBC audio, padding, `STATS_DL5` and health transitions. Confirm an unrelated degradation survives recovery.
+
+  `d98bf99a` plus a temporary probe (not committed) that pauses the playback producer for 1.5 s; kawa, sound recorded there. Per codec, once during a tone and once on the live S3 input:
+
+  | | mSBC | CVSD |
+  |---|---|---|
+  | Silent frames per starvation | 190, 183 | 192, 187 |
+  | Partial frames per starvation | 1 | 1 |
+  | `STATS_DL5` alerts | 1 each | 1 each |
+  | Health | DEGRADED/TIMEOUT, then OK/RECOVERED 2.2 to 2.3 s later | the same |
+  | Recording | tone, 1.4 s silence, tone | the same |
+
+  Unrelated degradation (probe variant that discards audio, both codecs): set before or during a starvation, it was still there after the alert had cleared, with no RECOVERED event from the alert.
 
 ### Found while testing, not on the list
 
@@ -238,3 +250,5 @@ Obtain explicit confirmation before flashing either board or writing to the WROO
 - **Lowest free heap 1.6 to 2.6 KB**, five sessions, no failed allocation at those moments and no leak. It comes with calls started in quick succession, not with a single call (5.3 KB). Which allocation takes it is not known.
 - **Choppy music (headset), fixed.** Heard by the project owner. Two causes. (1) Packets waiting for the radio were shrunk in place and split the large free block: 17 KB free, largest block 4,096 bytes, a packet needs 4,112; 30 packets lost in a 10 s tone. (2) Below the heap reserve the data callback answered 0; the stack books those frames as owed and makes them up in a burst, which filled the queue again. After one radio disturbance this went on until the stream was restarted (about 200 holds per 10 s tone; 0 after STOP and START). Now each packet moves to a buffer of its own size when it is queued, and is dropped there if the heap is low. Host: `test_bt_a2dp_tx_shrink`, `test_a2dp_data_callback_diagnostics`. Headset: 8 tones of 10 s after 10 calls, no packet lost. Open: no radio disturbance occurred in those runs, so recovery from one is not yet seen on the board; listening.
 - While a call is being set up its buffers take the heap under the reserve, so music falls silent until the call starts. Normally well under a second; the first call after a connect took the headset 3 to 5 s.
+- **A live source that comes back with nothing queued recovers slowly.** With the probe variant that discards audio instead of pausing it, the playback ring restarts empty and the source only delivers in real time, so there is no reserve: single short frames (10 to 14) for 4 to 5 s, and the alert clears only after them. Not changed.
+- **Crossed connection at boot, not recovered once.** kawa connected in while the board was paging it; the link was closed after 4 s (reason 0x16) and kawa did not answer the five tries that followed. `CONNECT` about a minute later worked. In the earlier case (H2) it recovered without help.

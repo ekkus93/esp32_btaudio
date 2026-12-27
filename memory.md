@@ -976,3 +976,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Bluedroid re-enables the role switch offer when a stream closes, so only the first link after a boot was sure to be central. Fixed with a wrapper around btsnd_hcic_create_conn: 5 of 5 central (before: 3 of 3 peripheral). Call after a reconnect: 0.8% loss.
 - Host 111/111, sanitizers 17/17, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build and is connected to kawa.
 - Open: H2 silent loss and headset, H3 second peer, H5 downlink.
+
+## 2026-12-27T22:02:48Z - Claude Opus 5.6 - H5 downlink starvation done on hardware with kawa
+
+- Temporary probe build paused the playback producer for 1.5 s in a call: one alert, counted silence, one recovery per starvation on mSBC and CVSD; the tone returned in kawa's recording. An unrelated DEGRADED state survived.
+- Findings, not changed: a live source returning with nothing queued leaves short gaps for 4-5 s; one crossed connection at boot used up all five tries, a later CONNECT worked.
+- Probe removed; the WROOM32 runs the normal build of d98bf99a again, connected to kawa with music.
+- Open: H1 rare ordering, H2 silent loss and headset, H3 second peer.
