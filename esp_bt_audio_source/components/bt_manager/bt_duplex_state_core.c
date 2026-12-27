@@ -446,10 +446,20 @@ esp_err_t bt_duplex_recover(uint32_t generation,
     if (err == ESP_OK && !has_fault) {
         err = bt_duplex_illegal_locked();
     }
-    if (err == ESP_OK && !bt_duplex_transient_resources_stopped_locked()) {
+    /* A faulted audio link counts as stopped here: FAULTED has no other way
+     * out, and the caller has asked the stack to drop the link. The I2S side
+     * must have stopped cleanly; a faulted or quarantined writer stays. */
+    const bool audio_faulted =
+        g_bt_duplex_ctx.snapshot.hfp_audio_state == BT_HFP_AUDIO_FAULTED;
+    const bool stopped =
+        bt_duplex_transient_resources_stopped_locked() ||
+        (audio_faulted &&
+         g_bt_duplex_ctx.snapshot.i2s_state == BT_HFP_I2S_STOPPED);
+    if (err == ESP_OK && !stopped) {
         err = bt_duplex_illegal_locked();
     }
 
+    bool audio_changed = false;
     bool profile_changed = false;
     uint64_t health_count = 0U;
     uint32_t new_generation = 0U;
@@ -470,12 +480,23 @@ esp_err_t bt_duplex_recover(uint32_t generation,
                 BT_HFP_PROFILE_DISCONNECTED;
             profile_changed = true;
         }
+        if (audio_faulted) {
+            g_bt_duplex_ctx.snapshot.hfp_audio_state =
+                BT_HFP_AUDIO_DISCONNECTED;
+            g_bt_duplex_ctx.snapshot.codec = BT_HFP_CODEC_NONE;
+            audio_changed = true;
+        }
         g_bt_duplex_ctx.snapshot.counters.recoveries++;
         *new_generation_out = new_generation;
     }
     err = bt_duplex_unlock_result(err);
     if (err != ESP_OK) return err;
 
+    if (audio_changed) {
+        note_delivery_result(bt_hfp_event_emit_audio(
+            BT_HFP_AUDIO_DISCONNECTED, BT_HFP_CODEC_NONE, new_generation),
+            new_generation, peer_mac);
+    }
     if (profile_changed) {
         note_delivery_result(bt_hfp_event_emit_profile(
             BT_HFP_PROFILE_DISCONNECTED, peer_mac, new_generation),

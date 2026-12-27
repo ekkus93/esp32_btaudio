@@ -252,6 +252,58 @@ esp_err_t bt_hfp_audio_start(void)
     return ESP_OK;
 }
 
+/* The way out of a fault that left nothing running: the explicit stop.
+ *
+ * A start whose audio link never reported (seen on hardware: ten seconds
+ * without an event from the stack) leaves the audio state FAULTED, the
+ * health FAULTED and this operation TIMED_OUT, with the I2S writer stopped
+ * cleanly. Nothing cleared any of the three, so every later start and stop
+ * was refused until a reboot. A stop is the operator saying "put it away":
+ * ask the stack once more to drop the audio link (it may have come up after
+ * the wait ran out), then start a fresh session generation, so a late event
+ * of the faulted attempt is still recognised as stale. */
+static esp_err_t recover_after_fault(const bt_duplex_snapshot_t *duplex)
+{
+    esp_err_t err = control_lock();
+    if (err != ESP_OK) return err;
+    if (s_control.snapshot.api_active || s_control.snapshot.pending) {
+        return control_unlock(ESP_ERR_INVALID_STATE);
+    }
+    s_control.snapshot.serial++;
+    if (s_control.snapshot.serial == 0U) s_control.snapshot.serial = 1U;
+    const uint32_t serial = s_control.snapshot.serial;
+    s_control.snapshot.api_active = true;
+    s_control.snapshot.type = BT_HFP_AUDIO_OPERATION_STOP;
+    s_control.snapshot.stop_calls++;
+    (void)control_unlock(ESP_OK);
+
+    /* Refused when there is no audio link, which is the usual case. */
+    if (duplex->hfp_profile_state == BT_HFP_PROFILE_SLC_CONNECTED) {
+        (void)issue_cleanup_disconnect(serial);
+    }
+
+    uint32_t new_generation = 0U;
+    err = bt_duplex_recover(duplex->session_generation, duplex->peer_mac,
+                            &new_generation);
+
+    if (control_lock() == ESP_OK) {
+        if (serial == s_control.snapshot.serial) {
+            s_control.snapshot.api_active = false;
+            s_control.snapshot.pending = false;
+            s_control.snapshot.last_error = err;
+            if (err == ESP_OK) {
+                s_control.snapshot.state = BT_HFP_AUDIO_OPERATION_IDLE;
+                s_control.snapshot.generation = new_generation;
+                s_control.snapshot.successful_stops++;
+            } else {
+                s_control.snapshot.stop_failures++;
+            }
+        }
+        (void)control_unlock(ESP_OK);
+    }
+    return err;
+}
+
 esp_err_t bt_hfp_audio_stop(void)
 {
     esp_err_t err = context_ensure();
@@ -261,6 +313,12 @@ esp_err_t bt_hfp_audio_stop(void)
     err = bt_duplex_get_snapshot(&duplex);
     if (err != ESP_OK) return err;
     if (!duplex.peer_valid) return ESP_ERR_INVALID_STATE;
+    if (duplex.i2s_state == BT_HFP_I2S_STOPPED &&
+        duplex.health == BT_AUDIO_HEALTH_FAULTED &&
+        (duplex.hfp_audio_state == BT_HFP_AUDIO_FAULTED ||
+         duplex.hfp_audio_state == BT_HFP_AUDIO_DISCONNECTED)) {
+        return recover_after_fault(&duplex);
+    }
     if (duplex.hfp_audio_state == BT_HFP_AUDIO_DISCONNECTED &&
         duplex.i2s_state == BT_HFP_I2S_STOPPED) {
         return ESP_OK;
