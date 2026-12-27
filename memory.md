@@ -948,3 +948,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Lowest free heap seen today: 2,576 bytes (once, moment unknown). Watch MIN_FREE in later runs.
 - Headset checks (H1, H2, H4) not started: the LG headset did not answer pages (0x04) after the switch.
 - Host 110/110, 13 HFP sanitizer scripts, device build clean, sdkconfig unchanged. The WROOM32 runs this build.
+
+## 2026-12-27T17:59:04Z - Claude Opus 5.6 - Headset checks H1 and H4 on 206edbd3
+
+- LG HBS750, mSBC: 20 calls, music paused and came back once per call; STOP respected; no handoff failure. One call with a tone lost 0.4% uplink packets (earlier headset calls 9-17%).
+- SCAN during music refused, stream undisturbed. H4 ticked.
+- MIN_FREE dipped to 2,000 bytes once and could not be reproduced (5.3 KB floor over 14 calls after a restart, no leak).
+- Waiting for the user: how the tones and the call sounded; H2 (loss of the headset during music).
