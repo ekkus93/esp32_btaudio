@@ -6,6 +6,7 @@
 #include "bt_manager.h"
 #include "bt_pairing_store.h"
 #include "bt_hfp_manager.h"
+#include "bt_hfp_ag.h"
 #include "bt_link_role.h"
 #include <string.h>
 
@@ -58,6 +59,7 @@ static void apply_connection_policy(a2dp_bound_profile_event_t *bound)
         err = refresh_bound_generation(
             bound->peer_mac, bound->conn_handle, bound->lifecycle_serial,
             false, bound->generation, &bound->generation);
+        bt_hfp_ag_resync_session(bound->peer_mac);
     } else if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) {
         record_rejected_bound_event(
             bound->generation, bound->peer_mac, "PROFILE_POLICY_REJECTED");
@@ -160,6 +162,7 @@ void bt_events_handle_a2dp_connection(const esp_a2d_cb_param_t *param) {
         esp_bd_addr_t tmp_addr = {0};
         safe_memcpy(tmp_addr, sizeof(tmp_addr), param->conn_stat.remote_bda, sizeof(tmp_addr));
         bt_link_note_profile(tmp_addr, BT_LINK_PROFILE_A2DP, true, "A2DP open");
+        bt_link_accept_note_profile_open(tmp_addr);
         bt_connection_state_cb(param->conn_stat.state, tmp_addr);
 
         if (s_autostart_enabled) {

@@ -67,6 +67,18 @@ void bt_connection_manager_get_page_timeout_for_test(
 uint32_t bt_connection_manager_get_late_events_for_test(void);
 #endif
 
+/* What bt_connect() may do about a connection the user asked for. */
+typedef enum {
+    BT_EXPLICIT_CONNECT_GO = 0,   /* open it now */
+    BT_EXPLICIT_CONNECT_FOLLOWS,  /* an open to another device is ending; the
+                                   * manager opens this one after it */
+    BT_EXPLICIT_CONNECT_BUSY,     /* another device is connecting */
+} bt_explicit_connect_t;
+
+/* A connect the user asked for: ends the attempts to get another device
+ * back. Ask before every such open. Not with the bt_ctx lock held. */
+bt_explicit_connect_t bt_connection_manager_explicit_connect(const uint8_t bda[6]);
+
 #ifdef __cplusplus
 }
 #endif

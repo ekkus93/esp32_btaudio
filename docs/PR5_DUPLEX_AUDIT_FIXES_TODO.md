@@ -212,17 +212,33 @@ Obtain explicit confirmation before flashing either board or writing to the WROO
 - [ ] **H2 · ACL loss** — Cause an abrupt supervision timeout during streaming. Record the reason and event order. Reconnect the same headset without a prior suspend, verify a fresh sniff-disable call and have a second peer join and leave without disrupting the stream.
 
   Partly done, kawa (`9ae00497` and the role fix after it): Bluetooth cut during music, reason 0x15 (kawa signs off when it is switched off, so this was not a supervision timeout). Order: link closed, stream stopped, A2DP disconnected, reconnect started. After a 10 s cut (2 of 2) the second try connected, sniff was blocked again without a prior suspend, and the music started by itself; the tone after it was clean. Headset: 20 minutes of tones, never lost. Open: a silent loss (0x08), the headset, the second peer.
+
+  Second peer, kawa streaming, arisu (Realtek) joining: refused cleanly, left again after 4 s; kawa's stream did not stop and no packet was dropped. In a call: 4 of 1,364 packets lost while arisu joined and left, 1 of 937 before, 3 of 938 after. Open now: the silent loss (0x08) and the headset.
 - [ ] **H3 · Reconnect** — With two peers, capture target addresses, timeout settings, takeover, cancellation, five failed ordinary pages, no sixth and a later successful connection. Include an incoming connection racing boot.
 
   Seen once, `98a11d8e`: kawa connected in while the boot connect was running; the link was replaced about 10 s later and streaming resumed without help. Open: the rest.
 
   Kawa off for 32 s: five tries, 6.6 s apart, then "Max reconnection attempts reached", no sixth in the following minute, and a later CONNECT worked. So a device that stays away for more than about 33 s has to connect by itself or be connected by hand. Open: two peers, takeover and cancellation.
+
+  Two peers (kawa, arisu). Three faults found and fixed:
+
+  - CONNECT to another device while the board was trying to get the previous one back was answered `OK|CONNECT|INITIATED` and then lost: the tries for the old device went on. The stack takes one open at a time and silently drops a second. CONNECT now ends the old tries and, with a page running, follows when it has ended (`test_bt_reconnect_routing`, 5 cases). Board: 3 of 3, with CONNECT during a page, after DISCONNECT during a page, and between tries. A connect that has to follow gets up to five tries, a direct one gets one. With a third device already connecting, CONNECT is refused.
+  - A device that took over could lose its hands-free link: the stack reported it while the session was still the previous device's, and the session never learned of it (`WRONG_PEER=1`, `ILLEGAL=1`; HFP CONNECT then hung, HFP DISCONNECT did nothing). It is now remembered and handed to the new session (`test_bt_hfp_ag`, 3 cases). Board: same early report, link kept.
+  - See the next item for the third.
+
+  Takeover while the board retries the other device: kawa got in during a pause and after a page, 3 of 5; twice its page went unanswered (`br-connection-page`). Not explained. Open: a race at boot (seen, see the end).
 - [ ] **H3 · Roles and authentication** — Compare requested and negotiated roles before and after F12 for incoming, outgoing, concurrent and manual reconnects. Measure call quality and streaming continuity. Investigate any 0x05 authentication failure separately using the event trace.
 
   Partly done: see the F12 results. Open: concurrent peers and the 0x05 failure, which did not recur.
+
+  **F12 regression, fixed.** arisu could not connect to an idle board at all: accepted as central, its link was dead 4 of 4 times and no profile opened; as peripheral it works. The board now learns this: a link accepted as central that ends after 5 s or more without a profile makes it accept that peer as peripheral until the next restart (`test_bt_link_acl`). Board: first try dead, second and third connected. So such a device needs a second try after each restart. kawa is still accepted as central, confirmed by kawa's own view.
+
+  The log's "ACL role is" came from Bluedroid, which notes the role it wished for. For links accepted as peripheral it could say central; corrected. Open: 0x05, not seen.
 - [ ] **H3 · Profileless ACL** — Close the first peer's profiles while its ACL remains. Try CONNECT to a second peer before and after ACL release. If SDP fails, implement and verify a bounded wait or a clear busy response.
 
   Seen, kawa to headset: `DISCONNECT` closes music only. While the hands-free link stayed up, CONNECT to the headset failed at once (`Conn Limit Exceeded`, 6 of 6), and `HFP DISCONNECT` was refused because it looked for the music peer. Fixed: it now closes the link of the session's peer (`test_hfp_disconnect_works_after_music_is_gone`); on the board kawa's ACL was gone within 0.3 s and the next CONNECT paged the headset. Open: an ACL that stays with no profile at all.
+
+  With kawa's hands-free link still closing (31 s, see "Closing a link from both ends"), five opens to arisu failed at once with `Conn Limit Exceeded` and used up all tries. An explicit wait or busy answer for this case is not implemented. Open.
 - [x] **H4 · Playback** — Repeat raw SCAN under playback on the laptop and headset. Capture feed holds, heap minima, gaps and endpoint selection. If starvation recurs, fix it and repeat the same sequence.
 
   Laptop part done, kawa. Starvation recurred: 4 of 5 scans during playback gave 266 to 423 feed holds each, right after boot, after calls and after a reconnect. Fix (project owner's decision): SCAN is refused with `ERR|SCAN|BUSY|AUDIO_ACTIVE` while music plays, a call is up or changing state, or music paused for a call has not restarted. Same sequence repeated: refused during music (4 of 4), during a call and right after it; 0 feed holds in the 5 s after 3 of the 4 refusals during music, and one 1 s burst of 21 holds starting 2 s after the other, cause not known. With the music stopped the scan ran, found a device, and START brought the music back. Host: `test_bt_scan`, `test_bt_duplex_policy` (`test_audio_busy_*`), `test_integration_flows`. Headset, `206edbd3`: SCAN during music refused, 0 feed holds. Two 10 s tones without a feed hold. Not covered: music that starts while a scan is already running.

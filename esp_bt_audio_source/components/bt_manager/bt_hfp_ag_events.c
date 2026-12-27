@@ -34,12 +34,29 @@ static void note_policy_result(esp_err_t err)
     }
 }
 
+static void note_link_locked(const char *peer_mac,
+                             bt_hfp_ag_connection_state_t state)
+{
+    if (peer_mac == NULL) return;
+    if (state == BT_HFP_AG_CONNECTION_DISCONNECTED &&
+        strcasecmp(peer_mac, g_bt_hfp_ag.link_peer) != 0) {
+        return;   /* the end of another device's attempt */
+    }
+    (void)snprintf(g_bt_hfp_ag.link_peer, sizeof(g_bt_hfp_ag.link_peer),
+                   "%s", peer_mac);
+    g_bt_hfp_ag.link_state = state;
+}
+
+static void apply_connection_state(const char *peer_mac,
+                                   bt_hfp_ag_connection_state_t state);
+
 void bt_hfp_ag_handle_connection_state(const char *peer_mac,
                                        bt_hfp_ag_connection_state_t state)
 {
     if (bt_hfp_ag_lock() == ESP_OK) {
         g_bt_hfp_ag.snapshot.connection_events++;
         bt_hfp_ag_remember_peer_locked(peer_mac);
+        note_link_locked(peer_mac, state);
         (void)bt_hfp_ag_unlock(ESP_OK);
     }
 
@@ -53,6 +70,32 @@ void bt_hfp_ag_handle_connection_state(const char *peer_mac,
         return;
     }
 
+    apply_connection_state(peer_mac, state);
+}
+
+void bt_hfp_ag_resync_session(const char *peer_mac)
+{
+    if (peer_mac == NULL || bt_hfp_ag_lock() != ESP_OK) return;
+    const bt_hfp_ag_connection_state_t state = g_bt_hfp_ag.link_state;
+    const bool has_link = strcasecmp(peer_mac, g_bt_hfp_ag.link_peer) == 0 &&
+        (state == BT_HFP_AG_CONNECTION_CONNECTING ||
+         state == BT_HFP_AG_CONNECTION_RFCOMM_CONNECTED ||
+         state == BT_HFP_AG_CONNECTION_SLC_CONNECTED);
+    (void)bt_hfp_ag_unlock(ESP_OK);
+
+    bt_duplex_snapshot_t snapshot;
+    if (!has_link || !get_session(peer_mac, &snapshot) ||
+        !snapshot.peer_valid ||
+        strcasecmp(peer_mac, snapshot.peer_mac) != 0 ||
+        snapshot.hfp_profile_state != BT_HFP_PROFILE_DISCONNECTED) {
+        return;
+    }
+    apply_connection_state(peer_mac, state);
+}
+
+static void apply_connection_state(const char *peer_mac,
+                                   bt_hfp_ag_connection_state_t state)
+{
     bt_duplex_snapshot_t snapshot;
     if (!get_session(peer_mac, &snapshot)) return;
     bt_hfp_profile_state_t mapped;
@@ -74,8 +117,20 @@ void bt_hfp_ag_handle_connection_state(const char *peer_mac,
         bt_hfp_ag_handle_invalid_event();
         return;
     }
-    esp_err_t err = bt_duplex_set_hfp_profile_state(
-        snapshot.session_generation, peer_mac, mapped);
+    esp_err_t err = ESP_OK;
+    if (mapped == BT_HFP_PROFILE_SLC_CONNECTED && snapshot.peer_valid &&
+        strcasecmp(peer_mac, snapshot.peer_mac) == 0 &&
+        snapshot.hfp_profile_state == BT_HFP_PROFILE_DISCONNECTED) {
+        /* The session has not seen the link begin: that report came before
+         * the session did. */
+        err = bt_duplex_set_hfp_profile_state(
+            snapshot.session_generation, peer_mac, BT_HFP_PROFILE_CONNECTING);
+        snapshot.hfp_profile_state = BT_HFP_PROFILE_CONNECTING;
+    }
+    if (err == ESP_OK) {
+        err = bt_duplex_set_hfp_profile_state(
+            snapshot.session_generation, peer_mac, mapped);
+    }
     if (err == ESP_OK) {
         err = bt_manager_hfp_policy_note_hfp_profile_transition(
             snapshot.session_generation, peer_mac,
@@ -393,6 +448,7 @@ static void production_event_callback(esp_hf_cb_event_t event,
             bt_link_log_role(param->conn_stat.remote_bda, "HFP SLC");
             bt_link_note_profile(param->conn_stat.remote_bda,
                                  BT_LINK_PROFILE_HFP, true, "HFP open");
+            bt_link_accept_note_profile_open(param->conn_stat.remote_bda);
         } else if (param->conn_stat.state ==
                    ESP_HF_CONNECTION_STATE_DISCONNECTED) {
             bt_link_note_profile(param->conn_stat.remote_bda,

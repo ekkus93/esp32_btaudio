@@ -76,9 +76,24 @@ bool bt_link_acl_take_handle(const uint8_t *remote_bda, uint16_t *handle);
 #define BT_LINK_ACCEPT_PERIPHERAL 0x01U
 /* The role to accept an incoming link with. can_switch: the peer is not known
  * to lack role switch; links: number of ACL links up; paging: this device is
- * opening one. Central only with nothing else going on; see
- * bt_acl_accept_role.c. */
-uint8_t bt_link_accept_role(bool can_switch, unsigned links, bool paging);
+ * opening one; failed_before: bt_link_accept_central_failed(). Central only
+ * with nothing else going on; see bt_acl_accept_role.c. */
+uint8_t bt_link_accept_role(bool can_switch, unsigned links, bool paging,
+                            bool failed_before);
+
+/* Learning which peers cannot take the role change (bt_link_acl.c). A link
+ * accepted as central that ends without any profile having opened, after at
+ * least this long, was dead: a working one has a profile within a second, and
+ * one opened only for a service search is closed again within about 4 s. */
+#define BT_LINK_ACCEPT_DEAD_MS 5000U
+void bt_link_accept_note(const uint8_t *remote_bda, uint8_t role,
+                         uint32_t now_ms);
+void bt_link_accept_note_profile_open(const uint8_t *remote_bda);
+/* The link ended. True if that marked the peer just now. */
+bool bt_link_accept_note_closed(const uint8_t *remote_bda, uint32_t now_ms);
+bool bt_link_accept_central_failed(const uint8_t *remote_bda);
+/* The current link to this peer was accepted as peripheral. */
+bool bt_link_accepted_as_peripheral(const uint8_t *remote_bda);
 
 #if BT_MANAGER_REAL_STACK
 /* Call when a profile reports remote_bda disconnected. If the stack has no

@@ -983,3 +983,13 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Findings, not changed: a live source returning with nothing queued leaves short gaps for 4-5 s; one crossed connection at boot used up all five tries, a later CONNECT worked.
 - Probe removed; the WROOM32 runs the normal build of d98bf99a again, connected to kawa with music.
 - Open: H1 rare ordering, H2 silent loss and headset, H3 second peer.
+
+## 2026-12-27T22:33:14Z - Claude Opus 5.6 - H3 with a second device: three faults fixed
+
+- CONNECT to another device during reconnect tries was accepted and lost; it now replaces the tries (3 of 3 on the board).
+- A device taking over could lose its hands-free link in the board's session; the link is now remembered and handed over.
+- F12 regression: arisu (Realtek) could not connect to an idle board, its link is dead when the board takes the central role. The board learns this after one dead link, until restart.
+- The logged ACL role was Bluedroid's wish, not the fact; corrected for accepted links.
+- Second device joining and leaving does not disturb kawa's music or call.
+- Host 111/111, sanitizers 17/17, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build, connected to kawa. arisu's Bluetooth is off again.
+- Open: missed pages during takeover (2 of 5), connect while an old link is still closing, H1 rare ordering, H2 silent loss and headset.

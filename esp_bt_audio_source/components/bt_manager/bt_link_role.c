@@ -17,7 +17,8 @@ extern uint8_t BTM_GetRole(uint8_t *remote_bd_addr, uint8_t *p_role);
  *
  *  - Links this device opens: central, no role switch offered to the peer.
  *  - Links a peer opens: central when nothing else is going on, peripheral
- *    with another link up or being opened (bt_acl_accept_role.c says why).
+ *    with another link up or being opened, or for a peer whose link was dead
+ *    as central before (bt_acl_accept_role.c says why).
  *  - A page and an incoming link from the same peer at the same moment:
  *    peripheral if the incoming one survives.
  *  - A peer that refuses the switch in the connection setup: the link comes
@@ -38,6 +39,8 @@ void bt_link_log_role(const uint8_t *remote_bda, const char *tag)
     memcpy(bda, remote_bda, sizeof(bda));
     uint8_t role = BT_LINK_ROLE_CENTRAL;
     if (BTM_GetRole(bda, &role) != 0U) return;
+    /* Bluedroid notes the role it wished for, not the one the link got. */
+    if (bt_link_accepted_as_peripheral(bda)) role = BT_LINK_ROLE_CENTRAL + 1U;
     ESP_LOGI("BT_LINK_ROLE", "%s: ACL role is %s", tag != NULL ? tag : "?",
              role == BT_LINK_ROLE_CENTRAL ? "central" : "peripheral");
 }

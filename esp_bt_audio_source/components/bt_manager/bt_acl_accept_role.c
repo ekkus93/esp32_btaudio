@@ -20,6 +20,12 @@
  * already connected. Accepted without the switch, the same second device is
  * served or refused cleanly and the first link is untouched.
  *
+ * Some peers cannot take the change even on a lone link: a Realtek computer's
+ * link was dead every time (3 of 3) and it could not connect at all; as
+ * peripheral it connects at once. Nothing about a peer tells this beforehand,
+ * so it is learned: after one dead link that peer is accepted as peripheral
+ * until the next restart (bt_link_accept_note_closed()).
+ *
  * Bluedroid's own wish is not used: it follows a "desired role" that
  * bta_dm_adjust_roles() puts back to peripheral every time a profile connects
  * or disconnects.
@@ -45,6 +51,7 @@
 #include "bt_link_role.h"
 #include "esp_idf_version.h"
 #include "esp_log.h"
+#include "platform_timing.h"
 
 /* stack/hcimsgs.h: BOOLEAN btsnd_hcic_accept_conn(BD_ADDR bd_addr, UINT8 role) */
 bool __real_btsnd_hcic_accept_conn(uint8_t *bd_addr, uint8_t role);
@@ -70,12 +77,14 @@ bool __wrap_btsnd_hcic_accept_conn(uint8_t *bd_addr, uint8_t role)
         l2cu_find_lcb_by_state(LINK_CONNECTING) != NULL;
     const unsigned links = BTM_GetNumAclLinks();
     const bool can_switch = btm_dev_support_switch(bd_addr) != 0U;
-    role = bt_link_accept_role(can_switch, links, paging);
+    const bool failed_before = bt_link_accept_central_failed(bd_addr);
+    role = bt_link_accept_role(can_switch, links, paging, failed_before);
+    bt_link_accept_note(bd_addr, role, (uint32_t)platform_get_time_ms());
     ESP_LOGI("BT_LINK_ROLE",
              "incoming link: accepting as %s (peer can switch %d, %u links "
-             "up, paging %d)",
+             "up, paging %d, failed as central before %d)",
              role == BT_LINK_ACCEPT_CENTRAL ? "central" : "peripheral",
-             (int)can_switch, links, (int)paging);
+             (int)can_switch, links, (int)paging, (int)failed_before);
 #endif
     return __real_btsnd_hcic_accept_conn(bd_addr, role);
 }

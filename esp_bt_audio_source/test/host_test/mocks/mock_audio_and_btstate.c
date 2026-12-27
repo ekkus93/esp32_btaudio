@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
+#include "bt_reconnect_ops.h"
 #include "esp_err.h"
 #include "bt_api.h"
 #include "esp_bt.h"
@@ -415,6 +416,11 @@ __attribute__((weak)) void bt_duplex_state_deinit(void) {
 /* Tests without the real connection manager: no open is ever cancelled. */
 __attribute__((weak)) void bt_connection_manager_note_cancelled_open(const uint8_t bda[6], bool close_sent) {
     (void)bda; (void)close_sent;
+}
+__attribute__((weak)) void bt_hfp_ag_resync_session(const char *peer_mac) { (void)peer_mac; }
+__attribute__((weak)) bt_explicit_connect_t bt_connection_manager_explicit_connect(const uint8_t bda[6]) {
+    (void)bda;
+    return BT_EXPLICIT_CONNECT_GO;
 }
 __attribute__((weak)) bool bt_connection_manager_open_unresolved(const uint8_t bda[6]) {
     (void)bda;

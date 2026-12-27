@@ -8,6 +8,7 @@
 
 #include "bt_connection.h"
 #include "bt_manager_internal.h"
+#include "bt_reconnect_ops.h"
 #include "util_safe.h"
 #include <string.h>
 
@@ -64,6 +65,25 @@ bt_err_t bt_connect(const char* mac)
     if (bt_connection_manager_open_unresolved(bda)) {
         bt_ctx_unlock();
         ESP_LOGW(TAG, "Connect to %s refused: the previous attempt has not ended yet", mac);
+        return ESP_FAIL;
+    }
+
+    /* The lock is not held across this: it can call into the stack. */
+    bt_ctx_unlock();
+    switch (bt_connection_manager_explicit_connect(bda)) {
+    case BT_EXPLICIT_CONNECT_FOLLOWS:
+        ESP_LOGI(TAG, "Connecting to %s as soon as the current attempt has ended", mac);
+        return ESP_OK;
+    case BT_EXPLICIT_CONNECT_BUSY:
+        ESP_LOGW(TAG, "Connect to %s refused: another device is connecting", mac);
+        return ESP_FAIL;
+    case BT_EXPLICIT_CONNECT_GO:
+    default:
+        break;
+    }
+    if (bt_ctx_lock(PLATFORM_WAIT_FOREVER) != ESP_OK) return ESP_FAIL;
+    if (!bt_ctx.initialized || bt_ctx.connected) {
+        bt_ctx_unlock();
         return ESP_FAIL;
     }
 

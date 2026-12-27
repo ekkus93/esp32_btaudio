@@ -154,6 +154,10 @@ static struct {
     bool cancelled_close_sent;
     esp_bd_addr_t cancelled_addr;
     uint64_t cancelled_ms;
+    /* An explicit connect that waits for the cancelled open to end: the
+     * stack takes no second open while one is running. */
+    bool pending_valid;
+    esp_bd_addr_t pending_addr;
     uint32_t late_events;
 } s_rc;
 
@@ -505,6 +509,7 @@ static void rc_invalidate_locked(void)
     rc_end_round_locked();
     rc_forget_candidate_locked();
     s_rc.next_page_full = false;
+    s_rc.pending_valid = false;
 }
 
 #if defined(UNIT_TEST) || CONFIG_BT_MOCK_TESTING
@@ -590,6 +595,35 @@ static void rc_next_locked(rc_kind_t ended_kind)
     ESP_LOGI(TAG, "Attempting reconnection (%d/%d) to %s",  // NOLINT(bugprone-branch-clone)
              s_reconnect_attempts + 1, BT_RECONNECT_MAX_ATTEMPTS, s_last_connected_addr);
     (void)rc_schedule_locked(RC_KIND_ORDINARY, target, s_reconnect_delay_ms);
+}
+
+/* Connect to addr with a fresh round: up to BT_RECONNECT_MAX_ATTEMPTS opens,
+ * the first at once and with the full page time. False if it could not be
+ * scheduled. */
+static bool rc_start_round_locked(const esp_bd_addr_t addr)
+{
+    util_format_mac(addr, s_last_connected_addr, sizeof(s_last_connected_addr));
+    s_rc.round++;
+    rc_end_round_locked();
+    rc_forget_candidate_locked();
+    s_rc.pending_valid = false;
+    s_reconnect_attempts = 0;
+    s_rc.next_page_full = true;
+    if (s_a2d_conn_state != ESP_A2D_CONNECTION_STATE_CONNECTING) {
+        return rc_schedule_locked(RC_KIND_ORDINARY, addr, 0U);
+    }
+    /* A connection is already coming in. The first open waits for its
+     * outcome, like any attempt that is overtaken by one. */
+    if (++s_rc.op_seq == 0U) s_rc.op_seq = 1U;
+    s_rc.op.valid = true;
+    s_rc.op.id = s_rc.op_seq;
+    s_rc.op.round = s_rc.round;
+    s_rc.op.kind = RC_KIND_ORDINARY;
+    memcpy(s_rc.op.addr, addr, sizeof(s_rc.op.addr));
+    s_rc.op.delay_ms = s_reconnect_delay_ms;
+    s_rc.op.due_ms = ops_now_ms();
+    s_rc.phase = RC_HELD;
+    return true;
 }
 
 /* ---- Entry points ---- */
@@ -791,6 +825,12 @@ static void bt_connection_state_handler(esp_a2d_connection_state_t state, esp_bd
         if (s_rc.late_events != UINT32_MAX) s_rc.late_events++;
         if (state == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
             s_rc.cancelled_valid = false;
+            if (s_rc.pending_valid) {
+                /* The stack is free for the connect that was asked for. */
+                esp_bd_addr_t addr;
+                memcpy(addr, s_rc.pending_addr, sizeof(addr));
+                (void)rc_start_round_locked(addr);
+            }
         }
         rc_unlock();
         /* A page timeout the stack refused to restore gets another try. */
@@ -1345,6 +1385,67 @@ bool bt_connection_manager_late_connected(const uint8_t bda[6])
     return late;
 }
 
+/* The user asks for a connection to bda. That replaces any attempt to get
+ * another device back. The stack handles one open at a time and does not
+ * say so: a second one only changes the address it reports the first under,
+ * and is never made. So an open to another device is closed here, and the
+ * one asked for follows when it has ended (at the latest when its page
+ * times out). */
+bt_explicit_connect_t bt_connection_manager_explicit_connect(const uint8_t bda[6])
+{
+    esp_bd_addr_t open_addr;
+    bt_explicit_connect_t answer = BT_EXPLICIT_CONNECT_GO;
+    if (bda == NULL) return BT_EXPLICIT_CONNECT_BUSY;
+
+    submit_lock();
+    rc_lock();
+    if (s_rc.stopped) {
+        rc_unlock();
+        submit_unlock();
+        return answer;
+    }
+    if (s_rc.phase != RC_OPEN &&
+        s_a2d_conn_state == ESP_A2D_CONNECTION_STATE_CONNECTING &&
+        s_rc.conn_addr_valid &&
+        memcmp(bda, s_rc.conn_addr, sizeof(s_rc.conn_addr)) != 0) {
+        /* Another device is connecting, not on this module's behalf: it
+         * connected in, or it was asked for just before. */
+        rc_unlock();
+        submit_unlock();
+        return BT_EXPLICIT_CONNECT_BUSY;
+    }
+    const bool other_round = s_rc.phase != RC_IDLE && s_rc.op.valid &&
+        memcmp(bda, s_rc.op.addr, sizeof(s_rc.op.addr)) != 0;
+    const bool close_open = other_round && s_rc.phase == RC_OPEN;
+    if (other_round) {
+        ESP_LOGI(TAG, "Another device asked for: reconnection to %s abandoned",
+                 s_last_connected_addr);
+        memcpy(open_addr, s_rc.op.addr, sizeof(open_addr));
+        rc_invalidate_locked();
+        s_reconnect_attempts = 0;
+        if (close_open) {
+            /* Before the close: its report may come at once. */
+            rc_note_cancelled_locked(open_addr, true);
+        }
+    }
+    /* (Asking also drops a note that is too old.) */
+    if (!rc_is_cancelled_locked(bda) && s_rc.cancelled_valid) {
+        memcpy(s_rc.pending_addr, bda, sizeof(s_rc.pending_addr));
+        s_rc.pending_valid = true;
+        answer = BT_EXPLICIT_CONNECT_FOLLOWS;
+    }
+    rc_unlock();
+
+    if (close_open && ops_close(open_addr) != ESP_OK) {
+        rc_lock();
+        if (rc_is_cancelled_locked(open_addr)) s_rc.cancelled_close_sent = false;
+        rc_unlock();
+    }
+    submit_unlock();
+    rc_sync_page_timeout();
+    return answer;
+}
+
 /* Connect to a known headset the way a lost one is got back: up to
  * BT_RECONNECT_MAX_ATTEMPTS opens, the first at once. This is what the boot
  * auto-connect uses. A single open is not enough there: a headset that pages
@@ -1363,28 +1464,7 @@ esp_err_t bt_connection_manager_connect_with_retries(const char *mac)
         rc_unlock();
         return ESP_ERR_INVALID_STATE;
     }
-    util_format_mac(addr, s_last_connected_addr, sizeof(s_last_connected_addr));
-    s_rc.round++;
-    rc_end_round_locked();
-    rc_forget_candidate_locked();
-    s_reconnect_attempts = 0;
-    s_rc.next_page_full = true;
-    bool ok = true;
-    if (s_a2d_conn_state == ESP_A2D_CONNECTION_STATE_CONNECTING) {
-        /* A connection is already coming in. The first open waits for its
-         * outcome, like any attempt that is overtaken by one. */
-        if (++s_rc.op_seq == 0U) s_rc.op_seq = 1U;
-        s_rc.op.valid = true;
-        s_rc.op.id = s_rc.op_seq;
-        s_rc.op.round = s_rc.round;
-        s_rc.op.kind = RC_KIND_ORDINARY;
-        memcpy(s_rc.op.addr, addr, sizeof(s_rc.op.addr));
-        s_rc.op.delay_ms = s_reconnect_delay_ms;
-        s_rc.op.due_ms = ops_now_ms();
-        s_rc.phase = RC_HELD;
-    } else {
-        ok = rc_schedule_locked(RC_KIND_ORDINARY, addr, 0U);
-    }
+    const bool ok = rc_start_round_locked(addr);
     rc_unlock();
     return ok ? ESP_OK : ESP_FAIL;
 }

@@ -3,6 +3,7 @@
  * the stack, and reach the real bt_connection_manager.c; only the clock,
  * timer, work queue and stack are fakes. */
 #include <string.h>
+#include <strings.h>
 
 #include "unity.h"
 #include "bt_manager.h"
@@ -425,6 +426,88 @@ void test_f2_another_peer_connecting_in_after_the_cancelled_open_is_accepted(voi
         bt_connection_manager_get_last_connected_addr_for_test());
 }
 
+/* ---- An explicit CONNECT while another device is being got back ---- */
+
+static const uint8_t WANTED[6] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
+#define WANTED_MAC "11:22:33:44:55:66"
+
+void test_connect_to_another_device_ends_the_round_that_is_waiting(void)
+{
+    bt_ctx.initialized = true;
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE);
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE);
+    TEST_ASSERT_TRUE(fake_reconnect_timer_armed());
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_connect(WANTED_MAC));
+    TEST_ASSERT_EQUAL(1, mock_a2dp_get_connect_calls());
+    assert_no_page_and_no_timer(0U);
+
+    /* It fails: the old device is not paged again either. */
+    a2dp_event_from(WANTED, ESP_A2D_CONNECTION_STATE_CONNECTING, HANDLE + 1);
+    a2dp_event_from(WANTED, ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE + 1);
+    assert_no_page_and_no_timer(0U);
+}
+
+void test_connect_to_another_device_follows_the_open_in_flight(void)
+{
+    bt_ctx.initialized = true;
+    reconnect_open_in_flight();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_connect(WANTED_MAC));
+    /* Not given to the stack while the other open runs. */
+    TEST_ASSERT_EQUAL(1, mock_a2dp_get_connect_calls());  /* the retry */
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_close_count());
+    (void)fake_reconnect_settle();
+    TEST_ASSERT_EQUAL_size_t(0U, fake_reconnect_opens_to(WANTED_MAC));
+
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE + 1);
+    TEST_ASSERT_TRUE(fake_reconnect_run_one());
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_opens_to(WANTED_MAC));
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_opens_to(HEADSET_MAC));
+    a2dp_event_from(WANTED, ESP_A2D_CONNECTION_STATE_CONNECTING, HANDLE + 2);
+    a2dp_event_from(WANTED, ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE + 2);
+    TEST_ASSERT_TRUE(bt_ctx.connected);
+    TEST_ASSERT_EQUAL(0, strcasecmp(WANTED_MAC, bt_ctx.connected_mac));
+    assert_no_page_and_no_timer(2U);
+}
+
+void test_connect_after_disconnect_follows_the_open_that_is_still_paging(void)
+{
+    bt_ctx.initialized = true;
+    reconnect_open_in_flight();
+    bt_connection_manager_clear_reconnect_target();       /* DISCONNECT */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_connect(WANTED_MAC));
+    TEST_ASSERT_EQUAL(1, mock_a2dp_get_connect_calls());  /* the retry */
+
+    /* The old open gets through late: closed, not published. */
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE + 1);
+    assert_nothing_was_published();
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE + 1);
+    TEST_ASSERT_TRUE(fake_reconnect_run_one());
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_opens_to(WANTED_MAC));
+}
+
+void test_disconnect_cancels_a_connect_that_has_yet_to_follow(void)
+{
+    bt_ctx.initialized = true;
+    reconnect_open_in_flight();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_connect(WANTED_MAC));
+    bt_connection_manager_clear_reconnect_target();       /* DISCONNECT */
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE + 1);
+    assert_no_page_and_no_timer(1U);
+}
+
+void test_connect_is_refused_while_another_device_is_connecting(void)
+{
+    bt_ctx.initialized = true;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_connect(HEADSET_MAC));
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTING, HANDLE);
+    TEST_ASSERT_EQUAL(ESP_FAIL, bt_connect(WANTED_MAC));
+    TEST_ASSERT_EQUAL(1, mock_a2dp_get_connect_calls());
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE);
+    TEST_ASSERT_TRUE(bt_ctx.connected);
+    TEST_ASSERT_EQUAL(0, strcasecmp(HEADSET_MAC, bt_ctx.connected_mac));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -441,5 +524,10 @@ int main(void)
     RUN_TEST(test_f2_connected_after_stop_is_not_published_and_starts_no_round);
     RUN_TEST(test_f2_explicit_connect_cancelled_by_disconnect_then_connected_late);
     RUN_TEST(test_f2_another_peer_connecting_in_after_the_cancelled_open_is_accepted);
+    RUN_TEST(test_connect_to_another_device_ends_the_round_that_is_waiting);
+    RUN_TEST(test_connect_to_another_device_follows_the_open_in_flight);
+    RUN_TEST(test_connect_after_disconnect_follows_the_open_that_is_still_paging);
+    RUN_TEST(test_disconnect_cancels_a_connect_that_has_yet_to_follow);
+    RUN_TEST(test_connect_is_refused_while_another_device_is_connecting);
     return UNITY_END();
 }

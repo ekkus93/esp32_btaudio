@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bt_reconnect_ops.h"
 #include "esp_err.h"
 #include "bt_manager.h"
 
@@ -161,6 +162,12 @@ void bt_connection_manager_note_cancelled_open(const uint8_t bda[6],
 {
     (void)bda;
     (void)close_sent;
+}
+
+bt_explicit_connect_t bt_connection_manager_explicit_connect(const uint8_t bda[6])
+{
+    (void)bda;
+    return BT_EXPLICIT_CONNECT_GO;
 }
 
 bool bt_connection_manager_open_unresolved(const uint8_t bda[6])

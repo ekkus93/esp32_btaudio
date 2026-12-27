@@ -73,13 +73,47 @@ void test_accept_role(void)
 {
     const uint8_t central = BT_LINK_ACCEPT_CENTRAL;
     const uint8_t peripheral = BT_LINK_ACCEPT_PERIPHERAL;
-    TEST_ASSERT_EQUAL_UINT8(central, bt_link_accept_role(true, 0U, false));
-    TEST_ASSERT_EQUAL_UINT8(peripheral, bt_link_accept_role(true, 1U, false));
-    TEST_ASSERT_EQUAL_UINT8(peripheral, bt_link_accept_role(true, 0U, true));
-    TEST_ASSERT_EQUAL_UINT8(peripheral, bt_link_accept_role(true, 1U, true));
+    TEST_ASSERT_EQUAL_UINT8(central, bt_link_accept_role(true, 0U, false, false));
+    TEST_ASSERT_EQUAL_UINT8(peripheral, bt_link_accept_role(true, 1U, false, false));
+    TEST_ASSERT_EQUAL_UINT8(peripheral, bt_link_accept_role(true, 0U, true, false));
+    TEST_ASSERT_EQUAL_UINT8(peripheral, bt_link_accept_role(true, 1U, true, false));
     /* A peer known to lack role switch. */
     TEST_ASSERT_EQUAL_UINT8(peripheral,
-                            bt_link_accept_role(false, 0U, false));
+                            bt_link_accept_role(false, 0U, false, false));
+}
+
+void bt_link_accept_reset_for_test(void);
+
+/* A Realtek computer's link is dead whenever this device takes the central
+ * role: after one such link it is accepted as peripheral. */
+void test_accept_role_is_learned_from_a_dead_link(void)
+{
+    static const uint8_t DEAD[6] = {1, 2, 3, 4, 5, 6};
+    static const uint8_t FINE[6] = {1, 2, 3, 4, 5, 7};
+    bt_link_accept_reset_for_test();
+
+    /* A profile opened: whatever ends the link later proves nothing. */
+    bt_link_accept_note(FINE, BT_LINK_ACCEPT_CENTRAL, 1000U);
+    bt_link_accept_note_profile_open(FINE);
+    TEST_ASSERT_FALSE(bt_link_accept_note_closed(FINE, 60000U));
+    /* Closed quickly: a service search. */
+    bt_link_accept_note(FINE, BT_LINK_ACCEPT_CENTRAL, 1000U);
+    TEST_ASSERT_FALSE(bt_link_accept_note_closed(FINE, 1000U + 4999U));
+    /* No profile, but as peripheral: not the role's fault. */
+    bt_link_accept_note(FINE, BT_LINK_ACCEPT_PERIPHERAL, 1000U);
+    TEST_ASSERT_TRUE(bt_link_accepted_as_peripheral(FINE));
+    TEST_ASSERT_FALSE(bt_link_accept_note_closed(FINE, 60000U));
+    TEST_ASSERT_FALSE(bt_link_accepted_as_peripheral(FINE));
+    TEST_ASSERT_FALSE(bt_link_accept_central_failed(FINE));
+
+    /* Dead. The clock may wrap meanwhile. */
+    bt_link_accept_note(DEAD, BT_LINK_ACCEPT_CENTRAL, UINT32_MAX - 1000U);
+    TEST_ASSERT_FALSE(bt_link_accept_note_closed(FINE, 4000U));
+    TEST_ASSERT_TRUE(bt_link_accept_note_closed(DEAD, 4000U));
+    TEST_ASSERT_TRUE(bt_link_accept_central_failed(DEAD));
+    TEST_ASSERT_FALSE(bt_link_accept_central_failed(FINE));
+    TEST_ASSERT_EQUAL_UINT8(BT_LINK_ACCEPT_PERIPHERAL,
+                            bt_link_accept_role(true, 0U, false, true));
 }
 
 int main(void)
@@ -92,5 +126,6 @@ int main(void)
     RUN_TEST(test_new_link_replaces_the_old_handle);
     RUN_TEST(test_full_table_still_notes_the_newest);
     RUN_TEST(test_accept_role);
+    RUN_TEST(test_accept_role_is_learned_from_a_dead_link);
     return UNITY_END();
 }
