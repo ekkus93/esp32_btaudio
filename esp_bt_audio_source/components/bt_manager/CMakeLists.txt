@@ -48,6 +48,7 @@ idf_component_register(
         "bt_hfp_downlink_alert.c"
         "bt_hfp_sco_raw.c"
         "bt_acl_accept_role.c"
+        "bt_a2dp_tx_shrink.c"
         "bt_hfp_msbc.c"
         "bt_hfp_plc.c"
         "bt_hfp_codec_pref.c"
@@ -96,4 +97,12 @@ if(CONFIG_BT_ENABLED AND NOT CONFIG_APP_NO_BLOBS)
     target_link_libraries(${COMPONENT_LIB} INTERFACE
         "-Wl,--wrap=btsnd_hcic_accept_conn"
         "-u __wrap_btsnd_hcic_accept_conn")
+endif()
+
+# bt_a2dp_tx_shrink.c gives back the unused three quarters of every A2DP media
+# packet buffer as the stack takes it from the encoder (see that file).
+if(CONFIG_BT_ENABLED AND NOT CONFIG_APP_NO_BLOBS)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE
+        "-Wl,--wrap=btc_a2dp_source_audio_readbuf"
+        "-u __wrap_btc_a2dp_source_audio_readbuf")
 endif()

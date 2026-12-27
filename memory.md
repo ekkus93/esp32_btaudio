@@ -800,3 +800,12 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - 10 s tone as music before any call: 355 held reads. Free heap rested at about 20.8 KB with the queue empty (16.4 KB with one packet out), so two packets in flight dipped under the 12 KB reserve; 20.8 KB is also just under the drain target (20,992), so the bounded wait ran out and the plain rule applied. About 3 KB less free than a fresh boot on the headset; what holds it after the kawa session is not known.
 - mSBC call with the tone: 231 bad of 1871 uplink frames (12.3%).
 - Tone after the call: 8 held reads; free heap then rested at 23.2 KB and 8 s idle gave 0 holds.
+
+## 2026-12-27T07:25:00Z - Claude Fable 5.2 - Fix: A2DP media packet buffers shrunk to their content; music crackle on the headset gone
+
+- Cause of the crackling music on the LG HBS750 (user: "really crackly" tone before a call): packets waiting for the headset pile up during playback (free heap stepped from 23.2 KB down to 10.1 KB within about 90 s, 4,352 bytes per waiting packet), and with three waiting the 12 KB feed reserve dropped audio continuously. The b94629f1 drain logic did not help: this boot's empty-queue level (20,948) was 44 bytes under its fixed target, and 12 reads (about 35 ms) are too short to empty a queue the headset takes in real time. A trial with 120 reads and a retry cooldown still gave 95 hold episodes in 4 minutes (not kept).
+- Each media packet buffer is 4,112 bytes (`BTC_MEDIA_AA_BUF_SIZE`, not configurable) for at most 1,008 bytes of payload (`BTA_AV_MAX_A2DP_MTU`). New device-only `bt_a2dp_tx_shrink.c` wraps `btc_a2dp_source_audio_readbuf()` (`--wrap`, IDF 6.1 only) and `realloc()`s each buffer down to header + offset + length + 16 as the stack takes it from the encoder. No host test covers it (device-only, as `bt_acl_accept_role.c`).
+- Hardware, headset: free heap while streaming 25.3-27.1 KB; 4 minutes of playback 0 holds, no crash; 10 s tone before a call 0 holds, tone after 0 holds. The user heard both music tones as solid.
+- Unchanged: the call itself. 8.1% bad uplink frames in that run; the user heard the call tone as scratchy and staticky.
+- Checks: ctest 109/109, sanitizer scripts rc 0, prod build 0, sdkconfig unchanged, Unity build 0.
+- Left as is: the drain-until-empty logic from b94629f1 and its fixed 20,992 target. With small packets it should rarely engage; not re-examined.
