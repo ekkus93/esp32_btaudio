@@ -2,6 +2,9 @@
 #include "unity.h"
 #include "bt_app_core.h"
 #include "freertos/task.h"
+#include <pthread.h>
+#include <sched.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -345,6 +348,89 @@ void test_stack_high_water_mark_not_supported_on_host(void)
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, bt_app_task_get_stack_high_water_mark(&bytes));
 }
 
+/* ---- PR #5 audit, F8: producers and the deletion of the queue ---- */
+
+static pthread_t s_shutdown_thread;
+static atomic_bool s_shutdown_returned;
+static bool s_shutdown_returned_while_producer_was_in;
+static bool s_second_producer_let_in;
+static uint32_t s_producers_seen_in_hook;
+
+static void *shutdown_in_another_task(void *arg)
+{
+    (void)arg;
+    bt_app_task_shut_down();
+    atomic_store(&s_shutdown_returned, true);
+    return NULL;
+}
+
+/* Runs in a producer that has been let in and has not sent yet. */
+static void producer_paused_before_the_send(void)
+{
+    bt_app_core_set_producer_hook_for_test(NULL);
+    s_producers_seen_in_hook = bt_app_core_producers_for_test();
+    if (pthread_create(&s_shutdown_thread, NULL, shutdown_in_another_task,
+                       NULL) != 0) {
+        abort();
+    }
+    /* Barrier, not a sleep: wait until the shutdown has begun (it refuses
+     * newcomers as its first step). */
+    while (bt_app_core_accepting_for_test()) {
+        (void)sched_yield();
+    }
+    /* A producer arriving now is turned away... */
+    s_second_producer_let_in = bt_app_work_post_token(dummy_cb, 0x402, 2U);
+    /* ...and the shutdown has to wait for the one that is in: it cannot
+     * have deleted the queue this producer is about to use. */
+    s_shutdown_returned_while_producer_was_in =
+        atomic_load(&s_shutdown_returned);
+}
+
+void test_f8_shutdown_waits_for_a_producer_that_is_about_to_send(void)
+{
+    bt_app_task_start_up();
+    atomic_store(&s_shutdown_returned, false);
+    s_shutdown_returned_while_producer_was_in = true;
+    s_second_producer_let_in = true;
+
+    bt_app_core_set_producer_hook_for_test(producer_paused_before_the_send);
+    /* The send goes to the queue the producer saw: still there. (Under the
+     * address sanitizer a deleted queue would end the test here.) */
+    TEST_ASSERT_TRUE(bt_app_work_post_token(dummy_cb, 0x401, 1U));
+    TEST_ASSERT_EQUAL(0, pthread_join(s_shutdown_thread, NULL));
+
+    TEST_ASSERT_EQUAL_UINT32(1U, s_producers_seen_in_hook);
+    TEST_ASSERT_FALSE(s_shutdown_returned_while_producer_was_in);
+    TEST_ASSERT_FALSE(s_second_producer_let_in);
+    TEST_ASSERT_TRUE(atomic_load(&s_shutdown_returned));
+    TEST_ASSERT_EQUAL_UINT32(0U, bt_app_core_producers_for_test());
+    TEST_ASSERT_EQUAL_UINT(1, mock_task_delete_count());
+
+    /* Down: nothing is accepted. */
+    TEST_ASSERT_FALSE(bt_app_work_post_token(dummy_cb, 0x403, 3U));
+    TEST_ASSERT_FALSE(bt_app_work_dispatch(dummy_cb, 0x404, NULL, 0, NULL));
+
+    /* Up again: the message of the old queue went with it; the new queue
+     * starts empty and works. */
+    bt_app_task_start_up();
+    TEST_ASSERT_EQUAL_UINT(0, bt_app_core_drain(100U));
+    TEST_ASSERT_EQUAL_UINT(0, s_cb_calls);
+    TEST_ASSERT_TRUE(bt_app_work_post_token(dummy_cb, 0x405, 5U));
+    TEST_ASSERT_EQUAL_UINT(1, bt_app_core_drain(100U));
+    TEST_ASSERT_EQUAL_UINT(1, s_cb_calls);
+    TEST_ASSERT_EQUAL_HEX16(0x405, s_last_event);
+}
+
+void test_f8_a_refused_dispatch_frees_its_copied_parameter(void)
+{
+    /* Down: the copy that was made for the message must not leak. */
+    uint8_t payload = 7U;
+    TEST_ASSERT_FALSE(bt_app_work_dispatch(dummy_cb, 0x406, &payload,
+                                           sizeof(payload), custom_copy_cb));
+    TEST_ASSERT_TRUE(s_copy_called);
+    TEST_ASSERT_TRUE(s_free_called);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -365,5 +451,7 @@ int main(void)
     RUN_TEST(test_bt_app_param_free_cb_handles_null);
     RUN_TEST(test_stack_high_water_mark_rejects_null_out_arg);
     RUN_TEST(test_stack_high_water_mark_not_supported_on_host);
+    RUN_TEST(test_f8_shutdown_waits_for_a_producer_that_is_about_to_send);
+    RUN_TEST(test_f8_a_refused_dispatch_frees_its_copied_parameter);
     return UNITY_END();
 }

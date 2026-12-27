@@ -385,8 +385,13 @@ MAYBE_WEAK bt_err_t bt_manager_init(const bt_manager_init_t* config) {
     }
     work_task_started = true;
 
-    /* Reconnect state and its lock, before any A2DP or GAP event arrives. */
-    bt_connection_manager_start();
+    /* Reconnect state and its locks, before any A2DP or GAP event arrives.
+     * Without them nothing may run. */
+    ret = bt_connection_manager_start();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Start reconnect logic failed: %s", esp_err_to_name(ret));
+        goto fail;
+    }
 
     ret = bt_manager_init_profiles();
     if (ret != ESP_OK) {
@@ -432,6 +437,9 @@ fail:
      * callbacks can no longer arrive. */
     bool cleanup_complete = true;
     bool callbacks_stopped = !bluedroid_init_done;
+    /* Nothing that is still on its way may act on, or post to, what is
+     * taken down below. */
+    bt_connection_manager_stop();
     if (profiles_initialized) {
         esp_err_t cleanup_err = bt_manager_deinit_profiles();
         if (cleanup_err != ESP_OK) {
@@ -509,13 +517,14 @@ fail:
     if (bt_ctx.scanning) {
         RECORD_DEINIT_ERROR(bt_stop_scan(), "Stop scan during deinit");
     }
+    /* First of all: no reconnect work that is still waiting or queued may
+     * start a connection, and no connection event is acted on, while the
+     * stack is being taken down. */
+    bt_connection_manager_stop();
+
     if (bt_ctx.connected || bt_ctx.connecting) {
         RECORD_DEINIT_ERROR(bt_disconnect(), "Disconnect during deinit");
     }
-
-    /* No reconnect work that is still waiting or queued may start a
-     * connection while the stack is being taken down. */
-    bt_connection_manager_stop();
 
     RECORD_DEINIT_ERROR(bt_manager_deinit_profiles(), "Profile deinit");
     RECORD_DEINIT_ERROR(esp_bluedroid_disable(), "Bluedroid disable");

@@ -58,5 +58,24 @@ const char *fake_reconnect_close_mac(size_t index);
 void fake_reconnect_set_open_hook(void (*hook)(void));
 unsigned fake_reconnect_page_timeout_calls(void);
 bool fake_reconnect_page_timeout_is_short(void);
+/* Called from inside each page-timeout call, before it takes effect (and
+ * before a scripted result is applied): something happening while the
+ * setting is on its way. */
+void fake_reconnect_set_page_timeout_hook(void (*hook)(bool short_timeout));
+/* Results of the next page-timeout calls, in order; then they succeed. A
+ * failed call leaves the stack's setting as it was. */
+void fake_reconnect_script_page_timeouts(const esp_err_t *results, size_t count);
+/* Every call that reached the stack, in order: 's'/'d' a page timeout that
+ * took effect (short/default), 'x' one that was refused, 'O' an open, 'C' a
+ * close. */
+const char *fake_reconnect_stack_log(void);
+/* Called once from inside the next fake_reconnect_fire_timer_spurious(),
+ * before the expiry is delivered: the moment a timer callback has been
+ * started by the system but has not looked at anything yet. */
+void fake_reconnect_set_expiry_hook(void (*hook)(void));
+/* Called once from inside the next refused dispatch, before the refusal is
+ * returned: something happening between an expiry finding the queue full and
+ * its attempt to deliver again. */
+void fake_reconnect_set_refused_hook(void (*hook)(void));
 
 #endif /* FAKE_RECONNECT_SCHED_H */

@@ -381,6 +381,18 @@ __attribute__((weak)) void bt_duplex_state_deinit(void) {
 
 /* bt_events_gap.c routes ACL events here; weak, so a test that links the real
  * bt_connection_manager.c gets the real ones. */
+/* Tests without the real connection manager: no open is ever cancelled. */
+__attribute__((weak)) void bt_connection_manager_note_cancelled_open(const uint8_t bda[6], bool close_sent) {
+    (void)bda; (void)close_sent;
+}
+__attribute__((weak)) bool bt_connection_manager_open_unresolved(const uint8_t bda[6]) {
+    (void)bda;
+    return false;
+}
+__attribute__((weak)) bool bt_connection_manager_late_connected(const uint8_t bda[6]) {
+    (void)bda;
+    return false;
+}
 __attribute__((weak)) void bt_connection_manager_note_acl_connected(const uint8_t bda[6]) {
     (void)bda;
 }

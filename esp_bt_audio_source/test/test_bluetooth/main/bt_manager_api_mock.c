@@ -153,10 +153,33 @@ void bt_connection_manager_note_acl_disconnected(const uint8_t bda[6])
     (void)bda;
 }
 
+/* The A2DP handler and bt_connect()/bt_disconnect() ask the connection
+ * manager about opens that were cancelled (PR #5 audit, F2). The mock has
+ * none; same linker reason as above. */
+void bt_connection_manager_note_cancelled_open(const uint8_t bda[6],
+                                               bool close_sent)
+{
+    (void)bda;
+    (void)close_sent;
+}
+
+bool bt_connection_manager_open_unresolved(const uint8_t bda[6])
+{
+    (void)bda;
+    return false;
+}
+
+bool bt_connection_manager_late_connected(const uint8_t bda[6])
+{
+    (void)bda;
+    return false;
+}
+
 /* bt_manager.c brings the reconnect logic up and down around the stack; the
  * mock has none (see above for why these must be defined here). */
-void bt_connection_manager_start(void)
+esp_err_t bt_connection_manager_start(void)
 {
+    return ESP_OK;
 }
 
 void bt_connection_manager_stop(void)

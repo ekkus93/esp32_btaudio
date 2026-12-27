@@ -153,6 +153,81 @@ void test_bt_connect_a2dp_connect_failure_should_propagate_error(void)
     TEST_ASSERT_EQUAL(1, mock_a2dp_get_connect_calls());
 }
 
+/* ---- PR #5 audit, F11: a CONNECT the stack rejects at once ---- */
+
+void test_f11_rejected_connect_leaves_no_connecting_state_behind(void)
+{
+    bt_ctx.initialized = true;
+    mock_a2dp_set_connect_result(ESP_BT_STATUS_FAIL);
+    TEST_ASSERT_EQUAL(ESP_FAIL, bt_connect(PEER_B));
+    TEST_ASSERT_FALSE(bt_ctx.connecting);
+    TEST_ASSERT_EQUAL_STRING("", bt_ctx.connected_mac);
+
+    /* DISCONNECT has nothing to disconnect: no call reaches the stack. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_disconnect());
+    TEST_ASSERT_EQUAL(0, mock_a2dp_get_disconnect_calls());
+
+    /* A later CONNECT is an ordinary one. */
+    mock_a2dp_set_connect_result(ESP_BT_STATUS_SUCCESS);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_connect(PEER_A));
+    TEST_ASSERT_TRUE(bt_ctx.connecting);
+    TEST_ASSERT_EQUAL_STRING(PEER_A, bt_ctx.connected_mac);
+    TEST_ASSERT_EQUAL(2, mock_a2dp_get_connect_calls());
+}
+
+static bt_err_t s_newer_connect_result;
+
+static void a_newer_connect_is_accepted_meanwhile(void)
+{
+    mock_a2dp_set_connect_result(ESP_BT_STATUS_SUCCESS);
+    s_newer_connect_result = bt_connect(PEER_A);
+}
+
+void test_f11_older_rejection_does_not_take_back_a_newer_request(void)
+{
+    bt_ctx.initialized = true;
+    s_newer_connect_result = ESP_FAIL;
+    mock_a2dp_set_connect_result(ESP_BT_STATUS_FAIL);
+    mock_a2dp_set_connect_hook(a_newer_connect_is_accepted_meanwhile);
+
+    /* The stack rejects the request for B, but only after a request for A
+     * was made and accepted. */
+    TEST_ASSERT_EQUAL(ESP_FAIL, bt_connect(PEER_B));
+    TEST_ASSERT_EQUAL(ESP_OK, s_newer_connect_result);
+    TEST_ASSERT_EQUAL(2, mock_a2dp_get_connect_calls());
+    TEST_ASSERT_TRUE(bt_ctx.connecting);
+    TEST_ASSERT_EQUAL_STRING(PEER_A, bt_ctx.connected_mac);
+}
+
+static void peer_a_connects_meanwhile(void)
+{
+    establish_bound_session(PEER_A_BDA, PEER_A, 5, 41U);
+}
+
+void test_f11_older_rejection_does_not_touch_an_established_connection(void)
+{
+    bt_ctx.initialized = true;
+    mock_a2dp_set_connect_result(ESP_BT_STATUS_FAIL);
+    mock_a2dp_set_connect_hook(peer_a_connects_meanwhile);
+
+    TEST_ASSERT_EQUAL(ESP_FAIL, bt_connect(PEER_B));
+    TEST_ASSERT_TRUE(bt_ctx.connected);
+    TEST_ASSERT_FALSE(bt_ctx.connecting);
+    TEST_ASSERT_EQUAL_STRING(PEER_A, bt_ctx.connected_mac);
+}
+
+void test_f11_rejection_restores_what_the_request_replaced(void)
+{
+    /* A request for A is in flight; one for B is rejected at once. A's
+     * request is still what the flag and the address are about. */
+    bt_ctx.initialized = true;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_connect(PEER_A));
+    mock_a2dp_set_connect_result(ESP_BT_STATUS_FAIL);
+    TEST_ASSERT_EQUAL(ESP_FAIL, bt_connect(PEER_B));
+    TEST_ASSERT_TRUE(bt_ctx.connecting);
+    TEST_ASSERT_EQUAL_STRING(PEER_A, bt_ctx.connected_mac);
+}
+
 void test_bt_disconnect_not_connected_is_idempotent(void)
 {
     bt_ctx.initialized = true;
@@ -540,6 +615,10 @@ int main(void)
     RUN_TEST(test_bt_connect_invalid_mac_format_should_fail);
     RUN_TEST(test_bt_connect_already_connected_should_fail);
     RUN_TEST(test_bt_connect_a2dp_connect_failure_should_propagate_error);
+    RUN_TEST(test_f11_rejected_connect_leaves_no_connecting_state_behind);
+    RUN_TEST(test_f11_older_rejection_does_not_take_back_a_newer_request);
+    RUN_TEST(test_f11_older_rejection_does_not_touch_an_established_connection);
+    RUN_TEST(test_f11_rejection_restores_what_the_request_replaced);
     RUN_TEST(test_bt_disconnect_not_connected_is_idempotent);
     RUN_TEST(test_bt_disconnect_a2dp_disconnect_failure_should_propagate_error);
     RUN_TEST(test_bt_pair_invalid_mac_should_return_invalid_arg);

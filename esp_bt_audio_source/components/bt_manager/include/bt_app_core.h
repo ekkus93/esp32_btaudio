@@ -89,6 +89,13 @@ bool bt_app_work_dispatch(bt_app_cb_t p_cback, uint16_t event, void *p_params, i
  */
 bool bt_app_work_post_token(bt_app_cb_t p_cback, uint16_t event, uintptr_t token);
 
+#ifdef UNIT_TEST
+void bt_app_core_set_producer_hook_for_test(void (*hook)(void));
+uint32_t bt_app_core_producers_for_test(void);
+bool bt_app_core_accepting_for_test(void);
+#endif
+
+
 #if UNIT_TEST
 /* Test-only helpers to observe and drain the queue in host/unit builds. */
 bool bt_app_core_process_once(void);

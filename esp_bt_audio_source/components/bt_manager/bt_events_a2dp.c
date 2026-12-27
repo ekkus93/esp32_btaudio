@@ -119,6 +119,19 @@ static void apply_audio_policy(a2dp_bound_audio_event_t *bound)
 
 void bt_events_handle_a2dp_connection(const esp_a2d_cb_param_t *param) {
     a2dp_bound_profile_event_t bound;
+    if (param != NULL &&
+        param->conn_stat.state == ESP_A2D_CONNECTION_STATE_CONNECTED &&
+        bt_connection_manager_late_connected(param->conn_stat.remote_bda)) {
+        /* The open this belongs to was cancelled by a disconnect, or
+         * Bluetooth is going down. Before anything is changed: the binding,
+         * the connected flag, callbacks, autostart and the stored peer all
+         * stay as they are. The stack reports its end next. */
+        char late_mac[18];
+        bda_to_string(param->conn_stat.remote_bda, late_mac);
+        ESP_LOGW(TAG, "A2DP connected event ignored (the open was cancelled): peer=%s",
+                 late_mac);
+        return;
+    }
     esp_err_t identity_err = prepare_connection_event(param, &bound);
     if (identity_err == ESP_ERR_INVALID_STATE) {
         /* An event for a link other than the bound one: another peer, or an
@@ -187,6 +200,17 @@ void bt_events_handle_a2dp_connection(const esp_a2d_cb_param_t *param) {
                  param->conn_stat.state == ESP_A2D_CONNECTION_STATE_CONNECTING
                      ? "connecting" : "disconnecting",
                  bound.peer_mac);
+        if (param->conn_stat.state == ESP_A2D_CONNECTION_STATE_CONNECTING) {
+            /* The reconnect logic has to know that a connection is on its
+             * way (this event passed the identity check above, so it is the
+             * bound link's): a page that is waiting, or the first one at
+             * boot, must not be started on top of it. An open of its own
+             * that is already with the stack is told apart there. */
+            esp_bd_addr_t tmp_addr = {0};
+            safe_memcpy(tmp_addr, sizeof(tmp_addr),
+                        param->conn_stat.remote_bda, sizeof(tmp_addr));
+            bt_connection_state_cb(param->conn_stat.state, tmp_addr);
+        }
     }
 
     apply_connection_policy(&bound);

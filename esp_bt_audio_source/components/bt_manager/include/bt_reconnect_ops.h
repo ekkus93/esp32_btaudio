@@ -40,8 +40,11 @@ void bt_connection_manager_reconnect_work(uint32_t op_id);
 
 /* Bring the reconnect logic up before Bluetooth callbacks can arrive, and
  * take away the authority of everything still pending when Bluetooth goes
- * down. Both may be called more than once. */
-void bt_connection_manager_start(void);
+ * down. Both may be called more than once. Start fails with ESP_ERR_NO_MEM
+ * if a lock cannot be created; the logic then stays stopped and Bluetooth
+ * must not be brought up. After stop, and until the next successful start,
+ * no event, expiry or queued work is acted on. */
+esp_err_t bt_connection_manager_start(void);
 void bt_connection_manager_stop(void);
 
 #ifdef UNIT_TEST
@@ -49,6 +52,19 @@ void bt_connection_manager_set_reconnect_ops_for_test(
     const bt_reconnect_ops_t *ops);
 /* Expiries whose work could not be queued (each is retried). */
 uint32_t bt_connection_manager_get_undelivered_expiries_for_test(void);
+/* Expiries that could be neither queued nor re-armed (the round ended). */
+uint32_t bt_connection_manager_get_lost_expiries_for_test(void);
+/* What the manager reports to the rest of the firmware. */
+bool bt_connection_manager_reports_connected_for_test(void);
+/* The operation the timer is armed for (0: none). */
+uint32_t bt_connection_manager_get_armed_op_for_test(void);
+/* The next bt_connection_manager_start() fails to create its locks. */
+void bt_connection_manager_fail_next_lock_create_for_test(void);
+void bt_connection_manager_get_page_timeout_for_test(
+    bool *applied_short, esp_err_t *last_error, uint32_t *failures);
+/* Events and connection reports that were not acted on: after a stop, or
+ * belonging to an open that had been cancelled. */
+uint32_t bt_connection_manager_get_late_events_for_test(void);
 #endif
 
 #ifdef __cplusplus

@@ -32,6 +32,34 @@ typedef struct {
 
 /* Event queue handle */
 static QueueHandle_t s_bt_app_queue = NULL;
+/* Producers post from several tasks (Bluetooth callbacks, the reconnect
+ * timer, the command task) and shutdown deletes the queue. A producer says
+ * it is in before it looks at the queue and out after it is done with it;
+ * shutdown first refuses newcomers and then waits until nobody is in, so the
+ * queue is never deleted under a producer that has already seen it. */
+static atomic_bool s_bt_app_accepting;
+static atomic_uint_least32_t s_bt_app_producers;
+#ifdef UNIT_TEST
+static void (*s_test_producer_hook)(void);
+#endif
+
+static bool bt_app_producer_enter(void)
+{
+    atomic_fetch_add(&s_bt_app_producers, 1U);
+    if (!atomic_load(&s_bt_app_accepting) || s_bt_app_queue == NULL) {
+        atomic_fetch_sub(&s_bt_app_producers, 1U);
+        return false;
+    }
+#ifdef UNIT_TEST
+    if (s_test_producer_hook != NULL) s_test_producer_hook();
+#endif
+    return true;
+}
+
+static void bt_app_producer_leave(void)
+{
+    atomic_fetch_sub(&s_bt_app_producers, 1U);
+}
 /* Task handle */
 static TaskHandle_t s_bt_app_task_handle = NULL;
 
@@ -57,7 +85,7 @@ static bool bt_app_send_msg(bt_app_msg_t msg, void *param);
 
 bool bt_app_work_post_token(bt_app_cb_t p_cback, uint16_t event, uintptr_t token)
 {
-    if (s_bt_app_queue == NULL || p_cback == NULL) {
+    if (p_cback == NULL) {
         return false;
     }
     bt_app_evt_msg_t evt_msg;
@@ -69,7 +97,10 @@ bool bt_app_work_post_token(bt_app_cb_t p_cback, uint16_t event, uintptr_t token
      * nothing to free. */
     evt_msg.msg.param = (void *)token;
     evt_msg.param = evt_msg.msg.param;
-    return xQueueSend(s_bt_app_queue, &evt_msg, 0) == pdTRUE;
+    if (!bt_app_producer_enter()) return false;
+    const bool sent = xQueueSend(s_bt_app_queue, &evt_msg, 0) == pdTRUE;
+    bt_app_producer_leave();
+    return sent;
 }
 
 bool bt_app_work_dispatch(bt_app_cb_t p_cback, uint16_t event, void *p_params, int param_len, bt_app_copy_cb_t p_copy_cback)
@@ -118,6 +149,7 @@ void bt_app_task_start_up(void)
             return;
         }
     }
+    atomic_store(&s_bt_app_accepting, true);
 
     if (s_bt_app_task_handle == NULL) {
         xTaskCreate(bt_app_task_handler, "BtAppTask", 8192, NULL, 10, &s_bt_app_task_handle); // Increased from 4096 to 8192
@@ -136,6 +168,13 @@ bool bt_app_task_is_running(void)
 void bt_app_task_shut_down(void)
 {
     ESP_LOGI(TAG, "%s", __func__);  // NOLINT(bugprone-branch-clone)
+
+    /* No new producer gets in; those that are in finish first (each holds
+     * the queue for one non-blocking or 10 ms send at most). */
+    atomic_store(&s_bt_app_accepting, false);
+    while (atomic_load(&s_bt_app_producers) != 0U) {
+        platform_delay_ms(1);
+    }
 
     if (s_bt_app_task_handle) {
         vTaskDelete(s_bt_app_task_handle);
@@ -172,8 +211,11 @@ esp_err_t bt_app_task_get_stack_high_water_mark(size_t *bytes_out)
 
 static bool bt_app_send_msg(bt_app_msg_t msg, void *param)
 {
-    if (s_bt_app_queue == NULL) {
+    if (!bt_app_producer_enter()) {
         ESP_LOGE(TAG, "%s: bt_app_queue is not initialized", __func__);  // NOLINT(bugprone-branch-clone)
+        if (msg.param && msg.param_free_cb) {
+            msg.param_free_cb(msg.param);
+        }
         return false;
     }
 
@@ -194,11 +236,13 @@ static bool bt_app_send_msg(bt_app_msg_t msg, void *param)
         ESP_LOGW(TAG, "%s: BtAppTask queue full (sig=0x%x) — message dropped",
                  __func__, msg.sig);  // NOLINT(bugprone-branch-clone)
         /* Free any heap-copied param to prevent a leak when the enqueue fails. */
+        bt_app_producer_leave();
         if (msg.param && msg.param_free_cb) {
             msg.param_free_cb(msg.param);
         }
         return false;
     }
+    bt_app_producer_leave();
     return true;
 }
 
@@ -274,6 +318,22 @@ void bt_app_param_free_cb(void *param)
 }
 
 #if UNIT_TEST
+/* Runs inside a producer, after it has been let in and before it sends. */
+void bt_app_core_set_producer_hook_for_test(void (*hook)(void))
+{
+    s_test_producer_hook = hook;
+}
+
+uint32_t bt_app_core_producers_for_test(void)
+{
+    return (uint32_t)atomic_load(&s_bt_app_producers);
+}
+
+bool bt_app_core_accepting_for_test(void)
+{
+    return atomic_load(&s_bt_app_accepting);
+}
+
 /*
  * Test-only helpers to drive the queue without the FreeRTOS task loop.
  * These are no-ops in production builds.

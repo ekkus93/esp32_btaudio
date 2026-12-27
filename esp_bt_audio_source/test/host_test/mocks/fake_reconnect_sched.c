@@ -8,6 +8,7 @@
 
 #define FAKE_MAX_QUEUE 16U
 #define FAKE_MAX_CALLS 64U
+#define FAKE_LOG_LEN 64U
 #define FAKE_MAC_LEN 18U
 
 static struct {
@@ -31,7 +32,24 @@ static struct {
     void (*open_hook)(void);
     unsigned page_calls;
     bool page_short;
+    void (*page_hook)(bool short_timeout);
+    esp_err_t page_script[FAKE_MAX_CALLS];
+    size_t page_script_len;
+    size_t page_script_idx;
+    void (*expiry_hook)(void);
+    void (*refused_hook)(void);
+    char log[FAKE_LOG_LEN];
+    size_t log_len;
 } s_fake;
+
+/* One letter per call into the stack, in the order they were made. */
+static void fake_log(char c)
+{
+    if (s_fake.log_len + 1U < FAKE_LOG_LEN) {
+        s_fake.log[s_fake.log_len++] = c;
+        s_fake.log[s_fake.log_len] = '\0';
+    }
+}
 
 static void format_mac(const uint8_t *addr, char out[FAKE_MAC_LEN])
 {
@@ -63,6 +81,11 @@ static bool fake_dispatch(uint32_t op_id)
 {
     if (s_fake.refuse_dispatches > 0U) {
         s_fake.refuse_dispatches--;
+        if (s_fake.refused_hook != NULL) {
+            void (*const hook)(void) = s_fake.refused_hook;
+            s_fake.refused_hook = NULL;
+            hook();
+        }
         return false;
     }
     if (s_fake.queue_len >= FAKE_MAX_QUEUE) return false;
@@ -77,6 +100,7 @@ static esp_err_t fake_open(uint8_t *addr)
         format_mac(addr, s_fake.opens[s_fake.open_count]);
     }
     s_fake.open_count++;
+    fake_log('O');
     if (s_fake.open_hook != NULL) s_fake.open_hook();
     if (s_fake.script_idx < s_fake.script_len) {
         return s_fake.script[s_fake.script_idx++];
@@ -90,13 +114,24 @@ static esp_err_t fake_close(uint8_t *addr)
         format_mac(addr, s_fake.closes[s_fake.close_count]);
     }
     s_fake.close_count++;
+    fake_log('C');
     return (esp_err_t)esp_a2d_source_disconnect(addr);
 }
 
 static esp_err_t fake_set_page_timeout(bool short_timeout)
 {
     s_fake.page_calls++;
+    /* The call is in the stack but has not taken effect yet. */
+    if (s_fake.page_hook != NULL) s_fake.page_hook(short_timeout);
+    if (s_fake.page_script_idx < s_fake.page_script_len) {
+        const esp_err_t result = s_fake.page_script[s_fake.page_script_idx++];
+        if (result != ESP_OK) {
+            fake_log('x');
+            return result;
+        }
+    }
     s_fake.page_short = short_timeout;
+    fake_log(short_timeout ? 's' : 'd');
     return ESP_OK;
 }
 
@@ -136,6 +171,11 @@ bool fake_reconnect_fire_timer(void)
 
 void fake_reconnect_fire_timer_spurious(void)
 {
+    if (s_fake.expiry_hook != NULL) {
+        void (*const hook)(void) = s_fake.expiry_hook;
+        s_fake.expiry_hook = NULL;
+        hook();
+    }
     bt_connection_manager_reconnect_timer_expired();
 }
 
@@ -205,3 +245,30 @@ const char *fake_reconnect_close_mac(size_t index)
 void fake_reconnect_set_open_hook(void (*hook)(void)) { s_fake.open_hook = hook; }
 unsigned fake_reconnect_page_timeout_calls(void) { return s_fake.page_calls; }
 bool fake_reconnect_page_timeout_is_short(void) { return s_fake.page_short; }
+
+void fake_reconnect_set_page_timeout_hook(void (*hook)(bool short_timeout))
+{
+    s_fake.page_hook = hook;
+}
+
+void fake_reconnect_script_page_timeouts(const esp_err_t *results, size_t count)
+{
+    s_fake.page_script_len = count < FAKE_MAX_CALLS ? count : FAKE_MAX_CALLS;
+    s_fake.page_script_idx = 0U;
+    if (s_fake.page_script_len > 0U) {
+        memcpy(s_fake.page_script, results,
+               s_fake.page_script_len * sizeof(results[0]));
+    }
+}
+
+const char *fake_reconnect_stack_log(void) { return s_fake.log; }
+
+void fake_reconnect_set_expiry_hook(void (*hook)(void))
+{
+    s_fake.expiry_hook = hook;
+}
+
+void fake_reconnect_set_refused_hook(void (*hook)(void))
+{
+    s_fake.refused_hook = hook;
+}

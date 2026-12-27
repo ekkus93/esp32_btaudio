@@ -26,6 +26,8 @@ extern void bt_manager_test_set_hfp_policy_results(esp_err_t profile_result,
                                                     esp_err_t audio_result);
 extern void bt_manager_test_set_hfp_profile_created_generation(
     uint32_t generation);
+extern void nvs_storage_mock_set_last_mac(const char *mac, esp_err_t get_result);
+extern esp_err_t nvs_storage_get_last_connected_mac(char *buf, size_t buf_len);
 void bt_connection_manager_reset_state_for_test(void);
 uint8_t bt_connection_manager_get_reconnect_attempts_for_test(void);
 const char *bt_connection_manager_get_last_connected_addr_for_test(void);
@@ -40,6 +42,26 @@ static void a2dp_event(esp_a2d_connection_state_t state,
     esp_a2d_cb_param_t param = {0};
     param.conn_stat.state = state;
     memcpy(param.conn_stat.remote_bda, HEADSET, 6U);
+    param.conn_stat.conn_hdl = handle;
+    bt_events_a2dp_callback(ESP_A2D_CONNECTION_STATE_EVT, &param);
+}
+
+static int s_connected_callbacks;
+
+static void count_connected(const char *mac, const char *name)
+{
+    (void)mac;
+    (void)name;
+    s_connected_callbacks++;
+}
+
+static void a2dp_event_from(const uint8_t bda[6],
+                            esp_a2d_connection_state_t state,
+                            esp_a2d_conn_hdl_t handle)
+{
+    esp_a2d_cb_param_t param = {0};
+    param.conn_stat.state = state;
+    memcpy(param.conn_stat.remote_bda, bda, 6U);
     param.conn_stat.conn_hdl = handle;
     bt_events_a2dp_callback(ESP_A2D_CONNECTION_STATE_EVT, &param);
 }
@@ -62,6 +84,12 @@ void setUp(void)
     bt_manager_test_set_hfp_policy_status(false, NULL, 0U, ESP_OK);
     bt_manager_test_set_hfp_policy_results(ESP_OK, ESP_OK);
     bt_manager_test_set_hfp_profile_created_generation(41U);
+
+    nvs_storage_mock_set_last_mac(NULL, ESP_ERR_NOT_FOUND);
+    bt_manager_test_reset_autostart_attempts();
+    bt_manager_set_autostart_enabled(true);
+    s_connected_callbacks = 0;
+    bt_ctx.connected_callback = count_connected;
 }
 
 void tearDown(void)
@@ -70,9 +98,9 @@ void tearDown(void)
 }
 
 /* What Bluedroid reports for an outgoing open that fails (btc_av.c): first
- * CONNECTING, then DISCONNECTED, both with the open's handle. The production
- * handler passes only the second on to the connection manager; without the
- * first it has no binding and drops the second. */
+ * CONNECTING, then DISCONNECTED, both with the open's handle. Without the
+ * first the production handler has no binding and drops the second. Both
+ * reach the connection manager (the first since the audit's F3). */
 static void open_ends_without_a_connection(esp_a2d_conn_hdl_t handle)
 {
     a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTING, handle);
@@ -120,8 +148,8 @@ void test_reconnection_through_the_production_handler_resets_the_round(void)
     TEST_ASSERT_EQUAL_UINT8(
         2U, bt_connection_manager_get_reconnect_attempts_for_test());
 
-    /* This one connects. The manager sees no CONNECTING: it goes from
-     * disconnected straight to connected. */
+    /* This one connects. Its CONNECTING reaches the manager too (audit
+     * F3), which knows it for its own open's and holds nothing back. */
     a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTING, HANDLE + 2);
     a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE + 2);
     TEST_ASSERT_EQUAL_UINT8(
@@ -173,6 +201,230 @@ void test_another_devices_acl_through_the_gap_callback_ends_the_wait(void)
     TEST_ASSERT_EQUAL_size_t(0U, fake_reconnect_opens_to(HEADSET_MAC));
 }
 
+/* ---------------- Audit F3: CONNECTING reaches the manager ---------------- */
+
+void test_f3_incoming_connecting_holds_the_retry_that_is_waiting(void)
+{
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE);
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE);
+    TEST_ASSERT_TRUE(fake_reconnect_timer_armed());
+
+    /* The headset is on its way back by itself. */
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTING, HANDLE + 1);
+    TEST_ASSERT_FALSE(fake_reconnect_timer_armed());
+    fake_reconnect_advance_ms(60000U);
+    fake_reconnect_fire_timer_spurious();
+    (void)fake_reconnect_settle();
+    TEST_ASSERT_EQUAL_size_t(0U, fake_reconnect_open_count());   /* no overlap */
+
+    /* It did not make it: the retry that was held is made, once. */
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE + 1);
+    TEST_ASSERT_TRUE(fake_reconnect_timer_armed());
+    wait_and_submit();
+    (void)fake_reconnect_settle();
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_open_count());
+    TEST_ASSERT_EQUAL_UINT8(
+        1U, bt_connection_manager_get_reconnect_attempts_for_test());
+}
+
+void test_f3_incoming_connecting_before_the_boot_work_runs_holds_the_first_page(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      bt_connection_manager_connect_with_retries(HEADSET_MAC));
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_queued());
+
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTING, HANDLE);
+    TEST_ASSERT_TRUE(fake_reconnect_run_one());           /* the boot work */
+    (void)fake_reconnect_settle();
+    TEST_ASSERT_EQUAL_size_t(0U, fake_reconnect_open_count());
+
+    /* It connects: the round is over before it paged at all. */
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE);
+    (void)fake_reconnect_settle();
+    TEST_ASSERT_EQUAL_size_t(0U, fake_reconnect_open_count());
+    TEST_ASSERT_EQUAL_UINT8(
+        0U, bt_connection_manager_get_reconnect_attempts_for_test());
+    TEST_ASSERT_TRUE(bt_ctx.connected);
+}
+
+void test_f3_incoming_failure_before_the_boot_work_gives_the_full_first_page(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      bt_connection_manager_connect_with_retries(HEADSET_MAC));
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTING, HANDLE);
+    TEST_ASSERT_TRUE(fake_reconnect_run_one());
+    TEST_ASSERT_EQUAL_size_t(0U, fake_reconnect_open_count());
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE);
+
+    /* The boot round's first open had no wait before it and has none now. */
+    TEST_ASSERT_TRUE(fake_reconnect_run_one());
+    (void)fake_reconnect_settle();
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_opens_to(HEADSET_MAC));
+    TEST_ASSERT_EQUAL_UINT8(
+        1U, bt_connection_manager_get_reconnect_attempts_for_test());
+    /* Still the first page of the boot round: the full timeout. */
+    TEST_ASSERT_FALSE(fake_reconnect_page_timeout_is_short());
+}
+
+void test_f3_connecting_with_a_stale_handle_does_not_reach_the_manager(void)
+{
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE);
+    TEST_ASSERT_TRUE(bt_connection_manager_reports_connected_for_test());
+
+    /* Not the bound link's: an old handle of the same peer, and another
+     * peer altogether. */
+    static const uint8_t OTHER[6] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTING, HANDLE + 9);
+    a2dp_event_from(OTHER, ESP_A2D_CONNECTION_STATE_CONNECTING, HANDLE + 3);
+    TEST_ASSERT_TRUE(bt_connection_manager_reports_connected_for_test());
+
+    /* The connection's loss is still the loss of a connection. */
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE);
+    TEST_ASSERT_TRUE(fake_reconnect_timer_armed());
+}
+
+/* ---------------- Audit F2: late results of a cancelled open ---------------- */
+
+static void assert_nothing_was_published(void)
+{
+    char stored[18] = "untouched";
+    TEST_ASSERT_FALSE(bt_ctx.connected);
+    TEST_ASSERT_EQUAL(0, s_connected_callbacks);
+    TEST_ASSERT_EQUAL(0, bt_manager_test_get_autostart_attempts());
+    TEST_ASSERT_NOT_EQUAL(
+        ESP_OK, nvs_storage_get_last_connected_mac(stored, sizeof(stored)));
+    TEST_ASSERT_FALSE(bt_connection_manager_reports_connected_for_test());
+}
+
+/* A reconnect open is with the stack (and has reported CONNECTING). */
+static void reconnect_open_in_flight(void)
+{
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE);
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE);
+    wait_and_submit();
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTING, HANDLE + 1);
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_open_count());
+    /* What the earlier, real connection published is not the subject. */
+    nvs_storage_mock_set_last_mac(NULL, ESP_ERR_NOT_FOUND);
+    bt_manager_test_reset_autostart_attempts();
+    s_connected_callbacks = 0;
+}
+
+static void assert_no_page_and_no_timer(size_t opens)
+{
+    fake_reconnect_fire_timer_spurious();
+    (void)fake_reconnect_settle();
+    fake_reconnect_advance_ms(60000U);
+    fake_reconnect_fire_timer_spurious();
+    (void)fake_reconnect_settle();
+    TEST_ASSERT_FALSE(fake_reconnect_timer_armed());
+    TEST_ASSERT_EQUAL_size_t(opens, fake_reconnect_open_count());
+}
+
+void test_f2_connected_after_disconnect_is_not_published_and_starts_no_round(void)
+{
+    reconnect_open_in_flight();
+    bt_connection_manager_clear_reconnect_target();       /* DISCONNECT */
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_close_count());
+
+    /* The open got through before the close took effect. */
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE + 1);
+    assert_nothing_was_published();
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_close_count());   /* not twice */
+    TEST_ASSERT_EQUAL_STRING(
+        "", bt_connection_manager_get_last_connected_addr_for_test());
+
+    /* Then the close ends it. Reported twice, for good measure. */
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE + 1);
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE + 1);
+    assert_nothing_was_published();
+    assert_no_page_and_no_timer(1U);
+}
+
+void test_f2_disconnected_then_connected_after_disconnect_changes_nothing(void)
+{
+    /* The other order: the end first, then a CONNECTED that was already on
+     * its way (no binding is left for it). */
+    reconnect_open_in_flight();
+    bt_connection_manager_clear_reconnect_target();
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE + 1);
+    assert_nothing_was_published();
+    assert_no_page_and_no_timer(1U);
+}
+
+void test_f2_connected_after_stop_is_not_published_and_starts_no_round(void)
+{
+    reconnect_open_in_flight();
+    bt_connection_manager_stop();                         /* Bluetooth down */
+
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE + 1);
+    assert_nothing_was_published();
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE + 1);
+    assert_nothing_was_published();
+    assert_no_page_and_no_timer(1U);
+
+    /* Up again (the binding is reset with the stack): a connection is a
+     * connection once more. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_events_a2dp_test_reset_binding());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_connection_manager_start());
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE + 2);
+    TEST_ASSERT_TRUE(bt_ctx.connected);
+    TEST_ASSERT_EQUAL(1, s_connected_callbacks);
+    TEST_ASSERT_EQUAL_STRING(
+        HEADSET_MAC, bt_connection_manager_get_last_connected_addr_for_test());
+}
+
+void test_f2_explicit_connect_cancelled_by_disconnect_then_connected_late(void)
+{
+    bt_ctx.initialized = true;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_connect(HEADSET_MAC));
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTING, HANDLE);
+
+    bt_connection_manager_clear_reconnect_target();       /* DISCONNECT ... */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_disconnect());           /* ... as the command does */
+    TEST_ASSERT_EQUAL(1, mock_a2dp_get_disconnect_calls());
+
+    /* The same peer cannot be connected to until that open has ended. */
+    TEST_ASSERT_EQUAL(ESP_FAIL, bt_connect(HEADSET_MAC));
+    TEST_ASSERT_EQUAL(1, mock_a2dp_get_connect_calls());
+
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE);
+    assert_nothing_was_published();
+    TEST_ASSERT_EQUAL(1, mock_a2dp_get_disconnect_calls());
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE);
+    assert_nothing_was_published();
+    assert_no_page_and_no_timer(0U);
+
+    /* A fresh CONNECT to the same peer is an ordinary one. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_connect(HEADSET_MAC));
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTING, HANDLE + 1);
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE + 1);
+    TEST_ASSERT_TRUE(bt_ctx.connected);
+    TEST_ASSERT_EQUAL(1, s_connected_callbacks);
+    TEST_ASSERT_EQUAL(1, bt_manager_test_get_autostart_attempts());
+    char stored[18] = "";
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      nvs_storage_get_last_connected_mac(stored, sizeof(stored)));
+    TEST_ASSERT_EQUAL_STRING(HEADSET_MAC, stored);
+}
+
+void test_f2_another_peer_connecting_in_after_the_cancelled_open_is_accepted(void)
+{
+    static const uint8_t OTHER[6] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
+    reconnect_open_in_flight();
+    bt_connection_manager_clear_reconnect_target();
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE + 1);
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE + 1);
+    assert_nothing_was_published();
+
+    a2dp_event_from(OTHER, ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE + 2);
+    TEST_ASSERT_TRUE(bt_ctx.connected);
+    TEST_ASSERT_EQUAL(1, s_connected_callbacks);
+    TEST_ASSERT_EQUAL_STRING(
+        "11:22:33:44:55:66",
+        bt_connection_manager_get_last_connected_addr_for_test());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -180,5 +432,14 @@ int main(void)
     RUN_TEST(test_reconnection_through_the_production_handler_resets_the_round);
     RUN_TEST(test_explicit_disconnect_through_the_command_path_is_final);
     RUN_TEST(test_another_devices_acl_through_the_gap_callback_ends_the_wait);
+    RUN_TEST(test_f3_incoming_connecting_holds_the_retry_that_is_waiting);
+    RUN_TEST(test_f3_incoming_connecting_before_the_boot_work_runs_holds_the_first_page);
+    RUN_TEST(test_f3_incoming_failure_before_the_boot_work_gives_the_full_first_page);
+    RUN_TEST(test_f3_connecting_with_a_stale_handle_does_not_reach_the_manager);
+    RUN_TEST(test_f2_connected_after_disconnect_is_not_published_and_starts_no_round);
+    RUN_TEST(test_f2_disconnected_then_connected_after_disconnect_changes_nothing);
+    RUN_TEST(test_f2_connected_after_stop_is_not_published_and_starts_no_round);
+    RUN_TEST(test_f2_explicit_connect_cancelled_by_disconnect_then_connected_late);
+    RUN_TEST(test_f2_another_peer_connecting_in_after_the_cancelled_open_is_accepted);
     return UNITY_END();
 }

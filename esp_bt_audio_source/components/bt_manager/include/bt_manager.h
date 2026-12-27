@@ -268,6 +268,25 @@ bt_err_t bt_unpair(const char* mac);
  */
 void bt_connection_manager_clear_reconnect_target(void);
 
+/* An open to this peer was cancelled outside the reconnect logic (an
+ * explicit disconnect while an explicit connect was still in flight).
+ * close_sent: the stack accepted a close for it. Until the stack reports the
+ * end of that open, a connection it still produces is not a success and no
+ * new attempt to the same peer is started. */
+void bt_connection_manager_note_cancelled_open(const uint8_t bda[6],
+                                               bool close_sent);
+
+/* True while a cancelled open to this peer has not been reported ended. */
+bool bt_connection_manager_open_unresolved(const uint8_t bda[6]);
+
+/* A2DP reports this peer connected: is that the late result of an open that
+ * was cancelled, or does it arrive after Bluetooth was stopped? Then it must
+ * not be published: no connected state, no callback, no autostart, nothing
+ * stored. If the cancelled open was never closed, this closes it (once). Its
+ * DISCONNECTED follows and is handled as usual. Call from the Bluetooth
+ * callback task before anything else is done with the event. */
+bool bt_connection_manager_late_connected(const uint8_t bda[6]);
+
 /* Connect to a known headset with the retries a lost headset gets: up to
  * five opens, the first at once and with the full page timeout. Used for
  * the auto-connect at boot. ESP_ERR_INVALID_STATE if a connection is up or a

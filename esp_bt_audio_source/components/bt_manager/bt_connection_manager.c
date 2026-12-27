@@ -83,12 +83,19 @@ static esp_a2d_audio_state_t s_a2d_audio_state = ESP_A2D_AUDIO_STATE_STOPPED;
 #define BT_TAKEOVER_RETRY_DELAY_MS 1500U
 /* How soon an expiry whose work could not be queued is delivered again. */
 #define BT_RECONNECT_REDELIVER_MS 250U
+/* An open that was cancelled (explicit disconnect) is remembered until the
+ * stack reports its end, so that a connection it still produces is not
+ * taken for a new one. The callbacks carry only the peer's address, so until
+ * then no new attempt to the same peer is started either. The stack always
+ * ends an open (page timeout 5.12 s, then service search and AVDTP); this
+ * bound only keeps a lost report from blocking the peer for good. */
+#define BT_CANCELLED_OPEN_MAX_MS 30000U
 
 typedef enum {
     RC_IDLE = 0,     /* no round, or the round is over */
     RC_WAITING,      /* an operation is scheduled; its open is not submitted */
     RC_HELD,         /* scheduled, but a connection is coming in: wait off */
-    RC_SUBMITTING,   /* the work task is inside the open call */
+    RC_SUBMITTING,   /* the work task is preparing or inside the open call */
     RC_OPEN,         /* open submitted; its CONNECTED/DISCONNECTED is awaited */
 } rc_phase_t;
 
@@ -125,9 +132,29 @@ static struct {
      * nobody else is waiting to get in yet, and the short page was seen to
      * miss an idle computer that took 3.1 s to answer). */
     bool next_page_full;
+    /* Page timeout: what the state wants, and what the stack last accepted.
+     * One task at a time talks to the stack about it (page_busy); it keeps
+     * going until the two agree or the stack refuses. */
     bool page_short_wanted;
     bool page_short_applied;
-    uint32_t page_seq;
+    bool page_busy;
+    esp_err_t page_last_error;
+    uint32_t page_failures;
+    /* RC_SUBMITTING and the open call itself has begun. Before that the
+     * submission can still be called off without having cost anything. */
+    bool in_call;
+    /* Bluetooth is down or going down (or never came up properly): events
+     * and work are not acted on. */
+    bool stopped;
+    /* The peer s_a2d_conn_state is about. */
+    bool conn_addr_valid;
+    esp_bd_addr_t conn_addr;
+    /* An open that was cancelled and whose end has not been reported. */
+    bool cancelled_valid;
+    bool cancelled_close_sent;
+    esp_bd_addr_t cancelled_addr;
+    uint64_t cancelled_ms;
+    uint32_t late_events;
 } s_rc;
 
 /* Opens submitted to the old headset in this round. */
@@ -137,9 +164,23 @@ static uint32_t s_reconnect_delay_ms = BT_RECONNECT_DELAY_MS;
 static char s_last_connected_addr[(ESP_BD_ADDR_LEN*2)+6] = {0}; // XX:XX:XX:XX:XX:XX format
 
 static platform_mutex_t s_rc_lock;
-/* Read by the timer callback, which takes no lock. */
+/* Held from the last check before an open is handed to the stack until that
+ * call has returned, and by an explicit disconnect or stop while it takes
+ * the authority away. So a disconnect either comes first, and the open is
+ * never made, or finds the open already with the stack and closes it. Taken
+ * before s_rc_lock, never by a Bluetooth callback. */
+static platform_mutex_t s_submit_lock;
+/* The operation the timer is armed for and the time its wait ends (low 32
+ * bits of the millisecond clock). Written under s_rc_lock with the sequence
+ * odd while they change; read by the timer callback, which takes no lock. */
+static atomic_uint_least32_t s_armed_seq;
 static atomic_uint_least32_t s_armed_op_id;
+static atomic_uint_least32_t s_armed_due_lo;
 static atomic_uint_least32_t s_undelivered_expiries;
+static atomic_uint_least32_t s_lost_expiries;
+#ifdef UNIT_TEST
+static bool s_test_fail_lock_create;
+#endif
 static bt_reconnect_ops_t s_ops;
 
 #if CONFIG_BT_MOCK_TESTING
@@ -174,6 +215,42 @@ static void rc_lock(void)
 static void rc_unlock(void)
 {
     if (s_rc_lock != NULL) (void)platform_mutex_unlock(s_rc_lock);
+}
+
+static void submit_lock(void)
+{
+    if (s_submit_lock != NULL) {
+        (void)platform_mutex_lock(s_submit_lock, PLATFORM_WAIT_FOREVER);
+    }
+}
+
+static void submit_unlock(void)
+{
+    if (s_submit_lock != NULL) (void)platform_mutex_unlock(s_submit_lock);
+}
+
+/* The caller holds s_rc_lock. id 0: nothing is armed. */
+static void rc_set_armed_locked(uint32_t op_id, uint64_t due_ms)
+{
+    atomic_fetch_add(&s_armed_seq, 1U);
+    atomic_store(&s_armed_op_id, op_id);
+    atomic_store(&s_armed_due_lo, (uint32_t)due_ms);
+    atomic_fetch_add(&s_armed_seq, 1U);
+}
+
+/* A consistent pair, without the lock. False if it kept changing. */
+static bool rc_read_armed(uint32_t *op_id, uint32_t *due_lo)
+{
+    for (int i = 0; i < 8; i++) {
+        const uint32_t before = (uint32_t)atomic_load(&s_armed_seq);
+        *op_id = (uint32_t)atomic_load(&s_armed_op_id);
+        *due_lo = (uint32_t)atomic_load(&s_armed_due_lo);
+        if ((before & 1U) == 0U &&
+            before == (uint32_t)atomic_load(&s_armed_seq)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* ---- The outside world: real on the device, replaceable in host tests ---- */
@@ -308,32 +385,41 @@ static esp_err_t ops_set_page_timeout(bool short_timeout)
 }
 
 /* Bring the stack's page timeout in line with what the state wants. Called
- * without the lock, after any change. Several tasks can get here at once;
- * whoever finds that the wish changed during its own call applies it again,
- * so the last call the stack sees always carries the latest wish. */
+ * without the lock, after any change, from any task. Only one of them talks
+ * to the stack at a time and it does not stop while the wish differs from
+ * what the stack last accepted, so two settings can never overtake each
+ * other and the last one the stack sees is the latest wish. A caller that
+ * finds another one at work leaves it to that one. "Applied" changes only
+ * when the stack has accepted a setting; a refusal is kept and reported, and
+ * the next call here tries again. */
 static void rc_sync_page_timeout(void)
 {
+    rc_lock();
+    if (s_rc.page_busy) {
+        rc_unlock();
+        return;
+    }
+    s_rc.page_busy = true;
     for (int i = 0; i < 4; i++) {
-        rc_lock();
         const bool want = s_rc.page_short_wanted;
-        if (want == s_rc.page_short_applied) {
-            rc_unlock();
-            return;
-        }
-        s_rc.page_short_applied = want;
-        const uint32_t seq = ++s_rc.page_seq;
+        if (want == s_rc.page_short_applied) break;
         rc_unlock();
 
         const esp_err_t err = ops_set_page_timeout(want);
 
         rc_lock();
-        if (err != ESP_OK && s_rc.page_seq == seq) {
-            s_rc.page_short_applied = !want;   /* not applied after all */
-            rc_unlock();
-            return;
+        if (err != ESP_OK) {
+            s_rc.page_last_error = err;
+            if (s_rc.page_failures != UINT32_MAX) s_rc.page_failures++;
+            ESP_LOGE(TAG, "Page timeout (%s) not accepted: error 0x%x",
+                     want ? "short" : "default", (unsigned)err);
+            break;
         }
-        rc_unlock();
+        s_rc.page_last_error = ESP_OK;
+        s_rc.page_short_applied = want;
     }
+    s_rc.page_busy = false;
+    rc_unlock();
 }
 
 /* ---- State transitions. The caller holds the lock. ---- */
@@ -374,10 +460,42 @@ static void rc_note_candidate_locked(const uint8_t bda[6], bool wanted)
 static void rc_end_round_locked(void)
 {
     ops_timer_stop();
-    atomic_store(&s_armed_op_id, 0U);
+    rc_set_armed_locked(0U, 0U);
     s_rc.op.valid = false;
     s_rc.phase = RC_IDLE;
+    s_rc.in_call = false;
     s_rc.page_short_wanted = false;
+}
+
+/* Remember an open that was cancelled until its end is reported. */
+static void rc_note_cancelled_locked(const uint8_t bda[6], bool close_sent)
+{
+    memcpy(s_rc.cancelled_addr, bda, sizeof(s_rc.cancelled_addr));
+    s_rc.cancelled_valid = true;
+    s_rc.cancelled_close_sent = close_sent;
+    s_rc.cancelled_ms = ops_now_ms();
+    /* As far as this module goes, that connection is over: nothing more
+     * will be taken from its events. */
+    if (s_rc.conn_addr_valid &&
+        memcmp(bda, s_rc.conn_addr, sizeof(s_rc.conn_addr)) == 0 &&
+        s_a2d_conn_state == ESP_A2D_CONNECTION_STATE_CONNECTING) {
+        s_a2d_conn_state = ESP_A2D_CONNECTION_STATE_DISCONNECTED;
+        s_rc.conn_addr_valid = false;
+    }
+    if (s_a2d_conn_state == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
+        update_connection_state(BT_CONNECTION_STATE_DISCONNECTED);
+    }
+}
+
+static bool rc_is_cancelled_locked(const uint8_t bda[6])
+{
+    if (!s_rc.cancelled_valid) return false;
+    if (ops_now_ms() - s_rc.cancelled_ms > BT_CANCELLED_OPEN_MAX_MS) {
+        s_rc.cancelled_valid = false;
+        return false;
+    }
+    return bda != NULL &&
+           memcmp(bda, s_rc.cancelled_addr, sizeof(s_rc.cancelled_addr)) == 0;
 }
 
 /* Everything scheduled or submitted so far loses its authority. */
@@ -393,8 +511,9 @@ static void rc_invalidate_locked(void)
 static void rc_reset_reconnect_for_test(void)
 {
     safe_memset(&s_rc, sizeof(s_rc), 0, sizeof(s_rc));
-    atomic_store(&s_armed_op_id, 0U);
+    rc_set_armed_locked(0U, 0U);
     atomic_store(&s_undelivered_expiries, 0U);
+    atomic_store(&s_lost_expiries, 0U);
     s_reconnect_attempts = 0;
 }
 #endif
@@ -415,7 +534,8 @@ static bool rc_schedule_locked(rc_kind_t kind, const esp_bd_addr_t addr,
     s_rc.op.delay_ms = delay_ms;
     s_rc.op.due_ms = ops_now_ms() + delay_ms;
     s_rc.phase = RC_WAITING;
-    atomic_store(&s_armed_op_id, s_rc.op.id);
+    s_rc.in_call = false;
+    rc_set_armed_locked(s_rc.op.id, s_rc.op.due_ms);
 
     if (delay_ms == 0U && ops_dispatch(s_rc.op.id)) return true;
     if (ops_timer_start(delay_ms != 0U ? delay_ms
@@ -476,24 +596,58 @@ static void rc_next_locked(rc_kind_t ended_kind)
 
 void bt_connection_manager_reconnect_timer_expired(void)
 {
-    const uint32_t op_id = (uint32_t)atomic_load(&s_armed_op_id);
-    if (op_id == 0U) return;
-    if (!ops_dispatch(op_id)) {
-        /* The work queue is full. Nothing is lost: say so and deliver again
-         * shortly. The work itself decides whether it still applies. */
-        atomic_fetch_add(&s_undelivered_expiries, 1U);
-        ESP_LOGW(TAG, "Reconnect work could not be queued; retrying in %u ms",
-                 (unsigned)BT_RECONNECT_REDELIVER_MS);
-        if (!ops_timer_start(BT_RECONNECT_REDELIVER_MS)) {
-            ESP_LOGE(TAG, "Reconnect work lost: the timer could not be re-armed");
+    uint32_t op_id = 0U;
+    uint32_t due_lo = 0U;
+    uint32_t delay_ms = BT_RECONNECT_REDELIVER_MS;
+    const bool read_ok = rc_read_armed(&op_id, &due_lo);
+    if (read_ok) {
+        if (op_id == 0U) return;
+        /* An expiry belongs to the wait that was armed for it. One that was
+         * already on its way when a later operation was armed finds that
+         * operation's name here, but not its time: it is not that
+         * operation's expiry and may not act for it. All it does is make
+         * sure the later wait still has its timer. */
+        const int32_t early_ms = (int32_t)(due_lo - (uint32_t)ops_now_ms());
+        if (early_ms > 0) {
+            delay_ms = (uint32_t)early_ms;
+        } else {
+            if (ops_dispatch(op_id)) return;
+            /* The work queue is full. Nothing is lost: say so and deliver
+             * again shortly. The work itself decides whether it still
+             * applies. */
+            atomic_fetch_add(&s_undelivered_expiries, 1U);
+            ESP_LOGW(TAG, "Reconnect work could not be queued; retrying in %u ms",
+                     (unsigned)BT_RECONNECT_REDELIVER_MS);
         }
     }
+
+    /* Arm again, but only for work that is still wanted, and never once
+     * Bluetooth is going down. Under the lock, so that a stop or a new
+     * operation cannot slip in between the check and the timer call. */
+    rc_lock();
+    if (s_rc.stopped || !s_rc.op.valid || s_rc.phase != RC_WAITING ||
+        (read_ok && s_rc.op.id != op_id)) {
+        rc_unlock();
+        return;
+    }
+    if (!ops_timer_start(delay_ms)) {
+        /* Neither queued nor re-armed: the round cannot go on. End it where
+         * it can be seen, so that a later connect starts cleanly. */
+        atomic_fetch_add(&s_lost_expiries, 1U);
+        ESP_LOGE(TAG, "Reconnect work lost: the timer could not be re-armed");
+        rc_end_round_locked();
+        update_connection_state(BT_CONNECTION_STATE_FAILED);
+        rc_unlock();
+        rc_sync_page_timeout();
+        return;
+    }
+    rc_unlock();
 }
 
 void bt_connection_manager_reconnect_work(uint32_t op_id)
 {
     rc_lock();
-    if (!s_rc.op.valid || s_rc.op.id != op_id ||
+    if (s_rc.stopped || !s_rc.op.valid || s_rc.op.id != op_id ||
         s_rc.op.round != s_rc.round || s_rc.phase != RC_WAITING) {
         rc_unlock();
         return;   /* cancelled, superseded, held or already running */
@@ -528,40 +682,65 @@ void bt_connection_manager_reconnect_work(uint32_t op_id)
         return;
     }
 
-    /* This is a submission: count it now, whatever the stack answers. */
+    /* Preparation: the page timeout this open wants. Nothing is counted
+     * yet; until the open is handed over below, a disconnect, a stop or a
+     * connection coming in can still call it off at no cost. */
     const rc_kind_t kind = s_rc.op.kind;
     const uint32_t round = s_rc.round;
     const uint32_t cancel_seq = s_rc.cancel_seq;
     esp_bd_addr_t addr;
     memcpy(addr, s_rc.op.addr, sizeof(addr));
     ops_timer_stop();
-    atomic_store(&s_armed_op_id, 0U);
+    rc_set_armed_locked(0U, 0U);
     s_rc.phase = RC_SUBMITTING;
-    if (kind == RC_KIND_ORDINARY) {
-        s_reconnect_attempts++;
-        s_rc.page_short_wanted = !s_rc.next_page_full;
-        s_rc.next_page_full = false;
-    } else {
-        s_rc.takeover_tries++;
-        s_rc.page_short_wanted = false;
-    }
+    s_rc.in_call = false;
+    s_rc.page_short_wanted =
+        kind == RC_KIND_ORDINARY ? !s_rc.next_page_full : false;
     rc_unlock();
 
     rc_sync_page_timeout();
+
+    /* The last check and the call into the stack are one step as far as a
+     * disconnect is concerned (see s_submit_lock). */
+    submit_lock();
+    rc_lock();
+    if (s_rc.stopped || s_rc.cancel_seq != cancel_seq ||
+        s_rc.round != round || s_rc.phase != RC_SUBMITTING ||
+        !s_rc.op.valid || s_rc.op.id != op_id) {
+        /* Called off during the preparation. Whoever did it has arranged
+         * what follows; the page timeout goes back to what is wanted now. */
+        rc_unlock();
+        submit_unlock();
+        rc_sync_page_timeout();
+        return;
+    }
+    /* This is a submission: count it now, whatever the stack answers. */
+    if (kind == RC_KIND_ORDINARY) {
+        s_reconnect_attempts++;
+        s_rc.next_page_full = false;
+    } else {
+        s_rc.takeover_tries++;
+    }
+    s_rc.in_call = true;
+    rc_unlock();
+
     const esp_err_t err = initiate_connection(addr);
 
     bool notify = false;
     bt_connection_info_t info;
     rc_lock();
+    s_rc.in_call = false;
     if (s_rc.cancel_seq != cancel_seq) {
-        /* Disconnected or stopped while the open was being submitted: it
-         * must not outlive that. */
+        /* Bluetooth was restarted under the open (a disconnect waits for
+         * this call to return): it must not outlive that. */
         rc_unlock();
         if (err == ESP_OK) (void)ops_close(addr);
+        submit_unlock();
         return;
     }
     if (s_rc.round != round || s_rc.phase != RC_SUBMITTING) {
         rc_unlock();
+        submit_unlock();
         return;   /* its outcome has already been dealt with */
     }
     if (err == ESP_OK) {
@@ -581,6 +760,7 @@ void bt_connection_manager_reconnect_work(uint32_t op_id)
     const bt_connection_callback_t callback = s_connection_callback;
     void *const callback_data = s_connection_callback_data;
     rc_unlock();
+    submit_unlock();
 
     rc_sync_page_timeout();
     if (notify) callback(&info, callback_data);
@@ -596,8 +776,35 @@ static void bt_connection_state_handler(esp_a2d_connection_state_t state, esp_bd
     bool persist_mac = false;
 
     rc_lock();
+    if (s_rc.stopped) {
+        /* Bluetooth is going down: whatever still arrives is not acted on. */
+        if (s_rc.late_events != UINT32_MAX) s_rc.late_events++;
+        rc_unlock();
+        return;
+    }
+    if (rc_is_cancelled_locked(bd_addr)) {
+        /* The rest of an open that was cancelled. Its end is the only thing
+         * of interest: it frees the peer for a new attempt. Nothing else is
+         * taken from it; a connection it still produced is not a success
+         * (bt_connection_manager_late_connected() keeps it from the rest of
+         * the firmware) and its end starts no round. */
+        if (s_rc.late_events != UINT32_MAX) s_rc.late_events++;
+        if (state == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
+            s_rc.cancelled_valid = false;
+        }
+        rc_unlock();
+        /* A page timeout the stack refused to restore gets another try. */
+        rc_sync_page_timeout();
+        return;
+    }
     const esp_a2d_connection_state_t previous_state = s_a2d_conn_state;
     s_a2d_conn_state = state;
+    if (state == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
+        s_rc.conn_addr_valid = false;
+    } else {
+        memcpy(s_rc.conn_addr, bd_addr, sizeof(s_rc.conn_addr));
+        s_rc.conn_addr_valid = true;
+    }
 
     switch (state) {
         case ESP_A2D_CONNECTION_STATE_DISCONNECTED:
@@ -622,9 +829,12 @@ static void bt_connection_state_handler(esp_a2d_connection_state_t state, esp_bd
                 if (s_rc.cand_valid) s_rc.cand_wanted = true;
                 update_connection_state(BT_CONNECTION_STATE_DISCONNECTED);
                 rc_next_locked(RC_KIND_ORDINARY);
-            } else if (s_rc.phase == RC_OPEN || s_rc.phase == RC_SUBMITTING) {
+            } else if (s_rc.phase == RC_OPEN ||
+                       (s_rc.phase == RC_SUBMITTING && s_rc.in_call)) {
                 /* The end of our own open. Its submission was counted when
-                 * it was made, so this decides only what follows. */
+                 * it was made, so this decides only what follows. (While an
+                 * open is still being prepared nothing of ours is with the
+                 * stack: an end reported then is not this operation's.) */
                 rc_next_locked(s_rc.op.kind);
             } else if (s_rc.phase == RC_HELD) {
                 /* The connection that interrupted the wait came to nothing:
@@ -641,10 +851,13 @@ static void bt_connection_state_handler(esp_a2d_connection_state_t state, esp_bd
         case ESP_A2D_CONNECTION_STATE_CONNECTING:
             ESP_LOGI(TAG, "Connecting to device");  // NOLINT(bugprone-branch-clone)
             /* A connection is on its way, ours or a peer's: an operation
-             * that is still waiting must not start another one on top. */
-            if (s_rc.phase == RC_WAITING) {
+             * that is still waiting, or still preparing its open, must not
+             * start another one on top. (An open that is already with the
+             * stack reports CONNECTING too; that is not a second one.) */
+            if (s_rc.phase == RC_WAITING ||
+                (s_rc.phase == RC_SUBMITTING && !s_rc.in_call)) {
                 ops_timer_stop();
-                atomic_store(&s_armed_op_id, 0U);
+                rc_set_armed_locked(0U, 0U);
                 s_rc.phase = RC_HELD;
             }
             if (s_rc.cand_valid &&
@@ -863,7 +1076,7 @@ esp_err_t bt_get_connection_info(bt_connection_info_t* info)
 
 void bt_connection_manager_init(esp_a2d_cb_t conn_cb, esp_a2d_source_data_cb_t audio_cb)
 {
-    bt_connection_manager_start();
+    if (bt_connection_manager_start() != ESP_OK) return;
 
     /* Register A2DP callbacks */
     esp_a2d_register_callback(conn_cb);
@@ -1022,10 +1235,12 @@ void bt_connection_manager_note_acl_connected(const uint8_t bda[6])
         /* Already busy with a turned-away device. Its own link coming back
          * keeps it current; a third device has to wait its turn. */
         if (is_candidate) s_rc.cand_linked = true;
-    } else if (s_rc.phase == RC_WAITING || s_rc.phase == RC_HELD) {
-        /* No open is in flight, so the newcomer's own connection will get
-         * through: the page that was waiting is called off and the round
-         * ends. Only opens that were submitted have been counted. */
+    } else if (s_rc.phase == RC_WAITING || s_rc.phase == RC_HELD ||
+               (s_rc.phase == RC_SUBMITTING && !s_rc.in_call)) {
+        /* No open is in flight (one that is still being prepared is called
+         * off here and never made), so the newcomer's own connection will
+         * get through: the round ends. Only opens that were submitted have
+         * been counted. */
         ESP_LOGI(TAG, "Another device connected: reconnection to %s abandoned",
                  s_last_connected_addr);
         rc_end_round_locked();
@@ -1063,10 +1278,11 @@ void bt_connection_manager_clear_reconnect_target(void)
 {
     esp_bd_addr_t open_addr;
 
+    /* An open that is being handed to the stack right now is let through
+     * first, so that it is seen here and closed. */
+    submit_lock();
     rc_lock();
-    /* An open the stack already has must go the way of the disconnect. One
-     * that is being submitted right now is closed by the work task as soon
-     * as its call returns (it sees cancel_seq change). */
+    /* An open the stack already has must go the way of the disconnect. */
     const bool close_open = s_rc.phase == RC_OPEN && s_rc.op.valid;
     if (close_open) memcpy(open_addr, s_rc.op.addr, sizeof(open_addr));
     s_rc.cancel_seq++;
@@ -1076,7 +1292,57 @@ void bt_connection_manager_clear_reconnect_target(void)
     rc_unlock();
 
     rc_sync_page_timeout();
-    if (close_open) (void)ops_close(open_addr);
+    if (close_open) {
+        const esp_err_t err = ops_close(open_addr);
+        rc_lock();
+        rc_note_cancelled_locked(open_addr, err == ESP_OK);
+        rc_unlock();
+    }
+    submit_unlock();
+}
+
+void bt_connection_manager_note_cancelled_open(const uint8_t bda[6],
+                                               bool close_sent)
+{
+    if (bda == NULL) return;
+    rc_lock();
+    rc_note_cancelled_locked(bda, close_sent);
+    rc_unlock();
+}
+
+bool bt_connection_manager_open_unresolved(const uint8_t bda[6])
+{
+    rc_lock();
+    const bool unresolved = rc_is_cancelled_locked(bda);
+    rc_unlock();
+    return unresolved;
+}
+
+bool bt_connection_manager_late_connected(const uint8_t bda[6])
+{
+    bool late = false;
+    bool close_now = false;
+    esp_bd_addr_t addr = {0};
+
+    rc_lock();
+    if (s_rc.stopped) {
+        late = true;
+    } else if (rc_is_cancelled_locked(bda)) {
+        late = true;
+        /* The close that went with the cancellation normally ends it. If
+         * the stack did not take that close, this is the moment to close;
+         * once, either way. */
+        if (!s_rc.cancelled_close_sent) {
+            s_rc.cancelled_close_sent = true;
+            close_now = true;
+            memcpy(addr, bda, sizeof(addr));
+        }
+    }
+    if (late && s_rc.late_events != UINT32_MAX) s_rc.late_events++;
+    rc_unlock();
+
+    if (close_now) (void)ops_close(addr);
+    return late;
 }
 
 /* Connect to a known headset the way a lost one is got back: up to
@@ -1090,7 +1356,8 @@ esp_err_t bt_connection_manager_connect_with_retries(const char *mac)
     if (mac == NULL || !util_parse_mac(mac, addr)) return ESP_ERR_INVALID_ARG;
 
     rc_lock();
-    if (!s_auto_reconnect || s_rc.phase != RC_IDLE ||
+    if (s_rc.stopped || !s_auto_reconnect || s_rc.phase != RC_IDLE ||
+        rc_is_cancelled_locked(addr) ||
         s_a2d_conn_state == ESP_A2D_CONNECTION_STATE_CONNECTED ||
         s_a2d_conn_state == ESP_A2D_CONNECTION_STATE_DISCONNECTING) {
         rc_unlock();
@@ -1122,29 +1389,58 @@ esp_err_t bt_connection_manager_connect_with_retries(const char *mac)
     return ok ? ESP_OK : ESP_FAIL;
 }
 
-void bt_connection_manager_start(void)
+esp_err_t bt_connection_manager_start(void)
 {
     /* Before any Bluetooth callback can run, so there is nobody to race
-     * with. The lock is never deleted: callbacks and queued work may still
-     * be on their way when Bluetooth goes down. */
-    if (s_rc_lock == NULL) s_rc_lock = platform_mutex_create();
+     * with. The locks are never deleted: callbacks and queued work may still
+     * be on their way when Bluetooth goes down. Without them nothing here
+     * may run: the state stays stopped and the caller must not go on. */
+#ifdef UNIT_TEST
+    const bool fail = s_test_fail_lock_create;
+    s_test_fail_lock_create = false;
+#else
+    const bool fail = false;
+#endif
+    if (s_rc_lock == NULL && !fail) s_rc_lock = platform_mutex_create();
+    if (s_submit_lock == NULL && !fail) s_submit_lock = platform_mutex_create();
+    if (s_rc_lock == NULL || s_submit_lock == NULL) {
+        ESP_LOGE(TAG, "Reconnect locks could not be created");
+        rc_lock();
+        s_rc.stopped = true;
+        rc_unlock();
+        return ESP_ERR_NO_MEM;
+    }
+    submit_lock();
     rc_lock();
     s_rc.cancel_seq++;
     rc_invalidate_locked();
     s_reconnect_attempts = 0;
+    s_rc.cancelled_valid = false;
+    s_rc.conn_addr_valid = false;
+    s_rc.stopped = false;
     rc_unlock();
+    submit_unlock();
+    return ESP_OK;
 }
 
 void bt_connection_manager_stop(void)
 {
+    /* From here on no connection work is accepted: no event is acted on, no
+     * expiry is delivered or re-armed, no queued work opens anything. An
+     * open that is being handed over right now is let through first. */
+    submit_lock();
     rc_lock();
+    s_rc.stopped = true;
     s_rc.cancel_seq++;
     rc_invalidate_locked();
     s_reconnect_attempts = 0;
     s_a2d_conn_state = ESP_A2D_CONNECTION_STATE_DISCONNECTED;
+    s_rc.conn_addr_valid = false;
+    s_rc.cancelled_valid = false;
     /* The stack is going away and takes its page timeout with it. */
     s_rc.page_short_applied = false;
     rc_unlock();
+    submit_unlock();
 }
 
 #ifdef UNIT_TEST
@@ -1166,5 +1462,52 @@ uint32_t bt_connection_manager_get_undelivered_expiries_for_test(void)
 void bt_connection_manager_age_takeover_for_test(uint32_t ms)
 {
     s_rc.cand_noted_ms -= ms;
+}
+
+bool bt_connection_manager_reports_connected_for_test(void)
+{
+    rc_lock();
+    const bool connected =
+        s_connection_info.state == BT_CONNECTION_STATE_CONNECTED;
+    rc_unlock();
+    return connected;
+}
+
+uint32_t bt_connection_manager_get_armed_op_for_test(void)
+{
+    return (uint32_t)atomic_load(&s_armed_op_id);
+}
+
+uint32_t bt_connection_manager_get_lost_expiries_for_test(void)
+{
+    return (uint32_t)atomic_load(&s_lost_expiries);
+}
+
+void bt_connection_manager_fail_next_lock_create_for_test(void)
+{
+    /* As at the very first start: no locks yet, and none to be had. */
+    if (s_rc_lock != NULL) platform_mutex_delete(s_rc_lock);
+    if (s_submit_lock != NULL) platform_mutex_delete(s_submit_lock);
+    s_rc_lock = NULL;
+    s_submit_lock = NULL;
+    s_test_fail_lock_create = true;
+}
+
+void bt_connection_manager_get_page_timeout_for_test(
+    bool *applied_short, esp_err_t *last_error, uint32_t *failures)
+{
+    rc_lock();
+    if (applied_short != NULL) *applied_short = s_rc.page_short_applied;
+    if (last_error != NULL) *last_error = s_rc.page_last_error;
+    if (failures != NULL) *failures = s_rc.page_failures;
+    rc_unlock();
+}
+
+uint32_t bt_connection_manager_get_late_events_for_test(void)
+{
+    rc_lock();
+    const uint32_t n = s_rc.late_events;
+    rc_unlock();
+    return n;
 }
 #endif
