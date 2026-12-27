@@ -927,3 +927,9 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Verification of 024c317c in a clean clone and CI: all green (numbers in docs/PR5_DUPLEX_AUDIT_FIXES_TODO.md).
 - Open: H1-H4 rest (headset, second peer), H5 downlink. Music may be refused after a reconnect: idle connected DRAM is 22-24.7 KB, the start limit 24 KB (user's earlier decision, not changed).
 - Rig: closing a link from the board and with bluetoothctl at the same time can jam kawa for 31 s and longer; use one side only. kawa's adapter was restarted twice, the Echo was disconnected repeatedly (it reconnects by itself).
+
+## 2026-12-27T17:32:02Z - Claude Opus 5.6 - Start limit for music lowered to 18 KB; SCAN still starves the stream
+
+- User decision: bt_start_audio needs more than 18 KiB free DRAM (was 24). Kawa: music started after 6 of 6 reconnects, none refused; resumed after 4 of 4 calls. Lowest free heap 5.3 KB.
+- Correction to the previous entry: SCAN during music does still starve the stream. 4 of 5 scans gave 266-423 feed holds, also straight after a boot, so the limit is not the cause. H4 stays open.
+- Host 110/110, device build clean, sdkconfig unchanged. The WROOM32 runs this build.

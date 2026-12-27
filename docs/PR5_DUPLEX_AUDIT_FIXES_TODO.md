@@ -216,7 +216,7 @@ Obtain explicit confirmation before flashing either board or writing to the WROO
 - [ ] **H3 · Profileless ACL** — Close the first peer's profiles while its ACL remains. Try CONNECT to a second peer before and after ACL release. If SDP fails, implement and verify a bounded wait or a clear busy response.
 - [ ] **H4 · Playback** — Repeat raw SCAN under playback on the laptop and headset. Capture feed holds, heap minima, gaps and endpoint selection. If starvation recurs, fix it and repeat the same sequence.
 
-  Laptop part done, kawa, `024c317c`: a 12.8 s SCAN during playback gave no feed hold and no underflow (before: 281 holds); lowest free heap since boot 9,836 bytes. Open: the headset.
+  Laptop, kawa: **starvation recurs, not fixed.** One 12.8 s SCAN during playback on `024c317c` was clean, but four later ones on the next build were not: 266 to 423 feed holds each, right after boot, after calls and after a reconnect, in two of them also failed 4,112-byte allocations in the stack (lowest free heap 5.3 KB). Music continued afterwards, no crash. Open: the fix, then the same runs on the laptop and the headset.
 - [x] **H5 · HFP connection** — Inject service-level connection timeout with no report and with a late report in host tests. Verify bounded recovery and a successful later request. Record device evidence separately if the slow connection recurs.
 
   `98a11d8e`, host: 5 new cases in `test_bt_hfp_connection` (19). After a timeout with no report the next request is refused for 10 s and then goes out; no disconnect is made up, and a late report still settles the state. The slow connection did not recur on hardware.
@@ -224,5 +224,5 @@ Obtain explicit confirmation before flashing either board or writing to the WROO
 
 ### Found while testing, not on the list
 
-- **Music may not start after a reconnect.** With A2DP and HFP connected and idle, 22 to 24.7 KB of DRAM is free now (38 KB when the limit was set), and `bt_start_audio` refuses at 24 KB. Seen 3 times in one boot, also for an explicit START. Free memory returns to 30 to 33 KB after each disconnect, so it does not leak. The limit was set by the project owner; not changed.
+- **Music did not always start after a reconnect. Fixed by a lower limit** (project owner's decision). With A2DP and HFP connected and idle, 22 to 24.7 KB of DRAM is free now (38 KB when the limit was set), and `bt_start_audio` refused at 24 KB, also for an explicit START. It now refuses at 18 KB. Kawa: music started by itself after 6 of 6 reconnects, and resumed after each of 4 calls; lowest free heap over the calls 5.3 KB, against 5.5 to 6.1 KB with the old limit.
 - **Closing a link from both ends at once can hang for 31 s** and leaves kawa refusing connections until its adapter is restarted (seen twice; it does not happen every time). Closing from the board only: gone within 1.2 s, 5 of 5. A wake-up lost to a crossing sniff request is now repeated (`024c317c`, `test_bt_link_sniff`; seen working once), which does not cover this case.
