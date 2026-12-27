@@ -842,3 +842,9 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - User found the GND jumper between the boards had come off and reattached it. The S3's AFH report still times out. With the WROOM-32 set to AFH DEFAULT, an S3 report left it at DEFAULT, so S3 TX (GPIO17) to WROOM RX (GPIO16) is not arriving; the answer direction is untested. User says the two signal jumpers still need attaching.
 - Headset mSBC calls, bad uplink frames. All channels: 4.1%, 4.6%, 6.4% (user: all scratchy). Map from the S3's scan typed in over USB (`AFH WIFI 64000000003D00005100290000`, map 0100C003000000F0FF7F): 0.3%, 1.0%, 4.5%. The third call shows the map does not hold on every call; cause unknown. User's ear verdict on the map-on calls still pending.
 - The WROOM-32 holds the typed-in map until its next reboot.
+
+## 2026-12-27T09:04:09Z - Claude Fable 5.2 - Command wire: answer direction connected, S3 GPIO17 to WROOM GPIO16 open
+
+- After the user reattached jumpers (and the WROOM-32 lost USB power once and came back as /dev/ttyUSB1), the S3's AFH report still timed out. Swapping the S3's TX/RX pins in a test build did not help.
+- Temporary pin test (not committed): each board read its own UART RX pin with a pull-down, then a pull-up. S3 GPIO18 read 1 both ways, so the WROOM-32's TX (GPIO17) is connected and driving it. WROOM-32 GPIO16 read 0 with pull-down and 1 with pull-up, so nothing drives it: the wire from S3 GPIO17 is open or on the wrong pin.
+- Both boards reflashed with the committed firmware afterwards. WROOM-32 is on all channels, HFP mode back to its post-flash default.
