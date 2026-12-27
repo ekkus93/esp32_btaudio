@@ -793,3 +793,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - 5 new host cases in `test_bt_hfp_audio_control_cases.c` (36 in that runner). ctest 109/109, sanitizer scripts rc 0, prod build 0, sdkconfig unchanged, Unity build 0.
 - Hardware (kawa, temporary hook that swallowed one audio connect, removed): start -> ESP_ERR_TIMEOUT after 10 s, start again -> INVALID_STATE, stop -> OK with EVENT AUDIO DISCONNECTED and HEALTH OK RECOVERED, next start -> CONNECTED_MSBC, 0.6% loss over 15 s, stop OK, music resumed.
 - Not explained: why the original start to kawa got no audio event for 10 s (kawa had just been connected; could not be provoked again by setting kawa's card profile to off, the kernel accepts the SCO link anyway). A link that comes up after the recovery was only covered by the host test (its event is stale).
+
+## 2026-12-27T06:23:39Z - Claude Fable 5.2 - Headset on again: call loss still 12%, music starved once after switching from kawa (no code change)
+
+- Board (9586b885) moved from kawa back to the LG HBS750 by command (`HFP DISCONNECT`, `DISCONNECT`, `bluetoothctl disconnect` on kawa, `CONNECT`), no reboot.
+- 10 s tone as music before any call: 355 held reads. Free heap rested at about 20.8 KB with the queue empty (16.4 KB with one packet out), so two packets in flight dipped under the 12 KB reserve; 20.8 KB is also just under the drain target (20,992), so the bounded wait ran out and the plain rule applied. About 3 KB less free than a fresh boot on the headset; what holds it after the kawa session is not known.
+- mSBC call with the tone: 231 bad of 1871 uplink frames (12.3%).
+- Tone after the call: 8 held reads; free heap then rested at 23.2 KB and 8 s idle gave 0 holds.
