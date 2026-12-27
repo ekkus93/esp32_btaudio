@@ -704,3 +704,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Debug notes: AVDT traces need `AVDT_SetTraceLevel(5)` after `esp_a2d_source_init()` (`avdt_cb.trace_level` is never set from Kconfig), plus `CONFIG_LOG_MAXIMUM_LEVEL_DEBUG` and `esp_log_level_set("BT_AVDT", DEBUG)`.
 - New, not fixed: `CONNECT` to device B while device A still holds a profile-less ACL fails at once ("Conn Limit Exceeded" -> SDP error 0x9 -> A2DP status 2), no retry. kawa holds such an ACL after a board `DISCONNECT` when kawa opened or probed the link.
 - Rig: board on this build, streaming to the headset. kawa has the headset paired (remove with `bluetoothctl remove 00:18:6B:76:D7:1C`). arisu's Bluetooth is ON now (was soft-blocked before); headset not connected to arisu.
+
+## 2026-12-27T02:52:25Z - Claude Fable 5.2 - R2 passed with the LG HBS750 (call end during/after A2DP handoff)
+
+- Board 1536736e, central, mSBC calls. 8 calls: one ended after 12 s, six ended 0.02 to 0.60 s after `HFP AUDIO START`, one over a stream paused with `STOP`. Every streaming case: 1 suspend request, 1 stopped, 1 resume request, 1 started, A2DP streaming afterwards. Paused case: no suspend, no resume, stream stayed suspended until `START`.
+- No errors or allocation failures. MIN_FREE heap 4,996 bytes after the calls.
+- Not done: listening check by the user; a hang-up landing exactly inside the ~50 ms suspend window.
+- `docs/PR5_DUPLEX_REVIEW_FIXES_TODO.md`: R2 ticked, results table added. All hardware items in that file are now ticked.
+- Rig: board streaming to the headset with HFP SLC up, mode HFP_FULL. Logs in scratchpad: `r2_a.log`, `r2_b_*.log`, `r2_c.log`.

@@ -149,7 +149,7 @@ CI at `b78dd751` (pushed 2026-12-26), item left open because one pull-request jo
 
 Obtain explicit confirmation before flashing either board or writing to the WROOM-32 serial port. Record the firmware revision, peer model, negotiated codec and observed results. Leave unrun checks open.
 
-- [ ] **R2** — With a physical headset, end an HFP_FULL call during the A2DP handoff and again after suspension. Verify playback resumes once. Repeat with an independently paused stream and verify it stays paused.
+- [x] **R2** — With a physical headset, end an HFP_FULL call during the A2DP handoff and again after suspension. Verify playback resumes once. Repeat with an independently paused stream and verify it stays paused.
 - [x] **R3 / R6** — Use two peers to exercise takeover, explicit disconnect during retry, five failed pages and a new successful connection. Capture target addresses and timestamps.
 - [x] **R4** — Starve and restore the playback source during a call. Compare captured audio, downlink counters and health transitions. Record CVSD and mSBC results separately where supported.
 - [x] **R5** — Drop the streaming ACL abruptly, reconnect the same headset and start streaming again. Observe the new policy call and verify a second peer connecting and leaving does not drop the stream.
@@ -159,7 +159,7 @@ Obtain explicit confirmation before flashing either board or writing to the WROO
 
 Firmware `v0.3.0-572-gb78dd751` on the WROOM-32 (`A0:B7:65:2B:E6:5E`) and the same revision on the S3. Peers were two laptops, not headsets: kawa (`98:5F:41:11:AB:74`, BlueZ/PipeWire, A2DP sink and hands-free) and arisu (`E8:FB:1C:25:E4:C2`, BlueZ). Times are seconds in the serial capture. No crash or panic in any capture.
 
-- **R2: not run.** It asks for a physical headset. Kawa cannot stand in: after a call it leaves A2DP suspended and never resumes, so "playback resumes once" cannot be observed with it.
+- **R2: run later the same day with an LG HBS750, passed (see "R2 with a physical headset" below).** Earlier note: it asks for a physical headset. Kawa cannot stand in: after a call it leaves A2DP suspended and never resumes, so "playback resumes once" cannot be observed with it.
 - **R3 / R6: pass, with laptops as the two peers.**
   - Five failed pages: kawa's radio off, pages to `98:5F:41:11:AB:74` failed at 485.81, 492.39, 499.03, 505.60 and 512.23 (4 s wait plus a 2.6 s page each). Attempts logged 1/5 to 5/5. No sixth in the 45 s that followed.
   - New successful connection after that: `CONNECT` at 571.64, connected 576.50, stream started 576.80. An earlier loss recovered on attempt 2.
@@ -217,3 +217,18 @@ Found on the way, none fixed here:
    - On hardware: `CONNECT` to the headset connected in 3.6 s, board central, stream started, two beeps sent. Before: status 3 on every one of about 15 attempts.
    - Limits: one connect on the fixed build so far. Whether the user heard the beeps is not confirmed. Not yet re-checked with kawa after this change. No host test (stack configuration).
    - Found on the way: `CONNECT` to a second device while another peer still holds an ACL with no profile on it fails at once (SDP error 0x09 from "connection limit exceeded", A2DP status 2) and is not retried. Not fixed.
+
+### R2 with a physical headset, 2026-12-26
+
+Headset: LG HBS750, board on 1536736e, board is ACL central, call codec mSBC, `HFP MODE HFP_FULL`. Counted from the board's log per call: suspend requests, A2DP stopped events, resume requests, A2DP started events.
+
+| Case | Runs | Suspend req. | Stopped | Resume req. | Started | State afterwards |
+| --- | --- | --- | --- | --- | --- | --- |
+| Call ended 12 s after it started (music long suspended) | 1 | 1 | 1 | 1 | 1 | A2DP streaming |
+| `HFP AUDIO STOP` 0.15, 0.45 and 0.60 s after `START` | 3 | 1 each | 1 each | 1 each | 1 each | A2DP streaming |
+| `HFP AUDIO STOP` 0.02, 0.06 and 0.10 s after `START` (stop sent before the call link or the suspend existed) | 3 | 1 each | 1 each | 1 each | 1 each | A2DP streaming |
+| Stream paused with `STOP` before the call | 1 | 0 | 0 | 0 | 0 | A2DP still suspended; `START` restarted it |
+
+- No error replies, no allocation failures, no resets. The call link came up about 0.1 s after `HFP AUDIO START` every time, so in the early hang-ups the stop command was queued behind the start; a hang-up that lands between the suspend request and the suspend itself was not hit exactly (the suspend takes about 50 ms).
+- Not measured: what the headset played. This is the board's event record; nobody listened for double starts or silence.
+- Lowest free heap since boot after these calls: 4,996 bytes (free 15.1 KB while streaming with the hands-free link up).
