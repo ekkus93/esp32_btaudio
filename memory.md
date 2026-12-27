@@ -964,3 +964,8 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Headset: 8 tones clean after 10 calls. Recovery after a real radio disturbance not yet seen on the board.
 - MIN_FREE falls to 1.6-2.6 KB with calls in quick succession. Not explained.
 - Host 111/111, sanitizers 17/17, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build.
+
+## 2026-12-27T19:18:29Z - Claude Opus 5.6 - H2 on the headset not done yet; long clean run
+
+- Three tries (3, 2 and 15 minutes of repeated tones on the LG HBS750, 9ae00497): the headset never disconnected, so nothing was learned about losing it. Music ran without congestion, failed allocation or dropped packet each time.
+- For tests that need the user to act: run the tone in the background and end the turn, otherwise the instructions are only read afterwards.
