@@ -876,3 +876,7 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - With the headset switched off by the user, board to kawa mSBC calls (board ACL peripheral, kawa central), S3 held in reset: all channels 0.4%, 0.6%, 0.5%; Wi-Fi map 0.6% (about 2200 frames each). So the board side is as good as earlier today, and the channel-independent 4-7% seen with the LG HBS750 belongs to the headset end of that link (battery, its radio, or its position), not to the WROOM-32.
 - Before those, two `HFP AUDIO START` to kawa timed out (no audio event for 10 s, `BTA_AG_SCO_OPEN_CL_ST: Ignoring event 5` at the following stop). Both came 2-10 s after I disconnected kawa's Echo link with bluetoothctl; the four starts a few minutes later all connected. Untested guess (mine): kawa's audio stack is busy re-routing after losing the Echo and does not answer the SCO request. Not the channel map and not the ACL role: both were the same in the starts that worked. `HFP AUDIO STOP` recovered the board each time (HEALTH OK RECOVERED).
 - State left: board connected to kawa, no call up, S3 running and delivering its map, headset off.
+
+## 2026-12-27T11:38:38Z - Claude Fable 5.2 - Rig cleanup: kawa's headset pairing removed, arisu Bluetooth off
+
+- At the user's go-ahead: removed the LG HBS750 pairing from kawa; powered arisu's Bluetooth adapter off (it was off before the headset codec check). arisu still lists the LG HBS750 as a paired device; not removed. Headset call quality parked until the headset is recharged.
