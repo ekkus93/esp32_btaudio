@@ -100,6 +100,7 @@ set(BT_MANAGER_CORE_SOURCES
     ../../components/bt_manager/bt_events_a2dp.c
     ../../components/bt_manager/bt_events_a2dp_binding.c
     ../../components/bt_manager/bt_events_a2dp_data.c
+    ../../components/bt_manager/bt_a2dp_tx_shrink.c
     ../../components/bt_manager/bt_events_avrc.c
 )
 set(BT_MANAGER_TEST_MOCKS
@@ -1037,6 +1038,18 @@ target_link_libraries(test_mem_util unity)
 add_test(NAME test_mem_util COMMAND $<TARGET_FILE:test_mem_util>)
 
 # Phase 5.4: bt_scan edge cases (NEW MODULE - device discovery, scan start/stop, state sync)
+# A2DP media packets move to a buffer of their own size
+add_executable(test_bt_a2dp_tx_shrink
+    test_bt_a2dp_tx_shrink.c
+    ../../components/bt_manager/bt_a2dp_tx_shrink.c)
+target_include_directories(test_bt_a2dp_tx_shrink PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/bt_manager)
+target_compile_definitions(test_bt_a2dp_tx_shrink PRIVATE UNIT_TEST)
+target_link_options(test_bt_a2dp_tx_shrink PRIVATE -Wl,--wrap=malloc)
+target_link_libraries(test_bt_a2dp_tx_shrink unity)
+add_test(NAME test_bt_a2dp_tx_shrink COMMAND $<TARGET_FILE:test_bt_a2dp_tx_shrink>)
+
 add_executable(test_bt_scan
     test_bt_scan.c
     ${BT_MANAGER_CORE_SOURCES}
@@ -1113,6 +1126,7 @@ add_executable(test_autoconnect
     ../../components/bt_manager/bt_events_a2dp.c
     ../../components/bt_manager/bt_events_a2dp_binding.c
     ../../components/bt_manager/bt_events_a2dp_data.c
+    ../../components/bt_manager/bt_a2dp_tx_shrink.c
     ../../components/bt_manager/bt_events_avrc.c
     ${BT_MANAGER_TEST_MOCKS})
 # bt_connection.c is intentionally excluded: test_autoconnect.c provides its own
@@ -1183,6 +1197,7 @@ set(A2DP_STABILIZATION_MANAGER_SOURCES
     ../../components/bt_manager/bt_events_a2dp.c
     ../../components/bt_manager/bt_events_a2dp_binding.c
     ../../components/bt_manager/bt_events_a2dp_data.c
+    ../../components/bt_manager/bt_a2dp_tx_shrink.c
     ../../components/bt_manager/bt_events_avrc.c
 )
 set(A2DP_STABILIZATION_MOCK_SOURCES

@@ -73,6 +73,7 @@ set(BT_MANAGER_PRODUCTION_SOURCES
     "${PROJECT_DIR}/components/bt_manager/bt_events_a2dp.c"
     "${PROJECT_DIR}/components/bt_manager/bt_events_a2dp_binding.c"
     "${PROJECT_DIR}/components/bt_manager/bt_events_a2dp_data.c"
+    "${PROJECT_DIR}/components/bt_manager/bt_a2dp_tx_shrink.c"
     "${PROJECT_DIR}/components/bt_manager/bt_events_avrc.c"
 )
 

@@ -3,6 +3,7 @@
 #if defined(ESP_PLATFORM) || defined(UNIT_TEST)
 #include "esp_log.h"
 #include "audio_processor.h"
+#include "bt_a2dp_tx_shrink.h"
 #include <string.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -14,35 +15,20 @@
 #define TAG "BT_EVT_A2DP"
 #define A2DP_DATA_ERROR_LOG_INTERVAL 64U
 
-/* Heap the A2DP feed leaves for everything else.
+/* Heap the A2DP stream leaves for everything else.
  *
- * The stack puts each outgoing media packet in a 4,112-byte buffer and lets
- * up to 27 of them queue, far more than this heap holds. Whenever the link
- * cannot send for a moment (profile setup, a role switch, a peer going away)
- * the queue grew until allocations failed: 1 KB of heap left was measured on
- * an ordinary connect. The queue length is not visible from here, but the
- * heap is, and a read that returns no audio makes the stack queue nothing
- * for it. So below this reserve the feed is held back; the audio for that
- * moment is dropped, as it would be once the stack's own queue overflowed.
- * 12 KB leaves room for about three packets of backlog above the steady
- * state (about 27 KB free while streaming) and for two more buffers of the
- * same size for the rest of the stack. */
+ * The stack lets up to 27 outgoing media packets queue, far more than this
+ * heap holds. Whenever the link cannot send for a moment (profile setup, a
+ * role switch, a radio disturbance, a peer going away) the queue grew until
+ * allocations failed: 1 KB of heap left was measured on an ordinary connect.
+ * So below this reserve finished packets are dropped instead of queued, as
+ * the stack itself does once its own queue overflows. */
 #define A2DP_FEED_HEAP_RESERVE_BYTES (12U * 1024U)
 
-/* Once held, stay held until the stack's queue has emptied.
- *
- * A start can leave two packets queued for good (the link needs 0.4 s to wake
- * from sniff mode while the stack already produces audio), and nothing in the
- * stack ever shortens that queue. Free heap then rests two buffers lower
- * (about 15 KB instead of 24 KB on a WROOM-32) and every further packet takes
- * it under the reserve: the feed dropped a read every 50 ms for as long as
- * the stream ran, about 18 holds in a 10 s tone. Holding a few reads longer
- * lets the queue run empty, after which the stream rests at the higher level
- * and is not held again.
- *
- * Each queued packet takes 4,352 bytes of heap (the 4,112-byte buffer and its
- * headers). The target is the reserve plus two of them: below it at least one
- * packet is still queued on a board whose stream rests at about 24 KB.
+/* Once dropping, drop until the stack's queue has emptied: one short gap
+ * instead of single packets missing for as long as the queue stays full. A
+ * stream with both profiles up rests at about 24 KB on a WROOM-32, so below
+ * the target something is still queued.
  *
  * The wait is bounded, because the heap may be short for another reason and
  * never reach the target. After a wait that ran out, the plain reserve rule
@@ -50,16 +36,16 @@
 #define A2DP_FEED_QUEUED_PACKET_BYTES 4352U
 #define A2DP_FEED_DRAIN_TARGET_BYTES \
     (A2DP_FEED_HEAP_RESERVE_BYTES + 2U * A2DP_FEED_QUEUED_PACKET_BYTES)
-#define A2DP_FEED_DRAIN_MAX_READS 12U
+#define A2DP_FEED_DRAIN_MAX_PACKETS 12U
 
 typedef struct {
     uint64_t audio_read_failures;
     esp_err_t last_audio_read_error;
     uint32_t suppressed_audio_read_error_logs;
-    uint64_t heap_held_reads;
-    uint32_t heap_hold_episodes;
-    bool heap_hold_active;
-    uint32_t heap_hold_reads_this_episode;
+    uint64_t heap_dropped_packets;
+    uint32_t heap_drop_episodes;
+    bool heap_drop_active;
+    uint32_t heap_drops_this_episode;
     bool heap_drain_pointless;   /* the last wait for an empty queue ran out */
 } a2dp_data_diagnostics_t;
 
@@ -109,49 +95,49 @@ static size_t a2dp_feed_free_heap(void)
 #endif
 }
 
-/* True when this read must hand the stack nothing. Logs once when a hold
- * begins and once when it ends, never per read. */
-static bool a2dp_feed_hold_for_heap(void)
+/* True when the packet just finished must be dropped. Logs once when dropping
+ * begins and once when it ends, never per packet. */
+bool bt_events_a2dp_drop_packet_for_heap(void)
 {
     const size_t free_heap = a2dp_feed_free_heap();
     if (free_heap >= A2DP_FEED_DRAIN_TARGET_BYTES) {
         s_a2dp_data_diag.heap_drain_pointless = false;
     }
     if (free_heap >= A2DP_FEED_HEAP_RESERVE_BYTES) {
-        if (!s_a2dp_data_diag.heap_hold_active) {
+        if (!s_a2dp_data_diag.heap_drop_active) {
             return false;
         }
         const bool drained = free_heap >= A2DP_FEED_DRAIN_TARGET_BYTES;
         const bool waited_enough =
-            s_a2dp_data_diag.heap_hold_reads_this_episode >=
-            A2DP_FEED_DRAIN_MAX_READS;
+            s_a2dp_data_diag.heap_drops_this_episode >=
+            A2DP_FEED_DRAIN_MAX_PACKETS;
         if (drained || waited_enough ||
             s_a2dp_data_diag.heap_drain_pointless) {
             if (!drained) {
                 s_a2dp_data_diag.heap_drain_pointless = true;
             }
-            s_a2dp_data_diag.heap_hold_active = false;
-            ESP_LOGW(TAG, "A2DP feed resumed after %u held reads (free heap %u)",
-                     (unsigned)s_a2dp_data_diag.heap_hold_reads_this_episode,
+            s_a2dp_data_diag.heap_drop_active = false;
+            ESP_LOGW(TAG, "A2DP sending again after %u dropped packets (free heap %u)",
+                     (unsigned)s_a2dp_data_diag.heap_drops_this_episode,
                      (unsigned)free_heap);
             return false;
         }
-        /* Above the reserve, but packets are still queued: keep holding. */
+        /* Above the reserve, but packets are still queued: keep dropping. */
     }
-    if (!s_a2dp_data_diag.heap_hold_active) {
-        s_a2dp_data_diag.heap_hold_active = true;
-        s_a2dp_data_diag.heap_hold_reads_this_episode = 0U;
-        if (s_a2dp_data_diag.heap_hold_episodes != UINT32_MAX) {
-            s_a2dp_data_diag.heap_hold_episodes++;
+    if (!s_a2dp_data_diag.heap_drop_active) {
+        s_a2dp_data_diag.heap_drop_active = true;
+        s_a2dp_data_diag.heap_drops_this_episode = 0U;
+        if (s_a2dp_data_diag.heap_drop_episodes != UINT32_MAX) {
+            s_a2dp_data_diag.heap_drop_episodes++;
         }
-        ESP_LOGW(TAG, "A2DP feed held back: free heap %u below %u",
+        ESP_LOGW(TAG, "A2DP packets dropped: free heap %u below %u",
                  (unsigned)free_heap, (unsigned)A2DP_FEED_HEAP_RESERVE_BYTES);
     }
-    if (s_a2dp_data_diag.heap_held_reads != UINT64_MAX) {
-        s_a2dp_data_diag.heap_held_reads++;
+    if (s_a2dp_data_diag.heap_dropped_packets != UINT64_MAX) {
+        s_a2dp_data_diag.heap_dropped_packets++;
     }
-    if (s_a2dp_data_diag.heap_hold_reads_this_episode != UINT32_MAX) {
-        s_a2dp_data_diag.heap_hold_reads_this_episode++;
+    if (s_a2dp_data_diag.heap_drops_this_episode != UINT32_MAX) {
+        s_a2dp_data_diag.heap_drops_this_episode++;
     }
     return true;
 }
@@ -183,11 +169,12 @@ int32_t bt_events_a2dp_data_callback(uint8_t *buf, int32_t len)
         return 0;
     }
 
-    /* The audio was read either way, so playback stays in step with its
-     * source: a held read drops its audio and does not delay what follows. */
-    if (a2dp_feed_hold_for_heap()) {
-        return 0;
-    }
+    /* Never answer 0 to slow the stack down: it takes that for a late source,
+     * books the missing frames as owed and makes them up in a burst on the
+     * next tick. The burst filled the queue again and the stream crackled
+     * until it was restarted. Low heap is handled where the finished packet
+     * is queued (bt_a2dp_tx_shrink.c). */
+    if (bytes_read > 0U) bt_a2dp_tx_note_audio();
 
     return (int32_t)bytes_read;
 }
@@ -213,8 +200,8 @@ esp_err_t bt_events_a2dp_test_get_data_diagnostics(
     out->last_audio_read_error = s_a2dp_data_diag.last_audio_read_error;
     out->suppressed_audio_read_error_logs =
         s_a2dp_data_diag.suppressed_audio_read_error_logs;
-    out->heap_held_reads = s_a2dp_data_diag.heap_held_reads;
-    out->heap_hold_episodes = s_a2dp_data_diag.heap_hold_episodes;
+    out->heap_dropped_packets = s_a2dp_data_diag.heap_dropped_packets;
+    out->heap_drop_episodes = s_a2dp_data_diag.heap_drop_episodes;
     return ESP_OK;
 }
 #endif

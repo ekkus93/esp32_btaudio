@@ -97,8 +97,8 @@ typedef struct {
     uint64_t audio_read_failures;
     esp_err_t last_audio_read_error;
     uint32_t suppressed_audio_read_error_logs;
-    uint64_t heap_held_reads;      /* reads answered with no audio: heap low */
-    uint32_t heap_hold_episodes;   /* times the feed went from flowing to held */
+    uint64_t heap_dropped_packets; /* finished packets dropped: heap low */
+    uint32_t heap_drop_episodes;   /* times dropping began */
 } bt_events_a2dp_data_diag_snapshot_t;
 
 esp_err_t bt_events_a2dp_test_get_binding(

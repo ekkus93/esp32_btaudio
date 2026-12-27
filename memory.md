@@ -955,3 +955,12 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - SCAN during music refused, stream undisturbed. H4 ticked.
 - MIN_FREE dipped to 2,000 bytes once and could not be reproduced (5.3 KB floor over 14 calls after a restart, no leak).
 - Waiting for the user: how the tones and the call sounded; H2 (loss of the headset during music).
+
+## 2026-12-27T18:20:45Z - Claude Opus 5.6 - Choppy music on the headset: packet queue handling rewritten
+
+- User heard: tone before the call choppy, call tone a little static, tone after the call solid.
+- Never answer 0 from the A2DP data callback to slow the stack: Bluedroid adds the frames to pcm.counter and catches up in a burst, which kept the stream crackling until STOP/START. Low heap is now handled in __wrap_fixed_queue_enqueue (bt_a2dp_tx_shrink.c): move the packet to a right-sized buffer, then drop it if the heap is low. This replaces the wrap of btc_a2dp_source_audio_readbuf.
+- Log lines changed: "A2DP packets dropped: free heap ..." / "A2DP sending again after N dropped packets" (were "feed held back" / "resumed after").
+- Headset: 8 tones clean after 10 calls. Recovery after a real radio disturbance not yet seen on the board.
+- MIN_FREE falls to 1.6-2.6 KB with calls in quick succession. Not explained.
+- Host 111/111, sanitizers 17/17, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build.

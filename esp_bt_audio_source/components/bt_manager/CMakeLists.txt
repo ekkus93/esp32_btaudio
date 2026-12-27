@@ -100,9 +100,10 @@ if(CONFIG_BT_ENABLED AND NOT CONFIG_APP_NO_BLOBS)
 endif()
 
 # bt_a2dp_tx_shrink.c gives back the unused three quarters of every A2DP media
-# packet buffer as the stack takes it from the encoder (see that file).
+# packet buffer as the encoder queues it, and drops packets when the heap is
+# low (see that file).
 if(CONFIG_BT_ENABLED AND NOT CONFIG_APP_NO_BLOBS)
     target_link_libraries(${COMPONENT_LIB} INTERFACE
-        "-Wl,--wrap=btc_a2dp_source_audio_readbuf"
-        "-u __wrap_btc_a2dp_source_audio_readbuf")
+        "-Wl,--wrap=fixed_queue_enqueue"
+        "-u __wrap_fixed_queue_enqueue")
 endif()
