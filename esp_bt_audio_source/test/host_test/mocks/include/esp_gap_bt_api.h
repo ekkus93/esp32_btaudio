@@ -43,6 +43,7 @@ typedef enum {
     ESP_BT_GAP_AUTH_CMPL_EVT,                        /*!< Authentication complete */
     ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT,               /*!< ACL connection complete */
     ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT,            /*!< ACL disconnection complete */
+    ESP_BT_GAP_MODE_CHG_EVT,                         /*!< power mode change */
     ESP_BT_GAP_EVT_MAX,
 } esp_bt_gap_cb_event_t;
 
@@ -52,6 +53,13 @@ typedef struct {
     void *val;
     int len;
 } esp_bt_gap_dev_prop_t;
+
+typedef enum {
+    ESP_BT_PM_MD_ACTIVE = 0x00,
+    ESP_BT_PM_MD_HOLD = 0x01,
+    ESP_BT_PM_MD_SNIFF = 0x02,
+    ESP_BT_PM_MD_PARK = 0x03,
+} esp_bt_pm_mode_t;
 
 typedef union {
     uint8_t dummy;
@@ -65,6 +73,11 @@ typedef union {
         uint16_t handle;
         esp_bd_addr_t bda;
     } acl_disconn_cmpl_stat;
+    struct mode_chg_param {
+        esp_bd_addr_t bda;
+        esp_bt_pm_mode_t mode;
+        uint16_t interval;
+    } mode_chg;
 } esp_bt_gap_cb_param_t;
 
 /* Forward declaration of callback type */

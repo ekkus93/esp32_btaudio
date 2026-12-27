@@ -67,6 +67,21 @@ static void test_full_table_still_notes_the_newest(void)
     TEST_ASSERT_EQUAL_HEX16(0x85, handle);
 }
 
+/* Central only for a lone incoming link: the switch kills a link that joins
+ * another one or meets a page. */
+void test_accept_role(void)
+{
+    const uint8_t central = BT_LINK_ACCEPT_CENTRAL;
+    const uint8_t peripheral = BT_LINK_ACCEPT_PERIPHERAL;
+    TEST_ASSERT_EQUAL_UINT8(central, bt_link_accept_role(true, 0U, false));
+    TEST_ASSERT_EQUAL_UINT8(peripheral, bt_link_accept_role(true, 1U, false));
+    TEST_ASSERT_EQUAL_UINT8(peripheral, bt_link_accept_role(true, 0U, true));
+    TEST_ASSERT_EQUAL_UINT8(peripheral, bt_link_accept_role(true, 1U, true));
+    /* A peer known to lack role switch. */
+    TEST_ASSERT_EQUAL_UINT8(peripheral,
+                            bt_link_accept_role(false, 0U, false));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -76,5 +91,6 @@ int main(void)
     RUN_TEST(test_peers_are_kept_apart);
     RUN_TEST(test_new_link_replaces_the_old_handle);
     RUN_TEST(test_full_table_still_notes_the_newest);
+    RUN_TEST(test_accept_role);
     return UNITY_END();
 }

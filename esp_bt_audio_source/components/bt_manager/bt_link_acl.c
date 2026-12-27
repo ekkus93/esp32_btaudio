@@ -64,3 +64,11 @@ void bt_link_acl_note_down(const uint8_t *remote_bda)
 {
     (void)bt_link_acl_take_handle(remote_bda, NULL);
 }
+
+uint8_t bt_link_accept_role(bool can_switch, unsigned links, bool paging)
+{
+    if (can_switch && links == 0U && !paging) {
+        return BT_LINK_ACCEPT_CENTRAL;
+    }
+    return BT_LINK_ACCEPT_PERIPHERAL;
+}

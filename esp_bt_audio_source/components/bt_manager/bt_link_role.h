@@ -60,11 +60,25 @@ void bt_link_set_sniff_allowed(const uint8_t *remote_bda,
  * default. An event for any other address changes nothing. */
 void bt_link_note_acl_changed(const uint8_t *remote_bda);
 
+/* The link to remote_bda changed its power mode. A wake-up that meets a sniff
+ * request on its way is lost and the link ends up in sniff mode although it
+ * must not: it is then woken again. */
+void bt_link_note_mode(const uint8_t *remote_bda, bool sniff);
+
 /* ACL handles by peer (bt_link_acl.c), kept from the GAP link events. */
 void bt_link_acl_note_up(const uint8_t *remote_bda, uint16_t handle);
 void bt_link_acl_note_down(const uint8_t *remote_bda);
 /* The handle noted for remote_bda, which is then forgotten. False if none. */
 bool bt_link_acl_take_handle(const uint8_t *remote_bda, uint16_t *handle);
+
+/* HCI role values, as in Accept Connection Request. */
+#define BT_LINK_ACCEPT_CENTRAL 0x00U
+#define BT_LINK_ACCEPT_PERIPHERAL 0x01U
+/* The role to accept an incoming link with. can_switch: the peer is not known
+ * to lack role switch; links: number of ACL links up; paging: this device is
+ * opening one. Central only with nothing else going on; see
+ * bt_acl_accept_role.c. */
+uint8_t bt_link_accept_role(bool can_switch, unsigned links, bool paging);
 
 #if BT_MANAGER_REAL_STACK
 /* Call when a profile reports remote_bda disconnected. If the stack has no

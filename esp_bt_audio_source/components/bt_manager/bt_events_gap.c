@@ -22,6 +22,9 @@ static void handle_acl_event(esp_bt_gap_cb_event_t event,
         bt_link_acl_note_down(param->acl_disconn_cmpl_stat.bda);
         bt_connection_manager_note_acl_disconnected(
             param->acl_disconn_cmpl_stat.bda);
+    } else if (event == ESP_BT_GAP_MODE_CHG_EVT) {
+        bt_link_note_mode(param->mode_chg.bda,
+                          param->mode_chg.mode == ESP_BT_PM_MD_SNIFF);
     }
 }
 
@@ -75,6 +78,7 @@ void bt_events_gap_callback(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *
 
         case ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT:
         case ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT:
+        case ESP_BT_GAP_MODE_CHG_EVT:
             handle_acl_event(event, param);
             break;
 
@@ -88,7 +92,8 @@ void bt_events_gap_callback(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *
 // Unit tests: only the ACL routing above; the rest needs the stack
 void bt_events_gap_callback(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *param) {
     if (event == ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT ||
-        event == ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT) {
+        event == ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT ||
+        event == ESP_BT_GAP_MODE_CHG_EVT) {
         handle_acl_event(event, param);
     }
 }

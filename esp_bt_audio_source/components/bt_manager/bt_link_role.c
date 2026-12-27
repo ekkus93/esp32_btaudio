@@ -16,22 +16,21 @@ extern uint8_t BTM_GetRole(uint8_t *remote_bd_addr, uint8_t *p_role);
 /* The role decision: a link keeps the role it comes up with.
  *
  *  - Links this device opens: central, no role switch offered to the peer.
- *  - Links a peer opens: peripheral, also when another link is up or being
- *    opened (bt_acl_accept_role.c says why).
- *  - Page and incoming link at the same moment: whichever link survives has
- *    the role of its kind above.
+ *  - Links a peer opens: central when nothing else is going on, peripheral
+ *    with another link up or being opened (bt_acl_accept_role.c says why).
+ *  - A page and an incoming link from the same peer at the same moment:
+ *    peripheral if the incoming one survives.
+ *  - A peer that refuses the switch in the connection setup: the link comes
+ *    up with this device as peripheral and stays that way.
  *  - Role switch is off in the link policy, so neither side changes it later.
  *
- * Both roles carry music and calls. mSBC calls with a BlueZ peer lost 0.4 to
- * 1.4% of packets with this device as peripheral; the "under 10% arrive"
- * once measured there did not recur after the sniff and codec fixes.
+ * Music works in both roles. Calls are only dependable as central.
  *
  * Never call BTM_SwitchRole() on such a link. The controller refuses the
  * command at once ("command disallowed", opcode 0x080b), but Bluedroid does
  * not end its role switch on that answer, and BTM_CreateSco() holds every
  * call for as long as one is open (SCO_ST_PEND_ROLECHANGE). Seen on hardware:
- * HFP AUDIO START timed out on every link a peer had opened, until the link
- * was lost. */
+ * HFP AUDIO START timed out until the link was lost. */
 void bt_link_log_role(const uint8_t *remote_bda, const char *tag)
 {
     if (remote_bda == NULL) return;
@@ -57,18 +56,15 @@ extern void bta_sys_clear_default_policy(uint8_t id, uint8_t policy);
  * controller dropped the link when the 30 s LMP timeout ran out (reason
  * 0x24), 30 s after every first connection since boot.
  *
- * Three settings, made once when the stack is up:
+ * Two settings, made once when the stack is up:
  *  - links this device opens do not offer the peer a role switch;
- *  - the stack is told to prefer central for links a peer opens. On ESP-IDF
- *    6.1 bt_acl_accept_role.c overrides this with peripheral; it counts only
- *    on a release that file does not cover;
  *  - role switch is off in the default link policy, for both sides.
+ * For links a peer opens the role is settled in bt_acl_accept_role.c.
  *
  * Call once, after esp_bluedroid_enable(). */
 void bt_link_keep_central_role(void)
 {
     (void)L2CA_SetDesireRole(BT_LINK_L2CAP_DISALLOW_SWITCH);
-    (void)L2CA_SetDesireRole(BT_LINK_ROLE_CENTRAL);
     bta_sys_clear_default_policy(BT_LINK_POLICY_OWNER,
                                  BT_LINK_POLICY_ROLE_SWITCH);
 }

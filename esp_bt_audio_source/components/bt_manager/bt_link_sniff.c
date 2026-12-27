@@ -132,3 +132,10 @@ void bt_link_note_acl_changed(const uint8_t *remote_bda)
     if (remote_bda == NULL || !is_tracked(remote_bda)) return;
     memset(&s_link, 0, sizeof(s_link));
 }
+
+void bt_link_note_mode(const uint8_t *remote_bda, bool sniff)
+{
+    if (remote_bda == NULL || !sniff) return;
+    if (!is_tracked(remote_bda) || s_link.reasons == 0U) return;
+    apply_policy(remote_bda, false, "link went to sniff");
+}

@@ -460,6 +460,32 @@ void test_null_arguments_are_ignored(void)
     ASSERT_CALLS(1U, 1U);
 }
 
+/* The wake-up at profile close can cross a sniff request already on its way:
+ * the link then reports sniff and has to be woken again. */
+void test_link_that_must_stay_awake_is_woken_again(void)
+{
+    bt_link_note_profile(HEADSET, BT_LINK_PROFILE_A2DP, true, "open");
+    bt_link_note_mode(HEADSET, true);           /* idle: sniff is fine */
+    TEST_ASSERT_EQUAL_STRING("", s_order);
+    bt_link_note_profile(HEADSET, BT_LINK_PROFILE_A2DP, false, "close");
+    TEST_ASSERT_EQUAL_STRING("B", s_order);
+    bt_link_note_mode(OTHER, true);
+    bt_link_note_mode(HEADSET, false);          /* awake: nothing to do */
+    bt_link_note_mode(NULL, true);
+    TEST_ASSERT_EQUAL_STRING("B", s_order);
+    /* Through the GAP callback, as on the device. */
+    esp_bt_gap_cb_param_t param;
+    memset(&param, 0, sizeof(param));
+    memcpy(param.mode_chg.bda, HEADSET, 6U);
+    param.mode_chg.mode = ESP_BT_PM_MD_SNIFF;
+    bt_events_gap_callback(ESP_BT_GAP_MODE_CHG_EVT, &param);
+    TEST_ASSERT_EQUAL_STRING("BB", s_order);
+    /* The link is gone: a late report changes nothing. */
+    bt_link_note_acl_changed(HEADSET);
+    bt_link_note_mode(HEADSET, true);
+    TEST_ASSERT_EQUAL_STRING("BB", s_order);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -485,5 +511,6 @@ int main(void)
     RUN_TEST(test_another_devices_profiles_leave_the_tracked_link_alone);
     RUN_TEST(test_link_whose_open_was_not_noted_is_still_woken_after_streaming);
     RUN_TEST(test_null_arguments_are_ignored);
+    RUN_TEST(test_link_that_must_stay_awake_is_woken_again);
     return UNITY_END();
 }
