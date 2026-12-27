@@ -48,6 +48,51 @@ jobs:
         working-directory: esp_i2s_source
         run: python3 -m pytest -q tools/test_s3_gate_assert.py
 
+  web:
+    name: Web UI (clean install, tests, bundle)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # The supported Node release is the one in web/.nvmrc; the tests do
+      # not pass on other major versions.
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: esp_i2s_source/web/.nvmrc
+          cache: npm
+          cache-dependency-path: esp_i2s_source/web/package-lock.json
+
+      - name: Tool versions
+        run: |
+          node --version
+          npm --version
+
+      # npm ci fails if package.json and the lockfile disagree: no repair,
+      # no fallback to npm install.
+      - name: Clean install
+        working-directory: esp_i2s_source/web
+        run: npm ci
+
+      - name: Web unit tests
+        working-directory: esp_i2s_source/web
+        run: npm test
+
+      - name: Build the bundle
+        working-directory: esp_i2s_source/web
+        run: npm run build
+
+      # The firmware embeds the committed bundle. A build from the committed
+      # sources must reproduce it, and must not have touched the lockfile.
+      - name: Committed bundle and lockfile are current
+        run: |
+          set -euo pipefail
+          if ! git diff --exit-code -- esp_i2s_source/main/www esp_i2s_source/web/package-lock.json; then
+            echo '::error::npm run build changed the embedded bundle or the lockfile; commit the regenerated files.'
+            exit 1
+          fi
+
   device-build:
     name: Build for ESP32-S3 (no flash)
     runs-on: ubuntu-latest

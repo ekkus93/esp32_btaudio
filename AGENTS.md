@@ -59,7 +59,7 @@ Port split: the S3 (`esp_i2s_source`) is on `/dev/ttyACM*`, the WROOM32 (`esp_bt
 ### esp_i2s_source (host tests need no ESP-IDF or hardware; CI: `ci-i2s-source.yml`, host tests + IDF build, no flashing)
 From `esp_i2s_source/`:
 - `./tools/run_host_tests.sh [--strict|--no-strict|--asan|--ubsan|--coverage]` (strict is the default)
-- `./tools/verify_host.sh` runs strict + ASan + UBSan, then `pytest tools/test_s3_gate_assert.py`, then in `web/` `npm ci`, `npm test` (vitest) and `npm run build` (the web step is skipped with a warning if npm is missing)
+- `./tools/verify_host.sh` runs strict + ASan + UBSan, then `pytest tools/test_s3_gate_assert.py`, then in `web/` `npm ci`, `npm test` (vitest) and `npm run build` (the web step is skipped with a warning if npm is missing). The web step needs the Node release named in `web/.nvmrc` (24.x; the web tests fail on Node 26): the script selects it through nvm when it is installed there and stops with an error on any other major version
 - `./tools/s3_device_gate.sh` builds, **flashes** the S3 and asserts boot markers. It takes no `--port` flag. Confirm before running it; `--no-flash` skips flashing.
 
 ## Project skills
