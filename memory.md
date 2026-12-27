@@ -763,3 +763,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Nearby 2.4 GHz Wi-Fi seen from kawa: channels 1, 6, 9 (strongest) and 11.
 - Channel map experiment inside one call (temporary `esp_bt_gap_set_afh_channels` switch, removed): all 79 channels 2.7%, BT 0-22 only 2.3%. No clear gain. Setting BT 59-78 (20 channels) mid-call hung the controller (task watchdog on CPU 0, btController spinning, every 5 s); the board had to be reflashed/reset. Do not set a minimal map during an eSCO call.
 - Not tried: BR/EDR TX power (IDF default 0 to +3 dBm, max +9 dBm; nothing in the firmware sets it), basic-rate EV3 packets instead of 2-EV3. The direction the user hears cannot be measured from the board.
+
+## 2026-12-27T04:03:17Z - Claude Fable 5.2 - Headset call loss: TX power and EV3 packets do not help (no code change)
+
+- LG HBS750 back at 1-2 feet. All temporary code removed afterwards; board on the clean e5d10d8b build.
+- TX power: default (0 to +3 dBm) 11.4% bad uplink frames, forced +9 dBm (`esp_bredr_tx_power_set(P9, P9)` after controller enable) 10.2%. The user heard both calls as scratchy.
+- `BTM_ChangeEScoLinkParms` to EV3 mid-call (latency 8, packets 0x03C8): returned BTM_CMD_STARTED, link parameters unchanged, and no audio frame arrived from the headset for the rest of the call. Recovered when the call ended. Not usable.
+- EV3 from call setup (temporary `--wrap=btsnd_hcic_setup_esco_conn`, mSBC request changed from lat 13 / pkt 0x380 to lat 8 / pkt 0x3C8): link came up as eSCO, interval 6 slots, window 4, 30 bytes each way. The controller still delivers 60-byte frames. Bad frames 558 of 2792 (20%), i.e. about 10% per 30-byte packet, the same per-packet rate as with 2-EV3. So basic-rate modulation and a wider retransmission window do not reduce it.
+- Reading (mine): about one eSCO packet in ten is missed whatever the power, modulation or window, at irregular positions. That fits slots not being served better than it fits radio noise. Open ideas: the board being ACL central for this headset (kawa is always central and gave under 1%), the headset itself (multipoint scanning), or this particular board. The 2.5-4% seen with the headset moved closer is unexplained by that reading.
