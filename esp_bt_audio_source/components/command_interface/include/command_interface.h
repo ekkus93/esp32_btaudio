@@ -34,6 +34,7 @@ typedef enum {
     CMD_TYPE_UNMUTE,
     CMD_TYPE_STATUS,
     CMD_TYPE_MEM,
+    CMD_TYPE_AFH,
     CMD_TYPE_VERSION,
     CMD_TYPE_RESET,
     CMD_TYPE_DEBUG,

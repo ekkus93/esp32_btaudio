@@ -64,6 +64,7 @@ add_library(command_interface_host OBJECT
     ../../components/command_interface/cmd_handlers_audio.c
     ../../components/command_interface/cmd_handlers_bt.c
     ../../components/command_interface/cmd_handlers_debug.c
+    ../../components/command_interface/cmd_handlers_afh.c
     ../../components/command_interface/uart_audio.c)
 
 # Unity test framework
@@ -94,6 +95,7 @@ set(BT_MANAGER_CORE_SOURCES
     ../../components/bt_manager/bt_connection.c
     ../../components/bt_manager/bt_events_gap.c
     ../../components/bt_manager/bt_link_sniff.c
+    ../../components/bt_manager/bt_afh.c
     ../../components/bt_manager/bt_link_central.c
     ../../components/bt_manager/bt_link_acl.c
     ../../components/bt_manager/bt_events_a2dp.c
@@ -1121,6 +1123,7 @@ add_executable(test_autoconnect
     ../../components/bt_manager/bt_scan.c
     ../../components/bt_manager/bt_events_gap.c
     ../../components/bt_manager/bt_link_sniff.c
+    ../../components/bt_manager/bt_afh.c
     ../../components/bt_manager/bt_link_central.c
     ../../components/bt_manager/bt_link_acl.c
     ../../components/bt_manager/bt_events_a2dp.c
@@ -1191,6 +1194,7 @@ set(A2DP_STABILIZATION_MANAGER_SOURCES
     ../../components/bt_manager/bt_connection.c
     ../../components/bt_manager/bt_events_gap.c
     ../../components/bt_manager/bt_link_sniff.c
+    ../../components/bt_manager/bt_afh.c
     ../../components/bt_manager/bt_link_central.c
     ../../components/bt_manager/bt_link_acl.c
     ../../components/bt_manager/bt_events_a2dp.c
@@ -1352,6 +1356,7 @@ add_executable(test_bt_hfp_ag test_bt_hfp_ag.c
     ../../components/bt_manager/bt_hfp_ag_lifecycle.c
     ../../components/bt_manager/bt_hfp_ag_events.c
     ../../components/bt_manager/bt_link_sniff.c
+    ../../components/bt_manager/bt_afh.c
     ../../components/bt_manager/bt_link_central.c
     ../../components/bt_manager/bt_link_acl.c
     ../../components/bt_manager/bt_hfp_manager_fd16.c
@@ -1563,6 +1568,13 @@ add_executable(test_bt_hfp_plc test_bt_hfp_plc.c
 target_link_libraries(test_bt_hfp_plc unity m)
 target_compile_definitions(test_bt_hfp_plc PRIVATE UNIT_TEST)
 add_test(NAME test_bt_hfp_plc COMMAND $<TARGET_FILE:test_bt_hfp_plc>)
+
+# Bluetooth channel map from Wi-Fi reports (AFH)
+add_executable(test_bt_afh test_bt_afh.c
+    ../../components/bt_manager/bt_afh.c)
+target_link_libraries(test_bt_afh unity platform_shim_host)
+target_compile_definitions(test_bt_afh PRIVATE UNIT_TEST)
+add_test(NAME test_bt_afh COMMAND $<TARGET_FILE:test_bt_afh>)
 
 # HFP downlink voice tap and frame supply (FD-18/FD-19)
 add_executable(test_hfp_downlink test_hfp_downlink.c

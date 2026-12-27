@@ -66,6 +66,7 @@ static const struct
     {"I2S_RXTEST", "[TIMEOUT_MS]", "One blocking I2S slave read; reports ret/bytes/sample (diag)"},
     {"I2S_CLKGEN", "[MS]", "Bit-bang a square wave on GPIO26/25 to test the clock wires (diag; needs reboot)"},
     {"MEM", NULL, "Show free memory (DRAM/INTERNAL/8BIT/PSRAM)"},
+    {"AFH", "[STATUS] | WIFI <26hex> | SET <20hex> | DEFAULT", "Bluetooth channels to hop on (avoid busy Wi-Fi)"},
     {"RESET", NULL, "Reboot the device"},
 #ifdef ESP_PLATFORM
     {"DEBUG", "<SUBCMD>", "Developer diagnostics"},

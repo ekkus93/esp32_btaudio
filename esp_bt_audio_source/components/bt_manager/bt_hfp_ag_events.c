@@ -4,6 +4,7 @@
 #include "bt_hfp_event_contract.h"
 #include "bt_hfp_connection.h"
 #include "bt_duplex_policy.h"
+#include "bt_afh.h"
 #include "bt_link_role.h"
 
 #include <stdio.h>
@@ -402,6 +403,7 @@ static void production_event_callback(esp_hf_cb_event_t event,
             bt_link_set_sniff_allowed(param->conn_stat.remote_bda,
                                       BT_LINK_ACTIVE_FOR_HFP_AUDIO, true,
                                       "HFP closed");
+            bt_afh_note_call_active(false);
         }
         note_connection_for_codec(param->conn_stat.state);
         bt_hfp_ag_handle_connection_state(
@@ -413,11 +415,13 @@ static void production_event_callback(esp_hf_cb_event_t event,
             bt_link_set_sniff_allowed(param->audio_stat.remote_addr,
                                       BT_LINK_ACTIVE_FOR_HFP_AUDIO, false,
                                       "HFP audio");
+            bt_afh_note_call_active(true);
         } else if (param->audio_stat.state ==
                    ESP_HF_AUDIO_STATE_DISCONNECTED) {
             bt_link_set_sniff_allowed(param->audio_stat.remote_addr,
                                       BT_LINK_ACTIVE_FOR_HFP_AUDIO, true,
                                       "HFP audio");
+            bt_afh_note_call_active(false);
         }
         bda_to_string(param->audio_stat.remote_addr, peer);
         handle_production_audio_event(peer, param);
