@@ -865,3 +865,8 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - After the user said "try it now" (asked to restore the earlier headset/board position; they did not say what they moved): S3-delivered map, mSBC calls 6.4%, 5.9%, 7.2% bad uplink frames.
 - S3 held in reset over its UART bridge (RTS asserted, 0 bytes seen from it) while the WROOM-32 kept the map: 6.2%, 4.7%; S3 running again: 4.9%. So the S3 (its access point, scans, command traffic) is not what raised the loss.
 - Still unexplained why the same map gave 0.3-1.5% earlier in the session. Not tested: Wi-Fi traffic load at the time (the map is built from signal strength, not from how busy a network is).
+
+## 2026-12-27T11:23:26Z - Claude Fable 5.2 - Headset call loss is now the same on every third of the band
+
+- User moved the headset; loss did not come down. With the S3 held in reset, calls confined by `AFH SET` to one third of the band each, two rounds, bad uplink frames: channels 0-25 6.6%, 3.7%; 26-52 7.6%, 7.4%; 53-78 6.7%, 4.6%. No controller trouble with 26/27-channel maps set between calls.
+- Reading: at this time the loss does not depend on which channels are used, so what is left (about 4-7%) is not Wi-Fi on particular channels and no channel map will remove it. Earlier in the session there was a channel-dependent part that the map did remove (6-7% down to about 1%). Candidates for the channel-independent part, none tested: headset battery after hours of use, link margin, something on the WROOM-32 side. A kawa-as-headset control call would tell whether the board side is still at its earlier 0.4-0.9%.
