@@ -688,3 +688,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Ruled out a truncated endpoint list in the stack: `BTA_AV_NUM_SEPS` is 32, and the earlier debug log shows `num_seps:1` (seid 5, codec 255), so the headset itself lists one endpoint.
 - Seen again on a plain `DISCONNECT` from kawa: "left the central-role request unanswered for 589 s and the link was lost: not asking this device again until reboot". Wrong for an ordinary disconnect (rsn 0x13); the request is refused locally since d1d32862, so nothing was pending. Not fixed.
 - Rig: board disconnected (last peer tried: the headset).
+
+## 2026-12-27T02:33:47Z - Claude Fable 5.2 - LG HBS750 refuses A2DP from kawa too
+
+- Another board `CONNECT` with the headset already linked for HFP (it connected in by itself): `BTA_AV_OPEN_EVT::FAILED status: 3` twice, as before.
+- With the user's OK, paired kawa with the headset (pairing mode: hold Call while switching on). HFP works from kawa (card profiles `headset-head-unit` mSBC and CVSD only). No A2DP profile and no remote endpoint objects; `ConnectProfile` for Audio Sink fails with `br-connection-create-socket`. Kawa plays A2DP to the Echo with the same configuration.
+- So the headset turns A2DP away from two different sources: not a board fault. Why (another device holding its A2DP, or the headset itself) is not known; whether the user's A54 was off is not confirmed.
+- Rig: kawa disconnected from the headset, pairing on kawa kept for now (remove with `bluetoothctl remove 00:18:6B:76:D7:1C`).
