@@ -34,7 +34,12 @@ typedef struct {
     esp_timer_handle_t watchdog;
 #endif
     bt_hfp_connection_snapshot_t snapshot;
+    /* When the operation timed out. */
+    uint64_t timed_out_ms;
+    /* The current request follows one whose outcome was never reported. */
+    bool after_unresolved;
 #ifdef UNIT_TEST
+    uint64_t test_elapsed_ms;
     bool test_ops_set;
     bt_hfp_connection_platform_ops_t test_ops;
 #endif
@@ -67,6 +72,24 @@ static esp_err_t connection_unlock(esp_err_t prior)
 {
     esp_err_t err = platform_mutex_unlock(s_connection.lock);
     return prior != ESP_OK ? prior : err;
+}
+
+static uint64_t now_ms(void)
+{
+#ifdef UNIT_TEST
+    return platform_get_time_ms() + s_connection.test_elapsed_ms;
+#else
+    return platform_get_time_ms();
+#endif
+}
+
+/* The caller holds the lock. */
+static void set_timed_out_locked(esp_err_t error)
+{
+    s_connection.snapshot.state = BT_HFP_OPERATION_TIMED_OUT;
+    s_connection.snapshot.pending = false;
+    s_connection.snapshot.last_error = error;
+    s_connection.timed_out_ms = now_ms();
 }
 
 static void drain_request_completion(void)
@@ -133,9 +156,7 @@ static void mark_watchdog_timeout(void)
         return;
     }
 
-    s_connection.snapshot.state = BT_HFP_OPERATION_TIMED_OUT;
-    s_connection.snapshot.pending = false;
-    s_connection.snapshot.last_error = ESP_ERR_TIMEOUT;
+    set_timed_out_locked(ESP_ERR_TIMEOUT);
     s_connection.snapshot.watchdog_timeouts++;
     generation = s_connection.snapshot.generation;
     util_safe_copy_str(peer, sizeof(peer), s_connection.snapshot.peer_mac);
@@ -344,13 +365,22 @@ static void work_handler(uint16_t event, void *param)
         : platform_slc_disconnect(bda);
 
     bool should_arm = false;
+    bool still_unresolved = false;
     if (connection_lock() == ESP_OK) {
         if (request->serial == s_connection.snapshot.serial) {
             s_connection.snapshot.immediate_result = result;
             s_connection.snapshot.last_error = result;
             if (result != ESP_OK) {
-                s_connection.snapshot.state = BT_HFP_OPERATION_REJECTED;
-                s_connection.snapshot.pending = false;
+                /* A refused request changes nothing. After an unresolved one
+                 * that means the profile state is as unknown as before. */
+                still_unresolved = s_connection.after_unresolved &&
+                    s_connection.snapshot.pending;
+                if (still_unresolved) {
+                    set_timed_out_locked(result);
+                } else {
+                    s_connection.snapshot.state = BT_HFP_OPERATION_REJECTED;
+                    s_connection.snapshot.pending = false;
+                }
                 s_connection.snapshot.immediate_failures++;
             } else if (s_connection.snapshot.state ==
                        BT_HFP_OPERATION_REQUEST_SENT) {
@@ -364,17 +394,15 @@ static void work_handler(uint16_t event, void *param)
     }
 
     if (result != ESP_OK) {
-        rollback_profile_state(type, generation, peer);
+        if (!still_unresolved) rollback_profile_state(type, generation, peer);
     } else if (should_arm) {
         esp_err_t timer_err = arm_watchdog();
         if (timer_err != ESP_OK && connection_lock() == ESP_OK) {
             if (request->serial == s_connection.snapshot.serial &&
                 s_connection.snapshot.state ==
                     BT_HFP_OPERATION_REQUEST_SENT) {
-                s_connection.snapshot.state = BT_HFP_OPERATION_TIMED_OUT;
-                s_connection.snapshot.pending = false;
+                set_timed_out_locked(timer_err);
                 s_connection.snapshot.immediate_result = timer_err;
-                s_connection.snapshot.last_error = timer_err;
                 s_connection.snapshot.watchdog_timeouts++;
             }
             (void)connection_unlock(ESP_OK);
@@ -443,8 +471,11 @@ static esp_err_t begin_operation(bt_hfp_operation_type_t type,
     if (connection_lock() != ESP_OK) {
         return ESP_ERR_INVALID_STATE;
     }
+    const bool unresolved =
+        s_connection.snapshot.state == BT_HFP_OPERATION_TIMED_OUT;
     if (s_connection.snapshot.pending ||
-        s_connection.snapshot.state == BT_HFP_OPERATION_TIMED_OUT) {
+        (unresolved && now_ms() - s_connection.timed_out_ms <
+                           BT_HFP_CONNECTION_UNRESOLVED_MS)) {
         (void)connection_unlock(ESP_OK);
         return ESP_ERR_INVALID_STATE;
     }
@@ -456,6 +487,10 @@ static esp_err_t begin_operation(bt_hfp_operation_type_t type,
         return err;
     }
 
+    if (unresolved) {
+        ESP_LOGW(TAG, "No report since the last request timed out; asking again");
+    }
+    s_connection.after_unresolved = unresolved;
     drain_request_completion();
     s_connection.snapshot.serial++;
     if (s_connection.snapshot.serial == 0U) {
@@ -482,14 +517,18 @@ static esp_err_t begin_operation(bt_hfp_operation_type_t type,
                               &request, sizeof(request), NULL)) {
         if (connection_lock() == ESP_OK) {
             if (request.serial == s_connection.snapshot.serial) {
-                s_connection.snapshot.state = BT_HFP_OPERATION_REJECTED;
-                s_connection.snapshot.pending = false;
-                s_connection.snapshot.last_error = ESP_ERR_NO_MEM;
+                if (unresolved) {
+                    set_timed_out_locked(ESP_ERR_NO_MEM);
+                } else {
+                    s_connection.snapshot.state = BT_HFP_OPERATION_REJECTED;
+                    s_connection.snapshot.pending = false;
+                    s_connection.snapshot.last_error = ESP_ERR_NO_MEM;
+                }
                 s_connection.snapshot.dispatch_failures++;
             }
             (void)connection_unlock(ESP_OK);
         }
-        rollback_profile_state(type, generation, peer);
+        if (!unresolved) rollback_profile_state(type, generation, peer);
         return ESP_ERR_NO_MEM;
     }
 
@@ -500,9 +539,7 @@ static esp_err_t begin_operation(bt_hfp_operation_type_t type,
         if (connection_lock() == ESP_OK) {
             if (request.serial == s_connection.snapshot.serial &&
                 s_connection.snapshot.pending) {
-                s_connection.snapshot.state = BT_HFP_OPERATION_TIMED_OUT;
-                s_connection.snapshot.pending = false;
-                s_connection.snapshot.last_error = err;
+                set_timed_out_locked(err);
                 s_connection.snapshot.watchdog_timeouts++;
             }
             (void)connection_unlock(ESP_OK);
@@ -652,5 +689,10 @@ esp_err_t bt_hfp_connection_test_set_platform_ops(
 void bt_hfp_connection_test_expire_watchdog(void)
 {
     mark_watchdog_timeout();
+}
+
+void bt_hfp_connection_test_advance(uint32_t ms)
+{
+    s_connection.test_elapsed_ms += ms;
 }
 #endif

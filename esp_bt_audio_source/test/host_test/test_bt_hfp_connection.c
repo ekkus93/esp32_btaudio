@@ -350,6 +350,108 @@ void test_hfp_timed_out_disconnect_is_closed_either_way(void)
     TEST_ASSERT_EQUAL(BT_HFP_PROFILE_DISCONNECTED, duplex.hfp_profile_state);
 }
 
+/* Audit H5: the stack never reports what became of a timed-out request. */
+
+static bt_hfp_profile_state_t profile_state(void)
+{
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    return duplex.hfp_profile_state;
+}
+
+static bt_hfp_operation_state_t operation_state(void)
+{
+    bt_hfp_connection_snapshot_t operation;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_get_snapshot(&operation));
+    return operation.state;
+}
+
+/* Connect, time out, and hear nothing for the whole wait. */
+static void silent_timeout(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connect(PEER));
+    bt_hfp_connection_test_expire_watchdog();
+    bt_hfp_connection_test_advance(BT_HFP_CONNECTION_UNRESOLVED_MS - 1000U);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, bt_hfp_connect(PEER));
+    TEST_ASSERT_EQUAL_UINT(1U, s_connect_calls);
+    bt_hfp_connection_test_advance(1000U);
+    /* Waiting alone changes nothing: no disconnect is made up. */
+    TEST_ASSERT_EQUAL(BT_HFP_OPERATION_TIMED_OUT, operation_state());
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_CONNECTING, profile_state());
+}
+
+void test_h5_silent_timeout_allows_a_new_request_after_the_wait(void)
+{
+    silent_timeout();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connect(PEER));
+    TEST_ASSERT_EQUAL_UINT(2U, s_connect_calls);
+    TEST_ASSERT_EQUAL(BT_HFP_OPERATION_REQUEST_SENT, operation_state());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_handle_event(
+        PEER, BT_HFP_AG_CONNECTION_SLC_CONNECTED));
+    TEST_ASSERT_EQUAL(BT_HFP_OPERATION_CONFIRMED, operation_state());
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_SLC_CONNECTED, profile_state());
+}
+
+void test_h5_second_silence_is_bounded_again(void)
+{
+    silent_timeout();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connect(PEER));
+    bt_hfp_connection_test_expire_watchdog();
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, bt_hfp_connect(PEER));
+    bt_hfp_connection_test_advance(BT_HFP_CONNECTION_UNRESOLVED_MS);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connect(PEER));
+    TEST_ASSERT_EQUAL_UINT(3U, s_connect_calls);
+}
+
+void test_h5_refused_retry_makes_up_no_disconnect(void)
+{
+    silent_timeout();
+    s_connect_result = ESP_FAIL;
+    TEST_ASSERT_EQUAL(ESP_FAIL, bt_hfp_connect(PEER));
+    TEST_ASSERT_EQUAL(BT_HFP_OPERATION_TIMED_OUT, operation_state());
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_CONNECTING, profile_state());
+
+    /* The late report still settles it, and the next request goes out. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_handle_event(
+        PEER, BT_HFP_AG_CONNECTION_DISCONNECTED));
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_DISCONNECTED, profile_state());
+    s_connect_result = ESP_OK;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connect(PEER));
+    TEST_ASSERT_EQUAL_UINT(3U, s_connect_calls);
+}
+
+/* The first request's report arrives while the second is outstanding: the
+ * stack's word on the profile counts for both. */
+void test_h5_late_report_during_the_retry(void)
+{
+    silent_timeout();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connect(PEER));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_handle_event(
+        PEER, BT_HFP_AG_CONNECTION_DISCONNECTED));
+    TEST_ASSERT_EQUAL(BT_HFP_OPERATION_REJECTED, operation_state());
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_DISCONNECTED, profile_state());
+    bt_hfp_connection_test_expire_watchdog();   /* nothing pending any more */
+    TEST_ASSERT_EQUAL(BT_HFP_OPERATION_REJECTED, operation_state());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connect(PEER));
+    TEST_ASSERT_EQUAL_UINT(3U, s_connect_calls);
+}
+
+void test_h5_silent_disconnect_can_be_repeated(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connect(PEER));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_handle_event(
+        PEER, BT_HFP_AG_CONNECTION_SLC_CONNECTED));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_disconnect());
+    bt_hfp_connection_test_expire_watchdog();
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, bt_hfp_disconnect());
+    bt_hfp_connection_test_advance(BT_HFP_CONNECTION_UNRESOLVED_MS);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_disconnect());
+    TEST_ASSERT_EQUAL_UINT(2U, s_disconnect_calls);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_handle_event(
+        PEER, BT_HFP_AG_CONNECTION_DISCONNECTED));
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_DISCONNECTED, profile_state());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -367,5 +469,10 @@ int main(void)
     RUN_TEST(test_hfp_timed_out_connect_is_closed_by_late_success);
     RUN_TEST(test_hfp_timed_out_connect_stays_open_on_progress_report);
     RUN_TEST(test_hfp_timed_out_disconnect_is_closed_either_way);
+    RUN_TEST(test_h5_silent_timeout_allows_a_new_request_after_the_wait);
+    RUN_TEST(test_h5_second_silence_is_bounded_again);
+    RUN_TEST(test_h5_refused_retry_makes_up_no_disconnect);
+    RUN_TEST(test_h5_late_report_during_the_retry);
+    RUN_TEST(test_h5_silent_disconnect_can_be_repeated);
     return UNITY_END();
 }
