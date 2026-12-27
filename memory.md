@@ -969,3 +969,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 
 - Three tries (3, 2 and 15 minutes of repeated tones on the LG HBS750, 9ae00497): the headset never disconnected, so nothing was learned about losing it. Music ran without congestion, failed allocation or dropped packet each time.
 - For tests that need the user to act: run the tone in the background and end the turn, otherwise the instructions are only read afterwards.
+
+## 2026-12-27T19:40:04Z - Claude Opus 5.6 - Loss of the peer tested with kawa; board now always central on links it opens
+
+- kawa's Bluetooth cut with rfkill during music: 10 s cut recovers by itself on the 2nd try (2 of 2), 32 s cut uses up the 5 tries (about 33 s) and the board stops; a later CONNECT works. rfkill gives reason 0x15, not a supervision timeout.
+- Bluedroid re-enables the role switch offer when a stream closes, so only the first link after a boot was sure to be central. Fixed with a wrapper around btsnd_hcic_create_conn: 5 of 5 central (before: 3 of 3 peripheral). Call after a reconnect: 0.8% loss.
+- Host 111/111, sanitizers 17/17, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build and is connected to kawa.
+- Open: H2 silent loss and headset, H3 second peer, H5 downlink.

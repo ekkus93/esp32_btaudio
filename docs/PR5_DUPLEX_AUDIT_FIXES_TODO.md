@@ -109,7 +109,7 @@ Trace, production ELF of `66b28703`: `l2c_link_hci_conn_req` calls `__wrap_btsnd
 
 | Case | Role of this device |
 | --- | --- |
-| It opens the link | central; no switch offered |
+| It opens the link | central; no switch offered (always true only since the fix below) |
 | A peer opens it, nothing else going on | central, as part of the connection setup |
 | A peer opens it with another link up or a page in progress | peripheral; the switch kills the new link and can take the first one with it |
 | The peer is known not to support switching, or refuses | peripheral, and it stays that way |
@@ -118,6 +118,7 @@ Trace, production ELF of `66b28703`: `l2c_link_hci_conn_req` calls `__wrap_btsnd
 What the hardware runs with kawa showed:
 
 - The old request for the central role after the link was up could not work. The controller refused it (`0x080b`, command disallowed), Bluedroid never closed the request, and it held every call on that link: `HFP AUDIO START` timed out on the first peer-opened link after each boot. Request and bookkeeping removed (`4022ac50`).
+- The "no switch offered" setting for links this device opens did not last either: Bluedroid turns the offer on again whenever a music stream closes (`bta_av_str_closed`). After the first link of a boot, kawa took the central role on 3 of 3 links the board opened. The connect request is now changed where it is sent (`__wrap_btsnd_hcic_create_conn`): central on 5 of 5, and 13 of 1,545 call packets lost (0.8%) after a reconnect.
 - `L2CA_SetDesireRole(central)` at start-up did not last: `bta_dm_adjust_roles()` resets it when a profile connects or disconnects. Removed; the wrapper decides by itself.
 - Uplink loss, mSBC, 7 to 10 s windows. Central: 0 to 1 packet per window in 5 windows. Peripheral: 0.0 to 1.2% in 5 windows, 23% once, and 100% in 12 windows in a row (role confirmed on kawa for 8 of them) of a bad state that a board reset did not clear for peripheral links and that was gone after kawa's adapter was restarted.
 - Bluedroid itself calls `BTM_SwitchRole` when a second ACL joins an A2DP link (`bta_dm_adjust_roles`). With role switch off that could hold calls the same way. Not tested: it needs a second peer.
@@ -209,9 +210,13 @@ Obtain explicit confirmation before flashing either board or writing to the WROO
 
   Headset LG HBS750, mSBC, `206edbd3`: 6 calls (normal, short 0.6 s, two back to back, STOP during, STOP just before): one suspend and one restart per call, music back within 0.2 s, none after STOP until START, no handoff failure. Then 14 short calls in a row: 14 connected, 14 resumed. One call with a tone: 7 of 1871 uplink packets lost (0.4%). Still open: SCO close between suspend request and suspend event (the headset confirms the suspend within about 50 ms, so it did not occur). Listening (project owner): call tone a little static, tone after the call solid, no complaint about gaps or double starts; the tone before the call was choppy, see "Choppy music" below.
 - [ ] **H2 · ACL loss** — Cause an abrupt supervision timeout during streaming. Record the reason and event order. Reconnect the same headset without a prior suspend, verify a fresh sniff-disable call and have a second peer join and leave without disrupting the stream.
+
+  Partly done, kawa (`9ae00497` and the role fix after it): Bluetooth cut during music, reason 0x15 (kawa signs off when it is switched off, so this was not a supervision timeout). Order: link closed, stream stopped, A2DP disconnected, reconnect started. After a 10 s cut (2 of 2) the second try connected, sniff was blocked again without a prior suspend, and the music started by itself; the tone after it was clean. Headset: 20 minutes of tones, never lost. Open: a silent loss (0x08), the headset, the second peer.
 - [ ] **H3 · Reconnect** — With two peers, capture target addresses, timeout settings, takeover, cancellation, five failed ordinary pages, no sixth and a later successful connection. Include an incoming connection racing boot.
 
   Seen once, `98a11d8e`: kawa connected in while the boot connect was running; the link was replaced about 10 s later and streaming resumed without help. Open: the rest.
+
+  Kawa off for 32 s: five tries, 6.6 s apart, then "Max reconnection attempts reached", no sixth in the following minute, and a later CONNECT worked. So a device that stays away for more than about 33 s has to connect by itself or be connected by hand. Open: two peers, takeover and cancellation.
 - [ ] **H3 · Roles and authentication** — Compare requested and negotiated roles before and after F12 for incoming, outgoing, concurrent and manual reconnects. Measure call quality and streaming continuity. Investigate any 0x05 authentication failure separately using the event trace.
 
   Partly done: see the F12 results. Open: concurrent peers and the 0x05 failure, which did not recur.

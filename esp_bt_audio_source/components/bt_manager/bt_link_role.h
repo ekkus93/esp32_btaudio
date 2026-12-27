@@ -90,8 +90,7 @@ void bt_link_drop_forgotten_acl(const uint8_t *remote_bda);
  * address). The role a link comes up with is kept; see bt_link_role.c.
  * tag names the caller in the log line. */
 void bt_link_log_role(const uint8_t *remote_bda, const char *tag);
-/* Be central on links this device opens, and allow no role switch later; see
- * bt_link_role.c. Once, after the stack is enabled. */
+/* Allow no role switch on a link once it is up; see bt_link_role.c. Once, after the stack is enabled. */
 void bt_link_keep_central_role(void);
 
 /* The one place that touches Bluedroid's link policy (bt_link_role.c). */

@@ -1,5 +1,8 @@
 /*
- * Role asked for when an incoming ACL link is accepted.
+ * Role of a new ACL link: asked for when an incoming one is accepted, kept
+ * when this device opens it.
+ *
+ * Incoming links.
  *
  * With nothing else going on, central: the switch is part of the connection
  * setup and the peer answers it. Calls are more dependable that way. Measured
@@ -21,10 +24,17 @@
  * bta_dm_adjust_roles() puts back to peripheral every time a profile connects
  * or disconnects.
  *
+ * Links this device opens. It is central on those unless its request offers a
+ * role switch and the peer takes it, as BlueZ does. Bluedroid has a setting
+ * for the offer (L2CA_SetDesireRole), but turns the offer on again whenever a
+ * music stream closes, so that only the first link after a boot was safe. The
+ * request is therefore changed where it is sent: never an offer.
+ *
  * The role is not changed afterwards; see bt_link_role.c.
  *
- * The linker's --wrap (see CMakeLists.txt) routes Bluedroid's two calls of
- * btsnd_hcic_accept_conn() here, on Bluedroid's own task.
+ * The linker's --wrap (see CMakeLists.txt) routes Bluedroid's calls of
+ * btsnd_hcic_accept_conn() and btsnd_hcic_create_conn() here, on Bluedroid's
+ * own task.
  */
 #include "bt_real_stack.h"
 
@@ -68,6 +78,27 @@ bool __wrap_btsnd_hcic_accept_conn(uint8_t *bd_addr, uint8_t role)
              (int)can_switch, links, (int)paging);
 #endif
     return __real_btsnd_hcic_accept_conn(bd_addr, role);
+}
+
+/* stack/hcimsgs.h */
+bool __real_btsnd_hcic_create_conn(uint8_t *dest, uint16_t packet_types,
+                                   uint8_t page_scan_rep_mode,
+                                   uint8_t page_scan_mode,
+                                   uint16_t clock_offset,
+                                   uint8_t allow_switch);
+
+bool __wrap_btsnd_hcic_create_conn(uint8_t *dest, uint16_t packet_types,
+                                   uint8_t page_scan_rep_mode,
+                                   uint8_t page_scan_mode,
+                                   uint16_t clock_offset,
+                                   uint8_t allow_switch)
+{
+#if ESP_IDF_VERSION_MAJOR == 6 && ESP_IDF_VERSION_MINOR == 1
+    allow_switch = 0U;   /* HCI_CR_CONN_NOT_ALLOW_SWITCH */
+#endif
+    return __real_btsnd_hcic_create_conn(dest, packet_types,
+                                         page_scan_rep_mode, page_scan_mode,
+                                         clock_offset, allow_switch);
 }
 
 #endif

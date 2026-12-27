@@ -42,10 +42,8 @@ void bt_link_log_role(const uint8_t *remote_bda, const char *tag)
              role == BT_LINK_ROLE_CENTRAL ? "central" : "peripheral");
 }
 
-/* Stack-internal: the role Bluedroid takes and what it lets a peer do. */
-extern uint8_t L2CA_SetDesireRole(uint8_t new_role);
+/* Stack-internal: what Bluedroid lets a peer do. */
 extern void bta_sys_clear_default_policy(uint8_t id, uint8_t policy);
-#define BT_LINK_L2CAP_DISALLOW_SWITCH 0x40U   /* L2CAP_ROLE_DISALLOW_SWITCH */
 #define BT_LINK_POLICY_ROLE_SWITCH 0x01U      /* HCI_ENABLE_MASTER_SLAVE_SWITCH */
 #define BT_LINK_POLICY_OWNER 5U               /* BTA_ID_AG: AV restores its own bit */
 
@@ -56,15 +54,13 @@ extern void bta_sys_clear_default_policy(uint8_t id, uint8_t policy);
  * controller dropped the link when the 30 s LMP timeout ran out (reason
  * 0x24), 30 s after every first connection since boot.
  *
- * Two settings, made once when the stack is up:
- *  - links this device opens do not offer the peer a role switch;
- *  - role switch is off in the default link policy, for both sides.
- * For links a peer opens the role is settled in bt_acl_accept_role.c.
+ * This turns role switch off in the default link policy, for both sides, once
+ * when the stack is up. The role a link starts with is settled in
+ * bt_acl_accept_role.c.
  *
  * Call once, after esp_bluedroid_enable(). */
 void bt_link_keep_central_role(void)
 {
-    (void)L2CA_SetDesireRole(BT_LINK_L2CAP_DISALLOW_SWITCH);
     bta_sys_clear_default_policy(BT_LINK_POLICY_OWNER,
                                  BT_LINK_POLICY_ROLE_SWITCH);
 }
