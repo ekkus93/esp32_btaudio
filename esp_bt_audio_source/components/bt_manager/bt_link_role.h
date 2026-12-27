@@ -60,27 +60,6 @@ void bt_link_set_sniff_allowed(const uint8_t *remote_bda,
  * default. An event for any other address changes nothing. */
 void bt_link_note_acl_changed(const uint8_t *remote_bda);
 
-/* Central-role requests (bt_link_central.c): which peers may be asked, and
- * what became of the request. A peer that leaves the request unanswered until
- * the link is lost is not asked again until reboot, because every request
- * costs it the link.
- *
- * A request open at least this long when the link goes down was never
- * answered: the LMP response timeout is 30 s, and a peer that answers at all
- * does so within a second or two. */
-#define BT_LINK_CENTRAL_UNANSWERED_MS 20000U
-/* False for a peer that is not asked any more, and while another request is
- * still open (the stack runs one at a time). */
-bool bt_link_central_may_request(const uint8_t *remote_bda);
-/* The stack accepted a request for this peer at now_ms. */
-void bt_link_central_note_requested(const uint8_t *remote_bda, uint64_t now_ms);
-/* The stack's verdict on the open request: HCI status 0 is success. The only
- * call here that may come from another task. */
-void bt_link_central_note_result(uint8_t hci_status, uint64_t now_ms);
-/* The ACL to remote_bda went down. */
-void bt_link_central_note_acl_down(const uint8_t *remote_bda, uint64_t now_ms);
-bool bt_link_central_is_blocked(const uint8_t *remote_bda);
-
 /* ACL handles by peer (bt_link_acl.c), kept from the GAP link events. */
 void bt_link_acl_note_up(const uint8_t *remote_bda, uint16_t handle);
 void bt_link_acl_note_down(const uint8_t *remote_bda);
@@ -93,19 +72,18 @@ bool bt_link_acl_take_handle(const uint8_t *remote_bda, uint16_t *handle);
  * still holding one: tell it to drop it. No-op otherwise. */
 void bt_link_drop_forgotten_acl(const uint8_t *remote_bda);
 
-/* Ask for the ACL central role on the link to remote_bda (6-byte address) if
- * this device is currently the peripheral. No-op when already central or when
- * there is no link. tag names the caller in the log line. */
-void bt_link_request_central_role(const uint8_t *remote_bda, const char *tag);
-/* Take the central role on every link from its start; see bt_link_role.c.
- * Once, after the stack is enabled. */
+/* Log which ACL role this device has on the link to remote_bda (6-byte
+ * address). The role a link comes up with is kept; see bt_link_role.c.
+ * tag names the caller in the log line. */
+void bt_link_log_role(const uint8_t *remote_bda, const char *tag);
+/* Be central on links this device opens, and allow no role switch later; see
+ * bt_link_role.c. Once, after the stack is enabled. */
 void bt_link_keep_central_role(void);
 
 /* The one place that touches Bluedroid's link policy (bt_link_role.c). */
 void bt_link_policy_set_sniff(const uint8_t *remote_bda, bool allowed);
 #else
-static inline void bt_link_request_central_role(const uint8_t *remote_bda,
-                                                const char *tag)
+static inline void bt_link_log_role(const uint8_t *remote_bda, const char *tag)
 {
     (void)remote_bda;
     (void)tag;
@@ -124,7 +102,6 @@ typedef void (*bt_link_sniff_policy_hook_t)(const uint8_t *remote_bda,
                                             bool allowed);
 void bt_link_sniff_set_policy_hook_for_test(bt_link_sniff_policy_hook_t hook);
 void bt_link_sniff_reset_for_test(void);
-void bt_link_central_reset_for_test(void);
 void bt_link_acl_reset_for_test(void);
 #endif
 

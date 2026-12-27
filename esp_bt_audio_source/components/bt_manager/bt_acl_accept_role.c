@@ -12,8 +12,8 @@
  * already connected.
  *
  * Accepted without the switch, the same second device is served or refused
- * cleanly and the first link is untouched. A2DP still asks for the central
- * role once the link is up (bt_link_role.c), which works.
+ * cleanly and the first link is untouched. The link then stays peripheral:
+ * the role decision is in bt_link_role.c.
  *
  * The linker's --wrap (see CMakeLists.txt) routes Bluedroid's two calls of
  * btsnd_hcic_accept_conn() here.

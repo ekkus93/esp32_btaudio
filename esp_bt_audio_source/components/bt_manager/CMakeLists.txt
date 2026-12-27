@@ -43,7 +43,6 @@ idf_component_register(
         "bt_hfp_audio.c"
         "bt_link_sniff.c"
         "bt_afh.c"
-        "bt_link_central.c"
         "bt_link_acl.c"
         "bt_hfp_downlink.c"
         "bt_hfp_downlink_alert.c"
