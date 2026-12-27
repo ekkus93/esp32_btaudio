@@ -10,11 +10,26 @@ static unsigned s_applies;
 static uint8_t s_last_map[BT_AFH_MAP_BYTES];
 static esp_err_t s_apply_result;
 
+static void (*s_during_apply)(void);
+static unsigned s_accepted;
+
+/* The controller: s_last_map is the map it last accepted. A call is counted
+ * when it is made; what s_during_apply does happens while the call is in the
+ * controller, before it takes effect. */
 static esp_err_t apply_spy(const uint8_t map[BT_AFH_MAP_BYTES])
 {
     s_applies++;
-    memcpy(s_last_map, map, sizeof(s_last_map));
-    return s_apply_result;
+    const esp_err_t result = s_apply_result;
+    if (s_during_apply != NULL) {
+        void (*const fn)(void) = s_during_apply;
+        s_during_apply = NULL;
+        fn();
+    }
+    if (result == ESP_OK) {
+        memcpy(s_last_map, map, sizeof(s_last_map));
+        s_accepted++;
+    }
+    return result;
 }
 
 void setUp(void)
@@ -22,6 +37,8 @@ void setUp(void)
     bt_afh_reset_for_test();
     bt_afh_set_apply_hook_for_test(apply_spy);
     s_applies = 0U;
+    s_accepted = 0U;
+    s_during_apply = NULL;
     s_apply_result = ESP_OK;
     memset(s_last_map, 0, sizeof(s_last_map));
 }
@@ -264,6 +281,199 @@ static void test_a_refused_map_is_tried_again_when_asked_again(void)
     TEST_ASSERT_EQUAL_UINT32(1U, status.applied);
 }
 
+/* ---- PR #5 audit, F9: overlapping requests ---- */
+
+#define MAP_71 "FFFFFFFFFFFFFFFF7F00"      /* channels 0..70 */
+#define MAP_OTHER "000000FFFFFFFFFFFF7F"   /* channels 24..78 */
+
+static uint8_t s_map71[BT_AFH_MAP_BYTES];
+static uint8_t s_other[BT_AFH_MAP_BYTES];
+static uint8_t s_all[BT_AFH_MAP_BYTES];
+static esp_err_t s_results_during[3];
+
+static void maps(void)
+{
+    TEST_ASSERT_TRUE(bt_afh_map_parse(MAP_71, s_map71));
+    TEST_ASSERT_TRUE(bt_afh_map_parse(MAP_OTHER, s_other));
+    bt_afh_map_all(s_all);
+    TEST_ASSERT_EQUAL_UINT(71U, bt_afh_count(s_map71));
+    s_results_during[0] = s_results_during[1] = s_results_during[2] = ESP_FAIL;
+}
+
+/* What the controller has is what the status says is wanted, and nothing
+ * is waiting. */
+static void assert_settled_on(const uint8_t map[BT_AFH_MAP_BYTES])
+{
+    bt_afh_status_t status;
+    bt_afh_get_status(&status);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(map, status.map, BT_AFH_MAP_BYTES);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(status.map, s_last_map, BT_AFH_MAP_BYTES);
+    TEST_ASSERT_EQUAL_UINT(bt_afh_count(map), status.channels);
+    TEST_ASSERT_FALSE(status.pending);
+    TEST_ASSERT_EQUAL(ESP_OK, status.last_result);
+    TEST_ASSERT_EQUAL_UINT32(s_accepted, status.applied);
+}
+
+static void default_is_asked_for_twice(void)
+{
+    s_results_during[0] = bt_afh_set_default();
+    s_results_during[1] = bt_afh_set_default();
+}
+
+static void test_f9_default_asked_for_during_the_call_end_hand_over_wins(void)
+{
+    maps();
+    bt_afh_note_call_active(true);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_afh_set_map(s_map71));
+    TEST_ASSERT_EQUAL_UINT(0U, s_applies);
+
+    /* The call ends and the map that waited goes to the controller. While
+     * it is there, the default is asked for, twice. */
+    s_during_apply = default_is_asked_for_twice;
+    bt_afh_note_call_active(false);
+
+    TEST_ASSERT_EQUAL(ESP_OK, s_results_during[0]);
+    TEST_ASSERT_EQUAL(ESP_OK, s_results_during[1]);
+    TEST_ASSERT_EQUAL_UINT(2U, s_applies);       /* the 71, then the default */
+    assert_settled_on(s_all);
+    bt_afh_status_t status;
+    bt_afh_get_status(&status);
+    TEST_ASSERT_EQUAL(BT_AFH_SOURCE_DEFAULT, status.source);
+
+    /* Asked for once more: the controller has it. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_afh_set_default());
+    TEST_ASSERT_EQUAL_UINT(2U, s_applies);
+}
+
+static void a_call_starts_and_another_map_is_asked_for(void)
+{
+    bt_afh_note_call_active(true);
+    s_results_during[0] = bt_afh_set_map(s_other);
+}
+
+static void test_f9_a_call_starting_during_a_hand_over_defers_the_newer_map(void)
+{
+    maps();
+    s_during_apply = a_call_starts_and_another_map_is_asked_for;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_afh_set_map(s_map71));
+
+    /* The first map was already with the controller; the newer one is not
+     * handed over during the call. */
+    TEST_ASSERT_EQUAL(ESP_OK, s_results_during[0]);
+    TEST_ASSERT_EQUAL_UINT(1U, s_applies);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(s_map71, s_last_map, BT_AFH_MAP_BYTES);
+    bt_afh_status_t status;
+    bt_afh_get_status(&status);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(s_other, status.map, BT_AFH_MAP_BYTES);
+    TEST_ASSERT_TRUE(status.pending);
+    TEST_ASSERT_EQUAL_UINT32(1U, status.deferred);
+    TEST_ASSERT_EQUAL_UINT32(1U, status.applied);
+
+    /* The same map again while it waits: still one deferral, no call. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_afh_set_map(s_other));
+    bt_afh_get_status(&status);
+    TEST_ASSERT_EQUAL_UINT32(1U, status.deferred);
+    TEST_ASSERT_EQUAL_UINT(1U, s_applies);
+
+    bt_afh_note_call_active(false);
+    TEST_ASSERT_EQUAL_UINT(2U, s_applies);
+    assert_settled_on(s_other);
+}
+
+static uint8_t s_wifi_report[BT_AFH_WIFI_CHANNELS];
+
+static void a_wifi_report_arrives(void)
+{
+    s_results_during[0] = bt_afh_set_from_wifi(s_wifi_report);
+}
+
+static void test_f9_a_newer_wifi_report_during_a_hand_over_wins(void)
+{
+    maps();
+    wifi(s_wifi_report);
+    s_wifi_report[5] = 60U;
+    uint8_t from_wifi[BT_AFH_MAP_BYTES];
+    bt_afh_map_from_wifi(s_wifi_report, from_wifi);
+
+    s_during_apply = a_wifi_report_arrives;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_afh_set_map(s_map71));
+    TEST_ASSERT_EQUAL(ESP_OK, s_results_during[0]);
+    TEST_ASSERT_EQUAL_UINT(2U, s_applies);
+    assert_settled_on(from_wifi);
+    bt_afh_status_t status;
+    bt_afh_get_status(&status);
+    TEST_ASSERT_EQUAL(BT_AFH_SOURCE_WIFI, status.source);
+}
+
+static void the_same_map_is_asked_for_again(void)
+{
+    s_results_during[0] = bt_afh_set_map(s_map71);
+}
+
+static void test_f9_the_same_map_during_its_own_hand_over_is_not_sent_twice(void)
+{
+    maps();
+    s_during_apply = the_same_map_is_asked_for_again;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_afh_set_map(s_map71));
+    TEST_ASSERT_EQUAL(ESP_OK, s_results_during[0]);
+    TEST_ASSERT_EQUAL_UINT(1U, s_applies);
+    assert_settled_on(s_map71);
+}
+
+static void test_f9_a_map_wanted_and_dropped_again_during_a_call_sends_nothing(void)
+{
+    maps();
+    bt_afh_note_call_active(true);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_afh_set_map(s_map71));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_afh_set_default());   /* what the controller has */
+    bt_afh_status_t status;
+    bt_afh_get_status(&status);
+    TEST_ASSERT_FALSE(status.pending);
+    bt_afh_note_call_active(false);
+    TEST_ASSERT_EQUAL_UINT(0U, s_applies);
+}
+
+static void test_f9_a_refused_map_stays_wanted_and_the_call_end_tries_again(void)
+{
+    maps();
+    s_apply_result = ESP_ERR_INVALID_STATE;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, bt_afh_set_map(s_map71));
+    bt_afh_status_t status;
+    bt_afh_get_status(&status);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, status.last_result);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(s_map71, status.map, BT_AFH_MAP_BYTES);
+    TEST_ASSERT_FALSE(status.pending);
+    TEST_ASSERT_EQUAL_UINT32(0U, status.applied);
+    TEST_ASSERT_EQUAL_UINT(0U, s_accepted);
+
+    /* A call comes and goes: its end is an occasion to try again. */
+    s_apply_result = ESP_OK;
+    bt_afh_note_call_active(true);
+    TEST_ASSERT_EQUAL_UINT(1U, s_applies);
+    bt_afh_note_call_active(false);
+    TEST_ASSERT_EQUAL_UINT(2U, s_applies);
+    assert_settled_on(s_map71);
+}
+
+static void the_default_is_asked_for_and_the_controller_recovers(void)
+{
+    s_results_during[0] = bt_afh_set_map(s_other);
+    s_apply_result = ESP_OK;
+}
+
+static void test_f9_a_refusal_of_a_superseded_map_does_not_hold_up_the_newer(void)
+{
+    maps();
+    s_apply_result = ESP_FAIL;      /* the hand-over of the 71 is refused... */
+    s_during_apply = the_default_is_asked_for_and_the_controller_recovers;
+    /* ...but by then another map is the wanted one. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_afh_set_map(s_map71));
+    TEST_ASSERT_EQUAL(ESP_OK, s_results_during[0]);
+    TEST_ASSERT_EQUAL_UINT(2U, s_applies);
+    TEST_ASSERT_EQUAL_UINT(1U, s_accepted);
+    assert_settled_on(s_other);
+}
+
 static void test_null_arguments_are_refused(void)
 {
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, bt_afh_set_map(NULL));
@@ -289,6 +499,13 @@ int main(void)
     RUN_TEST(test_a_map_is_handed_over_once_and_a_repeat_is_not);
     RUN_TEST(test_a_map_asked_for_during_a_call_waits_for_its_end);
     RUN_TEST(test_a_refused_map_is_tried_again_when_asked_again);
+    RUN_TEST(test_f9_default_asked_for_during_the_call_end_hand_over_wins);
+    RUN_TEST(test_f9_a_call_starting_during_a_hand_over_defers_the_newer_map);
+    RUN_TEST(test_f9_a_newer_wifi_report_during_a_hand_over_wins);
+    RUN_TEST(test_f9_the_same_map_during_its_own_hand_over_is_not_sent_twice);
+    RUN_TEST(test_f9_a_map_wanted_and_dropped_again_during_a_call_sends_nothing);
+    RUN_TEST(test_f9_a_refused_map_stays_wanted_and_the_call_end_tries_again);
+    RUN_TEST(test_f9_a_refusal_of_a_superseded_map_does_not_hold_up_the_newer);
     RUN_TEST(test_null_arguments_are_refused);
     return UNITY_END();
 }

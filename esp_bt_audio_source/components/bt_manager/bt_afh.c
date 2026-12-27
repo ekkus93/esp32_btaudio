@@ -143,7 +143,14 @@ static struct {
     bt_afh_status_t status;
     bool initialised;
     bool call_active;
-    bool handed;    /* the controller has the wanted map */
+    /* The map the controller last accepted, and whether that is the wanted
+     * one (status.map). */
+    uint8_t controller_map[BT_AFH_MAP_BYTES];
+    bool satisfied;
+    /* A task is handing maps to the controller. Only one does at a time,
+     * and it goes on until the controller has the wanted map, so two
+     * hand-overs can never overtake each other. */
+    bool busy;
 } s_afh;
 
 #ifdef UNIT_TEST
@@ -180,7 +187,9 @@ static void ensure_initialised_locked(void)
     bt_afh_map_all(s_afh.status.map);
     s_afh.status.channels = BT_AFH_CHANNELS;
     s_afh.status.last_result = ESP_OK;
-    s_afh.handed = true;    /* all channels is what the controller starts with */
+    /* All channels is what the controller starts with. */
+    bt_afh_map_all(s_afh.controller_map);
+    s_afh.satisfied = true;
 }
 
 static esp_err_t hand_to_controller(const uint8_t map[BT_AFH_MAP_BYTES])
@@ -197,53 +206,105 @@ static esp_err_t hand_to_controller(const uint8_t map[BT_AFH_MAP_BYTES])
 #endif
 }
 
-static esp_err_t apply_now(const uint8_t map[BT_AFH_MAP_BYTES])
+/* How often one caller hands over in a row when the wanted map keeps
+ * changing under it. What is left is picked up by the next request or the
+ * next call end. */
+#define BT_AFH_MAX_ROUNDS 4
+
+/* Bring the controller in line with the wanted map. Called after every
+ * change of the wanted map or of the call state, from any task. The caller
+ * that finds another one at work leaves it to that one, which looks at the
+ * wanted map and the call state afresh before every hand-over and again
+ * after it. A refused hand-over leaves the map wanted and not satisfied: it
+ * is reported, and the next request (the same map included) or call end
+ * tries again. */
+static esp_err_t reconcile(void)
 {
-    const esp_err_t result = hand_to_controller(map);
+    esp_err_t result = ESP_OK;
+
     AFH_LOCK();
-    s_afh.status.last_result = result;
-    if (result == ESP_OK) {
-        /* A newer map may have been asked for meanwhile; then this one is
-         * no longer the wanted one and the newer hand-over follows. */
-        if (memcmp(s_afh.status.map, map, BT_AFH_MAP_BYTES) == 0) {
-            s_afh.handed = true;
+    if (s_afh.busy) {
+        AFH_UNLOCK();
+        return ESP_OK;
+    }
+    s_afh.busy = true;
+    for (int round = 0; round < BT_AFH_MAX_ROUNDS; round++) {
+        if (s_afh.satisfied) {
+            s_afh.status.pending = false;
+            break;
+        }
+        if (s_afh.call_active) {
+            /* Not during a call: the change of hopping pattern is audible.
+             * It waits for the call's end. */
+            if (!s_afh.status.pending &&
+                s_afh.status.deferred != UINT32_MAX) {
+                s_afh.status.deferred++;
+            }
+            s_afh.status.pending = true;
+            break;
+        }
+        s_afh.status.pending = false;
+        uint8_t map[BT_AFH_MAP_BYTES];
+        memcpy(map, s_afh.status.map, sizeof(map));
+        AFH_UNLOCK();
+
+        result = hand_to_controller(map);
+        char text[21];
+        bt_afh_map_format(map, text);
+        ESP_LOGI(TAG, "channel map %s (%u channels): result 0x%x", text,
+                 bt_afh_count(map), (unsigned)result);
+
+        AFH_LOCK();
+        s_afh.status.last_result = result;
+        if (result != ESP_OK) {
+            /* Refused. If that map is still the wanted one, this is where
+             * it ends for now (see above). If a newer one was asked for
+             * meanwhile, the refusal concerned a map nobody wants any more
+             * and must not hold the newer one up. */
+            if (memcmp(s_afh.status.map, map, BT_AFH_MAP_BYTES) == 0) break;
+            s_afh.satisfied = memcmp(s_afh.status.map, s_afh.controller_map,
+                                     BT_AFH_MAP_BYTES) == 0;
+            continue;
         }
         if (s_afh.status.applied != UINT32_MAX) s_afh.status.applied++;
+        memcpy(s_afh.controller_map, map, sizeof(map));
+        /* A newer map may have been asked for meanwhile: then the
+         * controller does not have the wanted one yet, and the loop goes
+         * on with that. */
+        s_afh.satisfied =
+            memcmp(s_afh.status.map, map, BT_AFH_MAP_BYTES) == 0;
     }
+    s_afh.busy = false;
     AFH_UNLOCK();
-    char text[21];
-    bt_afh_map_format(map, text);
-    ESP_LOGI(TAG, "channel map %s (%u channels): result 0x%x", text,
-             bt_afh_count(map), (unsigned)result);
     return result;
 }
 
 static esp_err_t want(bt_afh_source_t source,
                       const uint8_t map[BT_AFH_MAP_BYTES])
 {
-    bool defer;
-    bool unchanged;
     AFH_LOCK();
     ensure_initialised_locked();
-    unchanged = memcmp(s_afh.status.map, map, BT_AFH_MAP_BYTES) == 0 &&
-                (s_afh.handed || s_afh.status.pending);
     s_afh.status.source = source;
-    if (!unchanged) {
+    /* The same map again (the S3 reports every two minutes) needs nothing
+     * if the controller has it, if it is waiting for the call's end, or if
+     * a hand-over is under way (that one ends with the wanted map). A map
+     * the controller refused is none of these: it is tried again. */
+    const bool same = memcmp(s_afh.status.map, map, BT_AFH_MAP_BYTES) == 0;
+    if (same && (s_afh.satisfied || s_afh.status.pending || s_afh.busy)) {
+        AFH_UNLOCK();
+        return ESP_OK;
+    }
+    if (!same) {
         memcpy(s_afh.status.map, map, BT_AFH_MAP_BYTES);
         s_afh.status.channels = bt_afh_count(map);
-        s_afh.handed = false;
-    }
-    defer = s_afh.call_active;
-    if (!unchanged && defer) {
-        if (!s_afh.status.pending && s_afh.status.deferred != UINT32_MAX) {
-            s_afh.status.deferred++;
-        }
-        s_afh.status.pending = true;
+        /* While a hand-over is under way the controller's map is about to
+         * change; the task doing it compares again when it is back. */
+        s_afh.satisfied = !s_afh.busy &&
+            memcmp(s_afh.controller_map, map, BT_AFH_MAP_BYTES) == 0;
+        if (s_afh.satisfied) s_afh.status.pending = false;
     }
     AFH_UNLOCK();
-    /* The same map again (the S3 reports every minute): nothing to do. */
-    if (unchanged || defer) return ESP_OK;
-    return apply_now(map);
+    return reconcile();
 }
 
 esp_err_t bt_afh_set_map(const uint8_t map[BT_AFH_MAP_BYTES])
@@ -269,18 +330,13 @@ esp_err_t bt_afh_set_default(void)
 
 void bt_afh_note_call_active(bool active)
 {
-    bool apply = false;
-    uint8_t map[BT_AFH_MAP_BYTES];
     AFH_LOCK();
     ensure_initialised_locked();
     s_afh.call_active = active;
-    if (!active && s_afh.status.pending) {
-        s_afh.status.pending = false;
-        memcpy(map, s_afh.status.map, sizeof(map));
-        apply = true;
-    }
     AFH_UNLOCK();
-    if (apply) (void)apply_now(map);
+    /* A map that waited for the call's end, or one the controller refused
+     * earlier, is due now. */
+    if (!active) (void)reconcile();
 }
 
 void bt_afh_get_status(bt_afh_status_t *out)
