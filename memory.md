@@ -742,3 +742,9 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Uplink from the headset in the same calls: BAD_FRAMES=428 of 4257 callbacks (10%), CONCEALED_FRAMES=370, I2S UNDERFLOW_EVENTS=29.
 - `SYNTH ON` produced no sound on the headset (SYNTH_BYTES counts up, SOURCE stays I2S); an earlier "tone" test with it was silent for the user. Not investigated.
 - About 0.6 s of held reads right after a call ends (free heap 11.7 KB while call memory is released), then steady. MIN_FREE 5,656 bytes.
+
+## 2026-12-27T03:28:30Z - Claude Fable 5.2 - Call audio on the LG HBS750 is bad with CVSD too; uplink loses 10% on both codecs
+
+- Forced CVSD (`HFP CODEC CVSD`, restored to AUTO afterwards, both stored): tone as music, 12 s CVSD call carrying the tone, tone as music. The user: the narrowband call tone was "really scratchy". With mSBC it was "buzzing". Music before and after was fine (0 held reads in the last tone).
+- So the fault is not in the mSBC path. Board-side downlink counters stay clean (SEND_FAIL=0, UNDERRUN_FRAMES=0, SOURCE_ERRORS=0).
+- Uplink bad frames in the same calls: mSBC 428 of 4257 callbacks (10.1%), CVSD 199 of 1996 (10.0%). Same rate on both codecs points at the eSCO link to this headset (slots lost), and the downlink probably loses about as much. Not yet investigated; the uplink bad-frame rate can serve as a measure without a listener.
