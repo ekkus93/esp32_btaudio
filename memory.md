@@ -695,3 +695,12 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - With the user's OK, paired kawa with the headset (pairing mode: hold Call while switching on). HFP works from kawa (card profiles `headset-head-unit` mSBC and CVSD only). No A2DP profile and no remote endpoint objects; `ConnectProfile` for Audio Sink fails with `br-connection-create-socket`. Kawa plays A2DP to the Echo with the same configuration.
 - So the headset turns A2DP away from two different sources: not a board fault. Why (another device holding its A2DP, or the headset itself) is not known; whether the user's A54 was off is not confirmed.
 - Rig: kawa disconnected from the headset, pairing on kawa kept for now (remove with `bluetoothctl remove 00:18:6B:76:D7:1C`).
+
+## 2026-12-27T02:48:21Z - Claude Fable 5.2 - LG HBS750 A2DP fixed: stack kept only the first peer endpoint
+
+- arisu (Bluetooth switched on over ssh with the user's OK; it already had the headset paired) played A2DP to the headset with aptX and, after `switch-codec`, with SBC. So the headset does offer SBC.
+- Cause on the board: ESP-IDF 6.1 `AVDT_NUM_SEPS` = `UC_BT_A2DP_SEP_NUM_MAX` = 1 without the external-codec option, and `avdt_msg_prs_discover_rsp` caps the peer's endpoint list at `AVDT_NUM_SEPS`. HBS750 lists aptX (seid 5) first, so SBC was dropped. `BTA_AV_NUM_SEPS` (32) is not the limit that counts.
+- Fix: build-wide `AVDT_NUM_SEPS=6`, `BTA_AV_MAX_SEPS=1` in `esp_bt_audio_source/CMakeLists.txt`. Prod build 0, sdkconfig unchanged, Unity build 0. Hardware: connected to the headset in 3.6 s, central, streaming, beeps sent. Free DRAM while streaming 22.0 KB.
+- Debug notes: AVDT traces need `AVDT_SetTraceLevel(5)` after `esp_a2d_source_init()` (`avdt_cb.trace_level` is never set from Kconfig), plus `CONFIG_LOG_MAXIMUM_LEVEL_DEBUG` and `esp_log_level_set("BT_AVDT", DEBUG)`.
+- New, not fixed: `CONNECT` to device B while device A still holds a profile-less ACL fails at once ("Conn Limit Exceeded" -> SDP error 0x9 -> A2DP status 2), no retry. kawa holds such an ACL after a board `DISCONNECT` when kawa opened or probed the link.
+- Rig: board on this build, streaming to the headset. kawa has the headset paired (remove with `bluetoothctl remove 00:18:6B:76:D7:1C`). arisu's Bluetooth is ON now (was soft-blocked before); headset not connected to arisu.
