@@ -2,28 +2,34 @@
 
 [Fix specification](PR5_DUPLEX_AUDIT_FIXES_SPEC.md) · [Original checklist](PR5_DUPLEX_REVIEW_FIXES_TODO.md) · [PR #5](https://github.com/ekkus93/esp32_btaudio/pull/5) · Audited head `76d25d70`
 
-**Status — Open.** Record the tested revision and evidence before checking an item. The previous audit used temporary probes. Turn the sequences below into permanent tests in [the Bluetooth host suite](../esp_bt_audio_source/test/host_test/). Use deterministic hooks or barriers to control ordering. Avoid sleeps and assertions that only inspect cached state.
+**Status — Open.** F1–F3, F8 and F11 are fixed in `e460dcc2` (host tests, sanitizers and both device builds; hardware checks below still open). Record the tested revision and evidence before checking an item. The previous audit used temporary probes. Turn the sequences below into permanent tests in [the Bluetooth host suite](../esp_bt_audio_source/test/host_test/). Use deterministic hooks or barriers to control ordering. Avoid sleeps and assertions that only inspect cached state.
 
 Work on F1–F3 and F8 together, then check F11 against the same connection lifecycle. Address F4, F5 and F7 together. F6, F9 and F10 can proceed independently. Establish the F12 hardware baseline before changing role selection.
 
 ## [F1](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f1) — Cancel across page setup · High
 
-- [ ] In `test_bt_reconnect_deferred.c` and `mocks/fake_reconnect_sched.c`, pause timeout setup before it takes effect. Issue clear from another execution context. Reproduce one late open, one close and a short timeout left active.
-- [ ] Serialize the actual submission boundary with cancellation in `bt_connection_manager.c`. Recheck validity after setup. Count only submitted attempts. Do not hold the state lock across stack calls.
-- [ ] Reconcile timeout settings on completion. Exercise reversed completion order and stack failure. Verify the last successful setting at the stack spy.
-- [ ] Run ordinary and takeover cancellation before setup, during setup, inside an accepted open and after dispatch. Assert zero unissued pages after success, no charge for cancelled preparation and one close for an accepted open.
+- [x] In `test_bt_reconnect_deferred.c` and `mocks/fake_reconnect_sched.c`, pause timeout setup before it takes effect. Issue clear from another execution context. Reproduce one late open, one close and a short timeout left active.
+- [x] Serialize the actual submission boundary with cancellation in `bt_connection_manager.c`. Recheck validity after setup. Count only submitted attempts. Do not hold the state lock across stack calls.
+- [x] Reconcile timeout settings on completion. Exercise reversed completion order and stack failure. Verify the last successful setting at the stack spy.
+- [x] Run ordinary and takeover cancellation before setup, during setup, inside an accepted open and after dispatch. Assert zero unissued pages after success, no charge for cancelled preparation and one close for an accepted open.
+
+Evidence, `e460dcc2` (host, no hardware): `test_bt_reconnect_deferred` 49/49. On the previous code the new `test_f1_disconnect_during_page_timeout_setup_makes_no_open` gives stack calls `dsOC` (default, short, open, close): one late open, one close, short timeout left active. Now `sd`, no open, nothing counted. Cases: `test_f1_*` (8), plus the rewritten `test_r3_disconnect_while_the_open_is_being_submitted`, which now disconnects from a second thread (`sOdC`). A refused setting is logged, counted and retried at the next occasion; it is not retried on a timer.
 
 ## [F2](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f2) — Reject late connection success · High
 
-- [ ] Submit an open, then clear or stop. Deliver CONNECTED followed by DISCONNECTED through both the manager and `test_bt_reconnect_routing.c`. Reproduce the unwanted timer in each ordering.
-- [ ] Track cancellation through terminal events and stop accepting work before profile teardown. Protect binding changes, autostart, success notifications, retry state and NVS writes from late callbacks.
-- [ ] Assert no stale success, persistence, page or timer. Test duplicate terminal events, reinit, a fresh explicit CONNECT to the same MAC and an unrelated valid incoming peer.
+- [x] Submit an open, then clear or stop. Deliver CONNECTED followed by DISCONNECTED through both the manager and `test_bt_reconnect_routing.c`. Reproduce the unwanted timer in each ordering.
+- [x] Track cancellation through terminal events and stop accepting work before profile teardown. Protect binding changes, autostart, success notifications, retry state and NVS writes from late callbacks.
+- [x] Assert no stale success, persistence, page or timer. Test duplicate terminal events, reinit, a fresh explicit CONNECT to the same MAC and an unrelated valid incoming peer.
+
+Evidence, `e460dcc2` (host): `test_f2_*` in `test_bt_reconnect_deferred` (7) and `test_bt_reconnect_routing` (5); 12 of them fail on the previous code. Until the stack reports the end of a cancelled open, CONNECT to the same peer is refused (30 s at most, in case the report never comes). Not yet seen on hardware: that Bluedroid always reports DISCONNECTED after such a close.
 
 ## [F3](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f3) — Hold outgoing work for an incoming connection · High
 
-- [ ] Send CONNECTING through `bt_events_a2dp_callback` before boot work and during a retry wait. Release the pending work and reproduce the redundant open.
-- [ ] Route validated CONNECTING in `bt_events_a2dp.c`. Distinguish an outgoing attempt's own event and reject stale handles.
-- [ ] Verify zero overlapping submissions, success resetting the round and incoming failure resuming once. Retain budget, timeout, candidate-expiry and fifth-page takeover tests.
+- [x] Send CONNECTING through `bt_events_a2dp_callback` before boot work and during a retry wait. Release the pending work and reproduce the redundant open.
+- [x] Route validated CONNECTING in `bt_events_a2dp.c`. Distinguish an outgoing attempt's own event and reject stale handles.
+- [x] Verify zero overlapping submissions, success resetting the round and incoming failure resuming once. Retain budget, timeout, candidate-expiry and fifth-page takeover tests.
+
+Evidence, `e460dcc2` (host): `test_f3_*` in `test_bt_reconnect_routing` (4) and `test_bt_reconnect_deferred` (2), plus `test_f1_cancelled_preparation_is_not_charged_to_the_round`. The earlier budget, timeout, candidate and takeover tests pass unchanged.
 
 ## [F4](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f4) — Recover from missing completion · High
 
@@ -52,10 +58,12 @@ Work on F1–F3 and F8 together, then check F11 against the same connection life
 
 ## [F8](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f8) — Quiesce timer producers before queue deletion · Medium
 
-- [ ] Pause an old expiry before it reads its identity. Arm a different target, release the old expiry and verify it cannot obtain the new operation's identity.
-- [ ] Capture immutable expiry identity and keep callback storage alive. Coordinate stop, initialization rollback and queue destruction in `bt_connection_manager.c`, `bt_manager.c` and `bt_app_core.c`.
-- [ ] Pause a producer before queue send, then stop and reinitialize. Verify no access after deletion, no stale delivery to the replacement queue and no rearm during shutdown.
-- [ ] Inject mutex allocation failure, queue refusal and failed timer rearm. Assert clean startup failure or visible, recoverable delivery failure. Verify successful subsequent startup and scheduling.
+- [x] Pause an old expiry before it reads its identity. Arm a different target, release the old expiry and verify it cannot obtain the new operation's identity.
+- [x] Capture immutable expiry identity and keep callback storage alive. Coordinate stop, initialization rollback and queue destruction in `bt_connection_manager.c`, `bt_manager.c` and `bt_app_core.c`.
+- [x] Pause a producer before queue send, then stop and reinitialize. Verify no access after deletion, no stale delivery to the replacement queue and no rearm during shutdown.
+- [x] Inject mutex allocation failure, queue refusal and failed timer rearm. Assert clean startup failure or visible, recoverable delivery failure. Verify successful subsequent startup and scheduling.
+
+Evidence, `e460dcc2` (host): `test_f8_*` in `test_bt_reconnect_deferred` (4) and `test_bt_app_core_host` (2, the producer test uses a barrier, no sleep; clean under ASan and TSan). Design note: the timer has one callback argument, so an expiry is tied to its wait by the operation and its due time, stored together when the timer is armed, not by a per-arm object. An old expiry that finds a later operation armed acts only if that operation is itself due. The timer is never deleted.
 
 ## [F9](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f9) — Keep the newest AFH map · Medium
 
@@ -71,9 +79,11 @@ Work on F1–F3 and F8 together, then check F11 against the same connection life
 
 ## [F11](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f11) — Roll back a rejected explicit CONNECT · Medium
 
-- [ ] In `test_bt_manager_connection_pairing_events.c`, combine immediate CONNECT rejection and DISCONNECT. Check the stale flag and reproduce the extra stack disconnect.
-- [ ] Roll back only the failed request's connecting flag and target under the context lock in `bt_connection.c`.
-- [ ] Verify zero disconnect submissions after rejection, a successful later CONNECT and preservation of a newer or already established connection when an older call returns an error.
+- [x] In `test_bt_manager_connection_pairing_events.c`, combine immediate CONNECT rejection and DISCONNECT. Check the stale flag and reproduce the extra stack disconnect.
+- [x] Roll back only the failed request's connecting flag and target under the context lock in `bt_connection.c`.
+- [x] Verify zero disconnect submissions after rejection, a successful later CONNECT and preservation of a newer or already established connection when an older call returns an error.
+
+Evidence, `e460dcc2` (host): `test_f11_*` in `test_bt_manager_connection_pairing_events` (4); two fail on the previous code.
 
 ## [F12](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f12) — Reconcile ACL roles · Medium
 

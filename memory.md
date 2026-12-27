@@ -890,3 +890,13 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 
 - Added docs/PR5_DUPLEX_AUDIT_FIXES_SPEC.md and docs/PR5_DUPLEX_AUDIT_FIXES_TODO.md for F1–F12, with 51 open tasks and separate hardware follow-ups. The peer-only pause policy remains a proposal.
 - Checked issue coverage, relative links, anchors, whitespace and shell syntax. Original review files and firmware unchanged. No hardware work.
+
+## 2026-12-27T12:40:16Z - Claude Fable 5.2 - Audit F1-F3, F8, F11 fixed (e460dcc2)
+
+- Working through `docs/PR5_DUPLEX_AUDIT_FIXES_TODO.md`. Done: F1, F2, F3, F8, F11 in `e460dcc2`. Open: F4-F7, F9, F10, F12, software-verification block, hardware H1-H5.
+- F1: reconnect open is handed to the stack under `s_submit_lock` (also taken by `clear_reconnect_target` and `stop`) after a last check; attempt counted only then. Page timeout: one task at a time (`page_busy`), "applied" changes only on success, refusal recorded and retried at the next occasion (no timer).
+- F2: cancelled open remembered until its DISCONNECTED (30 s cap); `bt_connection_manager_late_connected()` is asked first in `bt_events_handle_a2dp_connection`; CONNECT to the same peer refused meanwhile. `stopped` flag: nothing acted on between stop and start. Deinit now stops the reconnect logic before `bt_disconnect`.
+- F3: CONNECTING that passes the binding check is forwarded to the manager. F8: expiry checks operation + due time stored at arm; work queue has a producer count, shutdown waits for it. F11: rejected CONNECT rolls back its own flag/address.
+- Old code reproduction of F1 (new test on old sources): stack calls `dsOC`, short page timeout left on.
+- Checks: host 110/110 targets, 36 new cases; changed tests clean under ASan/UBSan/TSan; sanitizer scripts 17/17; production + Unity device builds 0, sdkconfig unchanged. Nothing flashed; none of this is checked on hardware yet.
+- Unity image: new manager functions must be added to `test/test_bluetooth/main/bt_manager_api_mock.c` or the link pulls in the production manager (duplicate symbols).
