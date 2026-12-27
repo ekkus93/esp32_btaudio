@@ -778,3 +778,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Two readings labelled kawa in that attempt were still the headset with A2DP closed: 8.0%, 7.5%, 7.4%, 8.9% bad uplink frames. So the loss does not depend on the A2DP profile being open.
 - kawa's last call measurements (under 1% loss, 993 Hz tone 99% clean) are from earlier builds, by instrument only. Not repeated on the current build.
 - Rig: board HFP mode DISABLED, A2DP to the headset closed, HFP SLC to the headset up. kawa reconnected to the Echo by itself.
+
+## 2026-12-27T04:19:00Z - Claude Fable 5.2 - kawa control on the current build: 0.4-0.9% call loss with the board as central (no code change)
+
+- Headset switched off by the user. Board (e5d10d8b) connected to kawa, kawa in the PERIPHERAL role (`hcitool con`), so the board is ACL central as it is with the headset. mSBC call, three 20 s windows: 26, 11, 24 bad of 2868 frames (0.9%, 0.4%, 0.8%).
+- So the 8-11% loss with the LG HBS750 is not a regression in the firmware and not caused by the board being central. It is specific to that headset (or to the radio path to it).
+- Found on the way, not fixed: (1) the first `HFP AUDIO START` to kawa timed out (`ERR|HFP|ESP_ERR_TIMEOUT`, AUDIO FAULTED, HEALTH FAULTED TIMEOUT); the link had just gone into sniff (interval 804) with A2DP remote-suspended. (2) After that fault, `HFP AUDIO STOP` and `START` both return ESP_ERR_INVALID_STATE; only a `RESET` cleared it. Log copy: scratchpad `serial_kawa_fault.log`.
+- Rig: board connected to kawa (A2DP + HFP SLC, HFP_FULL), headset off, kawa's Echo link disconnected by me (it reconnects by itself).
