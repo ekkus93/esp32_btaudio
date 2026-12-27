@@ -2,7 +2,7 @@
 
 [Fix specification](PR5_DUPLEX_AUDIT_FIXES_SPEC.md) · [Original checklist](PR5_DUPLEX_REVIEW_FIXES_TODO.md) · [PR #5](https://github.com/ekkus93/esp32_btaudio/pull/5) · Audited head `76d25d70`
 
-**Status — Open.** F1–F3, F8 and F11 are fixed in `e460dcc2`, F9 in `0a84e6ff`, F6 in `39f59784`, F10 in `ded17bc3` (host tests, sanitizers and device builds; hardware checks below still open). Record the tested revision and evidence before checking an item. The previous audit used temporary probes. Turn the sequences below into permanent tests in [the Bluetooth host suite](../esp_bt_audio_source/test/host_test/). Use deterministic hooks or barriers to control ordering. Avoid sleeps and assertions that only inspect cached state.
+**Status — Open.** F1–F3, F8 and F11 are fixed in `e460dcc2`, F9 in `0a84e6ff`, F6 in `39f59784`, F10 in `ded17bc3`, F4, F5 and F7 in `66b28703` (host tests, sanitizers and device builds; hardware checks below still open). Record the tested revision and evidence before checking an item. The previous audit used temporary probes. Turn the sequences below into permanent tests in [the Bluetooth host suite](../esp_bt_audio_source/test/host_test/). Use deterministic hooks or barriers to control ordering. Avoid sleeps and assertions that only inspect cached state.
 
 Work on F1–F3 and F8 together, then check F11 against the same connection lifecycle. Address F4, F5 and F7 together. F6, F9 and F10 can proceed independently. Establish the F12 hardware baseline before changing role selection.
 
@@ -33,16 +33,20 @@ Evidence, `e460dcc2` (host): `test_f3_*` in `test_bt_reconnect_routing` (4) and 
 
 ## [F4](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f4) — Recover from missing completion · High
 
-- [ ] Extend `test_bt_duplex_policy.c` with a fake clock. Accept START, deliver a successful ACK and omit STARTED. Repeat with SUSPEND. Advance past the deadline without injecting policy events.
-- [ ] Implement deadlines, wakeups and failure reporting in the handoff policy. Document the chosen duration and retry timing. Carry the binding and operation identity into timeout work.
-- [ ] Cover immediate rejection, negative ACK, missing ACK, state before ACK, no state, late state and duplicate events. Check just before and at expiry. Assert at most three submissions per obligation.
-- [ ] Verify terminal failure clears the pending request safely. Exercise a later explicit action, cancellation, binding replacement and stale timer delivery. Keep both orders of the short-call regression passing.
+- [x] Extend `test_bt_duplex_policy.c` with a fake clock. Accept START, deliver a successful ACK and omit STARTED. Repeat with SUSPEND. Advance past the deadline without injecting policy events.
+- [x] Implement deadlines, wakeups and failure reporting in the handoff policy. Document the chosen duration and retry timing. Carry the binding and operation identity into timeout work.
+- [x] Cover immediate rejection, negative ACK, missing ACK, state before ACK, no state, late state and duplicate events. Check just before and at expiry. Assert at most three submissions per obligation.
+- [x] Verify terminal failure clears the pending request safely. Exercise a later explicit action, cancellation, binding replacement and stale timer delivery. Keep both orders of the short-call regression passing.
+
+Evidence, `66b28703` (host): `test_f4_*` in `test_bt_duplex_policy` (11 cases; file 59/59), all failing on the previous code. Deadline 6 s per request, chosen beyond the stack's own 4 s limit (`BTA_AV_RET_TOUT`); the next try follows at once, so one obligation ends after 18 s at most. A request the stack would not take is retried after 0.5 s. The count is `HANDOFF_FAILURES` in `HFP STATUS`. A suspend that lands after all three tries were given up counts as somebody's pause and is not undone.
 
 ## [F5](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f5) — Preserve ownership across SCO generations · High
 
-- [ ] Start a second call through `bt_duplex_audio_session_begin()` after the first call requests START and before STARTED. Assert the generation changed and the HFP reader remains off.
-- [ ] Separate A2DP binding identity from per-call state in `bt_hfp_manager_fd16.c`. Preserve outstanding requests, deadlines, retry counts and restart obligations on the same binding.
-- [ ] Trace reader ownership through late STARTED, re-suspend, timeout and second-call teardown. Replace the binding at the same MAC and at another peer. Assert no inherited restart or simultaneous ownership.
+- [x] Start a second call through `bt_duplex_audio_session_begin()` after the first call requests START and before STARTED. Assert the generation changed and the HFP reader remains off.
+- [x] Separate A2DP binding identity from per-call state in `bt_hfp_manager_fd16.c`. Preserve outstanding requests, deadlines, retry counts and restart obligations on the same binding.
+- [x] Trace reader ownership through late STARTED, re-suspend, timeout and second-call teardown. Replace the binding at the same MAC and at another peer. Assert no inherited restart or simultaneous ownership.
+
+Evidence, `66b28703` (host): `test_f5_*` (6 cases) start the second call through `bt_duplex_audio_session_begin()`; all fail on the previous code. The binding is identified by a new counter, `a2dp_binding`, in the duplex snapshot. The new spy check also found that the restart was requested while the HFP reader still had the ring; the reader now stops first.
 
 ## [F6](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f6) — Preserve unrelated health reports · Medium
 
@@ -54,9 +58,11 @@ Evidence, `39f59784` (host): `test_hfp_downlink_starvation` 23/23, 7 new `test_f
 
 ## [F7](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f7) — Honor explicit STOP during call setup · Medium
 
-- [ ] Reproduce STOPPED during HFP_FULL CONNECTING without a local suspend. Record the selected peer-only policy and its ambiguity alongside the original laptop workaround.
-- [ ] Propagate explicit STOP through `cmd_handlers_audio.c`, `bt_manager_ops.c` and the binding's handoff state. Handle an already stopped stream, pending suspend and in-flight START.
-- [ ] Test explicit STOP before and during setup, failed setup, normal hang-up and a subsequent manual START. Assert no automatic restart after an explicit pause. Separately test peer-only stops, mic-only calls and normal automatic resume.
+- [x] Reproduce STOPPED during HFP_FULL CONNECTING without a local suspend. Record the selected peer-only policy and its ambiguity alongside the original laptop workaround.
+- [x] Propagate explicit STOP through `cmd_handlers_audio.c`, `bt_manager_ops.c` and the binding's handoff state. Handle an already stopped stream, pending suspend and in-flight START.
+- [x] Test explicit STOP before and during setup, failed setup, normal hang-up and a subsequent manual START. Assert no automatic restart after an explicit pause. Separately test peer-only stops, mic-only calls and normal automatic resume.
+
+Evidence, `66b28703` (host): `test_f7_*` (10 cases) and `test_bt_stop_and_start_reach_the_playback_handoff`. On the previous code STOP never reached the handoff; a STOP landing during call setup was followed by an automatic restart. **Policy:** the one proposed in the specification. A peer's stop during HFP_FULL call setup, with the stream playing and no STOP given here, is treated as the call's and undone afterwards (BlueZ peers do this). Limit against the original R2 guarantee: a pause the wearer makes on the headset in that short time looks the same and is undone too. After a STOP, only START or a new A2DP binding allows a restart; a stream the peer starts itself plays, but is not resumed after a call.
 
 ## [F8](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f8) — Quiesce timer producers before queue deletion · Medium
 
@@ -93,9 +99,11 @@ Evidence, `e460dcc2` (host): `test_f11_*` in `test_bt_manager_connection_pairing
 
 ## [F12](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f12) — Reconcile ACL roles · Medium
 
-- [ ] Trace both incoming acceptance calls in the ESP-IDF 6.1 production ELF. Compare `__wrap_btsnd_hcic_accept_conn`, `bt_link_keep_central_role()` and `bt_link_request_central_role()` with the original checklist's lines 203–212.
+- [x] Trace both incoming acceptance calls in the ESP-IDF 6.1 production ELF. Compare `__wrap_btsnd_hcic_accept_conn`, `bt_link_keep_central_role()` and `bt_link_request_central_role()` with the original checklist's lines 203–212.
 - [ ] Document a role decision for first incoming, concurrent incoming, simultaneous paging and refused switches. Record the first-stream protection needed from the existing workaround.
 - [ ] Align the wrapper, link policy, role requests and docs. Test the decision logic where possible. Recheck compiled call sites, version guards and the mock build. Complete H2 and H3 before claiming device success.
+
+Trace, production ELF of `66b28703`: `l2c_link_hci_conn_req` calls `__wrap_btsnd_hcic_accept_conn` at both places, and the wrapper passes role 1 (stay peripheral) every time. So the statement in the original checklist's finding 7 that links a peer opens are accepted as central does not hold for this binary: `bt_link_keep_central_role()` sets that wish, the wrapper overrides it. Its hardware runs did end up central on such links, which the accept command does not explain. `bt_link_request_central_role()` cannot correct it, because role switch is off in the link policy. The decision and any change wait for a hardware baseline.
 
 ## Software verification
 

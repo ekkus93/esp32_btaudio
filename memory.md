@@ -908,3 +908,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Checks: BT host 110/110, sanitizer scripts all passed, production + Unity builds 0, sdkconfig unchanged; S3 `verify_host.sh` rc 0 (31/31 x3, web 22/22). Nothing flashed.
 - `test_platform_shim` failed once in a loaded parallel ctest run, then passed 3/3 alone and in the next full run; cause not looked into.
 - Open: F4, F5, F7 (next, together), F12, software-verification block, hardware H1-H5.
+
+## 2026-12-27T16:05:45Z - Claude Opus 5.6 - Audit F4, F5, F7 fixed; F12 traced
+
+- `66b28703`: playback handoff has a 6 s deadline per request, follows the A2DP binding instead of the call's generation, and respects STOP. New `HANDOFF_FAILURES` in `HFP STATUS`. F7 uses the policy proposed in the spec: a peer's stop during HFP_FULL call setup is still undone after the call.
+- Checks: host 110/110, sanitizer scripts 17/17, production and Unity builds 0, sdkconfig unchanged. CI for `6a20ade9` (F6, F9, F10) passed, web job included. Nothing flashed.
+- F12: in the production ELF both accept calls go through the wrapper that forces peripheral, against finding 7 in the review checklist ("accepted as central"). Needs a hardware baseline before any change.
+- Open: F12 decision, software-verification block, hardware H1-H5.
