@@ -729,3 +729,8 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - The 17-read holds seen on the first headset build (tapping every 0.5 s) were not reproduced on this build; cause of that exact pattern not confirmed.
 - `MEM` and the heap walk are not atomic: free size moves by 4,352 per packet between them.
 - Rig: board on this build, streaming to the headset; headset opened HFP SLC by itself; HFP mode DISABLED after the reflash.
+
+## 2026-12-27T03:21:27Z - Claude Fable 5.2 - User confirmed steady tones on the LG HBS750 (b94629f1)
+
+- Two 10 s tones, each after `STOP`/`START`, 0 held reads in the log; the user listened and reported both steady.
+- Still not listened to: music resuming after a call (R2 was ticked on event counts; the starvation fix came after it).
