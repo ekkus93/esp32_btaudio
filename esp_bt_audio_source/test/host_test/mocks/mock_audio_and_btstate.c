@@ -178,6 +178,11 @@ __attribute__((weak)) bool bt_manager_hfp_note_user_pause_locked(void) {
     return s_handoff_takes_requests;
 }
 
+__attribute__((weak)) bool bt_manager_hfp_linked_to_other_locked(const char *mac) {
+    (void)mac;
+    return false;
+}
+
 static bool s_hfp_audio_busy;
 void bt_manager_test_set_hfp_audio_busy(bool busy) { s_hfp_audio_busy = busy; }
 __attribute__((weak)) bool bt_manager_hfp_audio_busy_locked(void) {

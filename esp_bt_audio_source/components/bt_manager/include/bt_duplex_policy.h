@@ -184,6 +184,9 @@ bool bt_manager_hfp_note_user_play_locked(void);
  * for a call is still owed its restart. Playback without a call is not
  * reported here; bt_ctx.audio_playing has that. */
 bool bt_manager_hfp_audio_busy_locked(void);
+/* True while a device other than mac has its hands-free link up or coming up
+ * (not while it is closing). */
+bool bt_manager_hfp_linked_to_other_locked(const char *mac);
 bt_duplex_mode_t bt_manager_hfp_configured_mode_locked(void);
 esp_err_t bt_manager_hfp_policy_refresh_locked(void);
 void bt_manager_hfp_policy_copy_locked(bt_duplex_policy_snapshot_t *out);

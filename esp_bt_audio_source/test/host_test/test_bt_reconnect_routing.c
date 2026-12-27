@@ -501,11 +501,89 @@ void test_connect_is_refused_while_another_device_is_connecting(void)
     bt_ctx.initialized = true;
     TEST_ASSERT_EQUAL(ESP_OK, bt_connect(HEADSET_MAC));
     a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTING, HANDLE);
-    TEST_ASSERT_EQUAL(ESP_FAIL, bt_connect(WANTED_MAC));
+    TEST_ASSERT_EQUAL(BT_ERR_CONNECT_BUSY, bt_connect(WANTED_MAC));
     TEST_ASSERT_EQUAL(1, mock_a2dp_get_connect_calls());
     a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE);
     TEST_ASSERT_TRUE(bt_ctx.connected);
     TEST_ASSERT_EQUAL(0, strcasecmp(HEADSET_MAC, bt_ctx.connected_mac));
+}
+
+/* ---- Another device's link is still closing ---- */
+
+static void acl_event(const uint8_t bda[6], bool up)
+{
+    esp_bt_gap_cb_param_t param;
+    memset(&param, 0, sizeof(param));
+    if (up) {
+        param.acl_conn_cmpl_stat.stat = ESP_BT_STATUS_SUCCESS;
+        memcpy(param.acl_conn_cmpl_stat.bda, bda, 6U);
+        bt_events_gap_callback(ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT, &param);
+    } else {
+        memcpy(param.acl_disconn_cmpl_stat.bda, bda, 6U);
+        bt_events_gap_callback(ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT, &param);
+    }
+}
+
+/* Its profiles are gone, by DISCONNECT, and its link is not. */
+static void old_link_left_over(void)
+{
+    bt_ctx.initialized = true;
+    acl_event(HEADSET, true);
+    a2dp_event(ESP_A2D_CONNECTION_STATE_CONNECTED, HANDLE);
+    bt_connection_manager_clear_reconnect_target();
+    a2dp_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, HANDLE);
+    (void)fake_reconnect_settle();
+    TEST_ASSERT_EQUAL_size_t(0U, fake_reconnect_open_count());
+}
+
+static void run_for_ms(uint32_t ms)
+{
+    const uint64_t end = fake_reconnect_now_ms() + ms;
+    while (fake_reconnect_now_ms() < end) {
+        while (fake_reconnect_run_one()) {}
+        if (!fake_reconnect_timer_armed()) break;
+        (void)fake_reconnect_fire_timer();
+    }
+}
+
+void test_connect_waits_for_another_devices_link_to_close(void)
+{
+    old_link_left_over();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_connect(WANTED_MAC));
+    TEST_ASSERT_EQUAL(0, mock_a2dp_get_connect_calls());
+    run_for_ms(31000U);
+    TEST_ASSERT_EQUAL_size_t(0U, fake_reconnect_open_count());
+    TEST_ASSERT_EQUAL_UINT8(
+        0U, bt_connection_manager_get_reconnect_attempts_for_test());
+
+    acl_event(HEADSET, false);
+    run_for_ms(1000U);
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_opens_to(WANTED_MAC));
+}
+
+void test_connect_does_not_wait_for_ever(void)
+{
+    old_link_left_over();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_connect(WANTED_MAC));
+    run_for_ms(36000U);
+    TEST_ASSERT_EQUAL_size_t(1U, fake_reconnect_opens_to(WANTED_MAC));
+}
+
+void test_disconnect_ends_the_wait_for_a_link(void)
+{
+    old_link_left_over();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_connect(WANTED_MAC));
+    run_for_ms(2000U);
+    bt_connection_manager_clear_reconnect_target();
+    acl_event(HEADSET, false);
+    assert_no_page_and_no_timer(0U);
+}
+
+void test_connect_to_the_device_whose_link_is_up_does_not_wait(void)
+{
+    old_link_left_over();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_connect(HEADSET_MAC));
+    TEST_ASSERT_EQUAL(1, mock_a2dp_get_connect_calls());
 }
 
 int main(void)
@@ -529,5 +607,9 @@ int main(void)
     RUN_TEST(test_connect_after_disconnect_follows_the_open_that_is_still_paging);
     RUN_TEST(test_disconnect_cancels_a_connect_that_has_yet_to_follow);
     RUN_TEST(test_connect_is_refused_while_another_device_is_connecting);
+    RUN_TEST(test_connect_waits_for_another_devices_link_to_close);
+    RUN_TEST(test_connect_does_not_wait_for_ever);
+    RUN_TEST(test_disconnect_ends_the_wait_for_a_link);
+    RUN_TEST(test_connect_to_the_device_whose_link_is_up_does_not_wait);
     return UNITY_END();
 }

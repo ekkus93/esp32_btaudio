@@ -90,6 +90,14 @@ static esp_a2d_audio_state_t s_a2d_audio_state = ESP_A2D_AUDIO_STATE_STOPPED;
  * ends an open (page timeout 5.12 s, then service search and AVDTP); this
  * bound only keeps a lost report from blocking the peer for good. */
 #define BT_CANCELLED_OPEN_MAX_MS 30000U
+/* While another device's link is still up, even with no profile on it, the
+ * controller refuses to page ("connection limit exceeded") and the open
+ * fails at once. Such a link can take 31 s to close (LMP response timeout).
+ * An open waits for that, without being counted, but not for ever: a link
+ * that is still there after this long is not closing. */
+#define BT_OTHER_LINK_WAIT_MS 35000U
+#define BT_OTHER_LINK_POLL_MS 500U
+#define BT_ACL_SLOTS 3U
 
 typedef enum {
     RC_IDLE = 0,     /* no round, or the round is over */
@@ -158,6 +166,15 @@ static struct {
      * stack takes no second open while one is running. */
     bool pending_valid;
     esp_bd_addr_t pending_addr;
+    /* ACL links that are up, from the GAP events. */
+    struct {
+        bool up;
+        esp_bd_addr_t addr;
+    } acl[BT_ACL_SLOTS];
+    /* This round's wait for another device's link to close. */
+    bool link_wait_started;
+    bool link_wait_over;
+    uint64_t link_wait_ms;
     uint32_t late_events;
 } s_rc;
 
@@ -502,9 +519,59 @@ static bool rc_is_cancelled_locked(const uint8_t bda[6])
            memcmp(bda, s_rc.cancelled_addr, sizeof(s_rc.cancelled_addr)) == 0;
 }
 
+static void rc_note_acl_locked(const uint8_t bda[6], bool up)
+{
+    size_t slot = BT_ACL_SLOTS;
+    for (size_t i = 0; i < BT_ACL_SLOTS; i++) {
+        if (s_rc.acl[i].up &&
+            memcmp(bda, s_rc.acl[i].addr, sizeof(s_rc.acl[i].addr)) == 0) {
+            s_rc.acl[i].up = up;
+            return;
+        }
+        if (!s_rc.acl[i].up) slot = i;
+    }
+    if (!up || slot == BT_ACL_SLOTS) return;
+    s_rc.acl[slot].up = true;
+    memcpy(s_rc.acl[slot].addr, bda, sizeof(s_rc.acl[slot].addr));
+}
+
+static bool rc_other_link_up_locked(const uint8_t bda[6])
+{
+    for (size_t i = 0; i < BT_ACL_SLOTS; i++) {
+        if (s_rc.acl[i].up &&
+            memcmp(bda, s_rc.acl[i].addr, sizeof(s_rc.acl[i].addr)) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void rc_reset_link_wait_locked(void)
+{
+    s_rc.link_wait_started = false;
+    s_rc.link_wait_over = false;
+}
+
+/* True: the open to addr has to wait for another device's link. */
+static bool rc_wait_for_other_link_locked(const uint8_t addr[6])
+{
+    if (s_rc.link_wait_over || !rc_other_link_up_locked(addr)) return false;
+    const uint64_t now = ops_now_ms();
+    if (!s_rc.link_wait_started) {
+        s_rc.link_wait_started = true;
+        s_rc.link_wait_ms = now;
+        ESP_LOGI(TAG, "Waiting for another device's link to close");
+    }
+    if (now - s_rc.link_wait_ms < BT_OTHER_LINK_WAIT_MS) return true;
+    ESP_LOGW(TAG, "Another device's link did not close: connecting anyway");
+    s_rc.link_wait_over = true;
+    return false;
+}
+
 /* Everything scheduled or submitted so far loses its authority. */
 static void rc_invalidate_locked(void)
 {
+    rc_reset_link_wait_locked();
     s_rc.round++;
     rc_end_round_locked();
     rc_forget_candidate_locked();
@@ -608,6 +675,7 @@ static bool rc_start_round_locked(const esp_bd_addr_t addr)
     rc_forget_candidate_locked();
     s_rc.pending_valid = false;
     s_reconnect_attempts = 0;
+    rc_reset_link_wait_locked();
     s_rc.next_page_full = true;
     if (s_a2d_conn_state != ESP_A2D_CONNECTION_STATE_CONNECTING) {
         return rc_schedule_locked(RC_KIND_ORDINARY, addr, 0U);
@@ -711,6 +779,20 @@ void bt_connection_manager_reconnect_work(uint32_t op_id)
          * without a submission. */
         s_rc.takeover_tries = BT_TAKEOVER_TRIES;
         rc_next_locked(RC_KIND_TAKEOVER);
+        rc_unlock();
+        rc_sync_page_timeout();
+        return;
+    }
+
+    if (rc_wait_for_other_link_locked(s_rc.op.addr)) {
+        /* The same operation, a little later. */
+        s_rc.op.due_ms = now + BT_OTHER_LINK_POLL_MS;
+        rc_set_armed_locked(s_rc.op.id, s_rc.op.due_ms);
+        if (!ops_timer_start(BT_OTHER_LINK_POLL_MS)) {
+            ESP_LOGE(TAG, "Could not schedule the next connection attempt");
+            rc_end_round_locked();
+            update_connection_state(BT_CONNECTION_STATE_FAILED);
+        }
         rc_unlock();
         rc_sync_page_timeout();
         return;
@@ -865,6 +947,7 @@ static void bt_connection_state_handler(esp_a2d_connection_state_t state, esp_bd
                 s_rc.round++;
                 rc_end_round_locked();
                 s_reconnect_attempts = 0;
+                rc_reset_link_wait_locked();
                 s_rc.takeover_tries = 0;
                 if (s_rc.cand_valid) s_rc.cand_wanted = true;
                 update_connection_state(BT_CONNECTION_STATE_DISCONNECTED);
@@ -1255,6 +1338,7 @@ void bt_connection_manager_note_acl_connected(const uint8_t bda[6])
     esp_bd_addr_t target;
 
     rc_lock();
+    if (bda != NULL) rc_note_acl_locked(bda, true);
     if (bda == NULL || !s_auto_reconnect || !rc_target_locked(target) ||
         memcmp(bda, target, sizeof(target)) == 0) {
         /* The link of the headset we are reaching for is not "another
@@ -1304,6 +1388,7 @@ void bt_connection_manager_note_acl_connected(const uint8_t bda[6])
 void bt_connection_manager_note_acl_disconnected(const uint8_t bda[6])
 {
     rc_lock();
+    if (bda != NULL) rc_note_acl_locked(bda, false);
     if (bda != NULL && s_rc.cand_valid && s_rc.cand_linked &&
         memcmp(bda, s_rc.cand_addr, sizeof(s_rc.cand_addr)) == 0) {
         s_rc.cand_linked = false;
@@ -1433,6 +1518,10 @@ bt_explicit_connect_t bt_connection_manager_explicit_connect(const uint8_t bda[6
         memcpy(s_rc.pending_addr, bda, sizeof(s_rc.pending_addr));
         s_rc.pending_valid = true;
         answer = BT_EXPLICIT_CONNECT_FOLLOWS;
+    } else if (rc_other_link_up_locked(bda) && s_auto_reconnect &&
+               s_a2d_conn_state == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
+        /* The controller would refuse it now: a round waits for the link. */
+        if (rc_start_round_locked(bda)) answer = BT_EXPLICIT_CONNECT_FOLLOWS;
     }
     rc_unlock();
 
@@ -1517,6 +1606,7 @@ void bt_connection_manager_stop(void)
     s_a2d_conn_state = ESP_A2D_CONNECTION_STATE_DISCONNECTED;
     s_rc.conn_addr_valid = false;
     s_rc.cancelled_valid = false;
+    for (size_t i = 0; i < BT_ACL_SLOTS; i++) s_rc.acl[i].up = false;
     /* The stack is going away and takes its page timeout with it. */
     s_rc.page_short_applied = false;
     rc_unlock();

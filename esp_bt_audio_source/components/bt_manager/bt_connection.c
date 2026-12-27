@@ -9,6 +9,7 @@
 #include "bt_connection.h"
 #include "bt_manager_internal.h"
 #include "bt_reconnect_ops.h"
+#include "bt_duplex_policy.h"
 #include "util_safe.h"
 #include <string.h>
 
@@ -68,15 +69,23 @@ bt_err_t bt_connect(const char* mac)
         return ESP_FAIL;
     }
 
+    /* Another device's hands-free link is open and stays so: there is no room
+     * for a second device, and nothing to wait for. */
+    if (bt_manager_hfp_linked_to_other_locked(mac)) {
+        bt_ctx_unlock();
+        ESP_LOGW(TAG, "Connect to %s refused: another device's hands-free link is up", mac);
+        return BT_ERR_CONNECT_BUSY;
+    }
+
     /* The lock is not held across this: it can call into the stack. */
     bt_ctx_unlock();
     switch (bt_connection_manager_explicit_connect(bda)) {
     case BT_EXPLICIT_CONNECT_FOLLOWS:
-        ESP_LOGI(TAG, "Connecting to %s as soon as the current attempt has ended", mac);
+        ESP_LOGI(TAG, "Connecting to %s as soon as the other device is out of the way", mac);
         return ESP_OK;
     case BT_EXPLICIT_CONNECT_BUSY:
         ESP_LOGW(TAG, "Connect to %s refused: another device is connecting", mac);
-        return ESP_FAIL;
+        return BT_ERR_CONNECT_BUSY;
     case BT_EXPLICIT_CONNECT_GO:
     default:
         break;

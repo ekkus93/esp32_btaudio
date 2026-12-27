@@ -438,6 +438,15 @@ bool bt_manager_hfp_audio_busy_locked(void)
            duplex.hfp_audio_state != BT_HFP_AUDIO_FAULTED;
 }
 
+bool bt_manager_hfp_linked_to_other_locked(const char *mac)
+{
+    bt_duplex_snapshot_t duplex;
+    return mac != NULL && bt_duplex_get_snapshot(&duplex) == ESP_OK &&
+           duplex.peer_valid && strcasecmp(mac, duplex.peer_mac) != 0 &&
+           (duplex.hfp_profile_state == BT_HFP_PROFILE_CONNECTING ||
+            duplex.hfp_profile_state == BT_HFP_PROFILE_SLC_CONNECTED);
+}
+
 void bt_manager_hfp_media_deadline(uint32_t op_id)
 {
     if (op_id == 0U || bt_ctx_lock(PLATFORM_WAIT_FOREVER) != ESP_OK) return;

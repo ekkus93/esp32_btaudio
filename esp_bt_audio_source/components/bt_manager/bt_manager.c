@@ -638,7 +638,7 @@ int bt_manager_pair(const char* mac) {
 }
 
 MAYBE_WEAK int bt_manager_connect(const char* mac) {
-    return (bt_connect(mac) == ESP_OK) ? 0 : -1;
+    return (int)bt_connect(mac);   /* 0, -1 or BT_ERR_CONNECT_BUSY */
 }
 
 MAYBE_WEAK int bt_manager_disconnect(void) {

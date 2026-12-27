@@ -981,6 +981,20 @@ void test_audio_busy_covers_the_whole_call(void)
     TEST_ASSERT_FALSE(bt_manager_hfp_audio_busy_locked());
 }
 
+void test_hands_free_link_of_another_device(void)
+{
+    uint32_t generation = begin_session(BT_DUPLEX_MODE_HFP_FULL_DUPLEX);
+    TEST_ASSERT_FALSE(bt_manager_hfp_linked_to_other_locked(SECOND_PEER));
+    connect_hfp(generation);
+    TEST_ASSERT_TRUE(bt_manager_hfp_linked_to_other_locked(SECOND_PEER));
+    TEST_ASSERT_FALSE(bt_manager_hfp_linked_to_other_locked(PEER));
+    /* Closing: worth waiting for. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_hfp_profile_state(
+                                  generation, PEER,
+                                  BT_HFP_PROFILE_DISCONNECTING));
+    TEST_ASSERT_FALSE(bt_manager_hfp_linked_to_other_locked(SECOND_PEER));
+}
+
 void test_audio_busy_until_restart_happened(void)
 {
     uint32_t generation = restart_requested();   /* call over, start sent */
@@ -1435,6 +1449,7 @@ int main(void)
     RUN_TEST(test_f4_start_acknowledged_but_never_started);
     RUN_TEST(test_audio_busy_covers_the_whole_call);
     RUN_TEST(test_audio_busy_until_restart_happened);
+    RUN_TEST(test_hands_free_link_of_another_device);
     RUN_TEST(test_f4_suspend_acknowledged_but_never_suspended);
     RUN_TEST(test_f4_missing_answers_are_bounded_too);
     RUN_TEST(test_f4_requests_not_taken_are_retried_without_any_event);

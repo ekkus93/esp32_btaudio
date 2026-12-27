@@ -494,6 +494,8 @@ void test_r6_other_device_during_an_open_then_the_round_resumes(void)
     wait_and_submit();
     TEST_ASSERT_EQUAL_size_t(2U, fake_reconnect_opens_to(OTHER_MAC));
 
+    /* The other device leaves. (While its link is up nobody can be paged.) */
+    bt_connection_manager_note_acl_disconnected(s_other);
     /* The headset's round carries on with what it had left: four more. */
     for (int i = 0; i < 4; i++) {
         TEST_ASSERT_EQUAL_UINT32(4000U, fake_reconnect_timer_delay_ms());

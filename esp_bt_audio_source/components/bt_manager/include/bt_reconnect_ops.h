@@ -67,11 +67,15 @@ void bt_connection_manager_get_page_timeout_for_test(
 uint32_t bt_connection_manager_get_late_events_for_test(void);
 #endif
 
+/* bt_connect(): refused because of another device, not failed. */
+#define BT_ERR_CONNECT_BUSY ESP_ERR_NOT_SUPPORTED
+
 /* What bt_connect() may do about a connection the user asked for. */
 typedef enum {
     BT_EXPLICIT_CONNECT_GO = 0,   /* open it now */
-    BT_EXPLICIT_CONNECT_FOLLOWS,  /* an open to another device is ending; the
-                                   * manager opens this one after it */
+    BT_EXPLICIT_CONNECT_FOLLOWS,  /* an open or a link to another device is
+                                   * ending; the manager opens this one after
+                                   * it */
     BT_EXPLICIT_CONNECT_BUSY,     /* another device is connecting */
 } bt_explicit_connect_t;
 

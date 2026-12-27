@@ -34,7 +34,7 @@ Commands are sent over UART (USB console or GPIO16/17 secondary port). Each comm
 | `STATUS` | `STATUS` | Get system status | `OK\|STATUS\|CURRENT\|MUTE=0,SAMPLE_RATE=44100,PAIRED_COUNT=2` |
 | `VERSION` | `VERSION` | Get firmware version | `OK\|VERSION\|1.0.0` |
 | `SCAN` | `SCAN` | Start Bluetooth scan (refused while music or a call is running) | `OK\|SCAN\|STARTED`, `ERR\|SCAN\|BUSY\|AUDIO_ACTIVE` |
-| `CONNECT` | `CONNECT <MAC>` | Connect by MAC address | `OK\|CONNECT\|INITIATED` |
+| `CONNECT` | `CONNECT <MAC>` | Connect by MAC address. Waits up to 35 s for the previous device's link to close | `OK\|CONNECT\|INITIATED`; `ERR\|CONNECT\|BUSY\|OTHER_DEVICE` while another device is connecting or has its hands-free link up (`HFP DISCONNECT` closes it) |
 | `CONNECT_NAME` | `CONNECT_NAME <NAME>` | Connect by device name | `OK\|CONNECT_NAME\|INITIATED` |
 | `DISCONNECT` | `DISCONNECT` | Disconnect current connection | `OK\|DISCONNECT\|DONE` |
 | `PAIR` | `PAIR <MAC\|NAME>` | Initiate pairing | `OK\|PAIR\|INITIATED` |

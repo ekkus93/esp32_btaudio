@@ -993,3 +993,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Second device joining and leaving does not disturb kawa's music or call.
 - Host 111/111, sanitizers 17/17, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build, connected to kawa. arisu's Bluetooth is off again.
 - Open: missed pages during takeover (2 of 5), connect while an old link is still closing, H1 rare ordering, H2 silent loss and headset.
+
+## 2026-12-27T22:43:03Z - Claude Opus 5.6 - Connects wait for another device's closing link, or answer busy
+
+- An open waits up to 35 s for another device's link to go, without using up a try. CONNECT answers ERR|CONNECT|BUSY|OTHER_DEVICE while another device's hands-free link is up or another device is connecting (HFP DISCONNECT closes it).
+- Checked with kawa: busy answer, and a 0.5 s wait instead of "Conn Limit Exceeded". The 31 s close was only tested on the host.
+- Host 111/111, sanitizers 17/17, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build, connected to kawa with music.
+- Open: missed pages during takeover, H1 rare ordering, H2 silent loss and headset.
