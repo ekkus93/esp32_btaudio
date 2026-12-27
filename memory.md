@@ -681,3 +681,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Checks: ctest 109/109, sanitizer scripts all rc 0, prod build 0, sdkconfig unchanged, Unity build 0. Hardware: 7 of 7 disconnects done 0.1 s after the HCI disconnect, kawa healthy afterwards each time.
 - Open: manual `CONNECT` after a disconnect gave the board the peripheral role twice (boot connects central), unexplained. `SCAN` during music starves the stream (heap 10.6 KB, 281 held reads in 12 s). `docs/PR5_DUPLEX_REVIEW_FIXES_TODO.md` finding 8 has the details.
 - Rig: kawa's adapter power-cycled 4 more times. A probe with `bluetoothctl connect` from kawa makes kawa hold the ACL after the board closes A2DP; use probe-free trials (scratchpad `disctest2`). Board on this build, connected to kawa and streaming.
+
+## 2026-12-27T02:12:15Z - Claude Fable 5.2 - LG HBS750 retried on 0d935b74: same A2DP failure
+
+- `CONNECT 00:18:6B:76:D7:1C`: ACL up after 0.4 s, `BTA_AV_OPEN_EVT::FAILED status: 3` twice, headset dropped the link after 7 s. Same as before. Not known whether the user's A54 had Bluetooth off.
+- Ruled out a truncated endpoint list in the stack: `BTA_AV_NUM_SEPS` is 32, and the earlier debug log shows `num_seps:1` (seid 5, codec 255), so the headset itself lists one endpoint.
+- Seen again on a plain `DISCONNECT` from kawa: "left the central-role request unanswered for 589 s and the link was lost: not asking this device again until reboot". Wrong for an ordinary disconnect (rsn 0x13); the request is refused locally since d1d32862, so nothing was pending. Not fixed.
+- Rig: board disconnected (last peer tried: the headset).
