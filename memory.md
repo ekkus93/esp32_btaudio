@@ -855,3 +855,7 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - The S3 is now on its UART-bridge USB port (1a86 USB_Single_Serial on /dev/ttyACM1), so its console (USB-Serial-JTAG) is not visible; opening the port still resets it. The WROOM-32 is on /dev/ttyUSB0 again.
 - Seen twice: one `line buffer overflow on uart 2` on the WROOM-32 when the S3 restarts. Not investigated.
 - Headset mSBC calls, bad uplink frames, after the rewiring: with the S3-delivered map 7.3%, 7.4%, 8.8%. Alternating within the S3's report interval: all channels 9.3%, 9.8%, 10.6%, 17.3%; map 7.2%, 6.0%. So loss is higher across the board than an hour earlier (all channels 4-6%, map 0.3-1.5%, one 4.5%), and the map now takes off roughly a third rather than most. What changed is not known; boards and headset were handled during rewiring and loss was position-sensitive before.
+
+## 2026-12-27T11:04:08Z - Claude Fable 5.2 - User heard less static on the headset calls
+
+- After the calls run with the S3-delivered channel map and the alternating off/on rounds, the user reported "There was less static." They did not say which calls they compared; my reading is the recent calls against the earlier all-scratchy ones. First by-ear sign that channel avoidance helps, in a session where the measured loss was 6-9% with the map and 9-17% without.
