@@ -734,3 +734,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 
 - Two 10 s tones, each after `STOP`/`START`, 0 held reads in the log; the user listened and reported both steady.
 - Still not listened to: music resuming after a call (R2 was ticked on event counts; the starvation fix came after it).
+
+## 2026-12-27T03:26:03Z - Claude Fable 5.2 - Listening test on the LG HBS750: music after a call is steady, call audio buzzes
+
+- Build b94629f1, mSBC, board central. Sequence: 4 s of `BEEP` as music, 8 s call (rest of the beep routed into the call), then a fresh 10 s `BEEP`. The user heard: a beep, then a buzzing sound, then the tone. So music returns after a call and is steady (log: 0 held reads in that tone); this is the first by-ear confirmation of R2's resume.
+- Open: the tone inside the call sounds like buzzing on the headset, not like a tone. Board-side downlink counters are clean over 3 calls (SENT_FRAMES=4252, SEND_FAIL=0, ALLOC_FAIL=0, UNDERRUN_FRAMES=0, SILENT=0). Call audio had only been measured on kawa (993 Hz, 99% clean), never by ear on a headset. Cause unknown; not yet tried with CVSD.
+- Uplink from the headset in the same calls: BAD_FRAMES=428 of 4257 callbacks (10%), CONCEALED_FRAMES=370, I2S UNDERFLOW_EVENTS=29.
+- `SYNTH ON` produced no sound on the headset (SYNTH_BYTES counts up, SOURCE stays I2S); an earlier "tone" test with it was silent for the user. Not investigated.
+- About 0.6 s of held reads right after a call ends (free heap 11.7 KB while call memory is released), then steady. MIN_FREE 5,656 bytes.
