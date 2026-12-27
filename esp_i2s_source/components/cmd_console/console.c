@@ -5,6 +5,7 @@
 #include "runtime_capabilities.h"
 #include "tone.h"
 #include "mic_in.h"
+#include "afh_feed.h"
 
 #include <string.h>
 #include <strings.h>
@@ -163,6 +164,27 @@ static void handle_mic(char *args)
            w->tone_pct);
 }
 
+/* AFH [STATUS] | SCAN — the Wi-Fi channel reports sent to the WROOM32 (see
+ * afh_feed.h). SCAN asks for one now; its result shows in a later STATUS. */
+static void handle_afh(char *args)
+{
+    while (*args == ' ') args++;
+    if (strcasecmp(args, "SCAN") == 0) {
+        afh_feed_kick();
+    } else if (*args != '\0' && strcasecmp(args, "STATUS") != 0) {
+        printf("ERR|AFH|UNKNOWN_SUBCOMMAND|usage: AFH [STATUS] | SCAN\n");
+        return;
+    }
+    afh_feed_status_t st;
+    afh_feed_get_status(&st);
+    char cmd[AFH_REPORT_CMD_MAX] = "";
+    (void)afh_report_command(st.strength, cmd, sizeof(cmd));
+    printf("OK|AFH|STATUS|RUNNING=%d,SCANS=%" PRIu32 ",SCAN_FAILS=%" PRIu32
+           ",SENT=%" PRIu32 ",SEND_FAILS=%" PRIu32 ",WIFI=%s,WROOM=%s\n",
+           st.running ? 1 : 0, st.scans_ok, st.scans_failed, st.sent_ok,
+           st.sent_failed, cmd + 9, st.wroom);
+}
+
 static void dispatch(char *line)
 {
     while (*line == ' ') line++;
@@ -179,6 +201,8 @@ static void dispatch(char *line)
         handle_tone(args);
     } else if (strcasecmp(line, "MIC") == 0) {
         handle_mic(args);
+    } else if (strcasecmp(line, "AFH") == 0) {
+        handle_afh(args);
     } else if (strcasecmp(line, "STATUS") == 0) {
         char buf[160];
         wifi_mgr_get_status(buf, sizeof(buf));
@@ -195,7 +219,7 @@ static void console_task(void *arg)
     uint8_t rx[64];
     char line[CONSOLE_LINE_MAX];
     size_t len = 0;
-    printf("DIAG|CONSOLE|READY|cmds=WIFI <ssid> [pass],WIFI STATUS,WIFI RESET,STATIONS RESET,TONE,MIC,STATUS\n");
+    printf("DIAG|CONSOLE|READY|cmds=WIFI <ssid> [pass],WIFI STATUS,WIFI RESET,STATIONS RESET,TONE,MIC,AFH,STATUS\n");
     fflush(stdout);
     for (;;) {
         int n = usb_serial_jtag_read_bytes(rx, sizeof(rx), pdMS_TO_TICKS(100));

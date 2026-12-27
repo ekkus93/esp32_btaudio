@@ -827,3 +827,12 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Checks: 15 new host cases (`test_bt_afh`), ctest 110/110, sanitizer scripts rc 0, prod build 0, sdkconfig unchanged, Unity build 0, main layering check passes.
 - Blocker for the end-to-end test: the S3 to WROOM-32 command link is dead. The S3's boot probe times out (`DIAG|BTLINK|PROBE|cmd=STATUS,transport=ESP_ERR_TIMEOUT`) and the WROOM-32 logs no UART2 command. Wiring should be S3 GPIO17 (TX) to WROOM GPIO16 (RX) and S3 GPIO18 (RX) to WROOM GPIO17 (TX). The user has been told.
 - Pending: the S3 half (Wi-Fi scan, `AFH WIFI` over `bt_link`), and the user's ears on the improved calls.
+
+## 2026-12-27T08:00:52Z - Claude Fable 5.2 - S3 half of channel avoidance: Wi-Fi scan reported as AFH WIFI; board-to-board command wire is dead
+
+- New `esp_i2s_source/components/afh_feed`: `afh_report.c` (pure: strongest RSSI per Wi-Fi channel 1..13 over the last 3 scans, text of the `AFH WIFI` command) and `afh_feed.c` (task: active scan 8 s after boot then every 120 s, own SoftAP channel counted at full strength, sends over `bt_link`). Started from `main.c` after wifi_mgr when Wi-Fi and bt_link are up. S3 console: `AFH [STATUS] | SCAN`.
+- Checks: 10 new host cases (`test_afh_report`), S3 host suite 31/31 strict, ASan and UBSan; `idf.py build` clean; flashed to the S3 on /dev/ttyACM1.
+- On hardware the S3 scan works: report `64002500003900004C002D0000` (own AP on ch 1, others on 3, 6, 9, 11).
+- NOT working end to end: the S3 gets no answer from the WROOM-32 on the command wire (`SEND_FAILS=1`, ESP_ERR_TIMEOUT), and it did not before this change either (boot probe `DIAG|BTLINK|PROBE_DONE|ok=0/2` on the old firmware). The WROOM-32 reports its UART2 ready (tx=17 rx=16). Expected wiring: S3 GPIO17 (TX) to WROOM GPIO16 (RX), S3 GPIO18 (RX) to WROOM GPIO17 (TX), common ground. Not diagnosed further; needs the user to look at the jumpers.
+- The S3's report typed into the WROOM-32 by hand over USB gave map 0100C003000000F0FF7F (24 channels) and headset mSBC calls with 0.7% and 0.3% bad frames (default map earlier the same session: 6.4%, 7.4%).
+- State left: the WROOM-32 holds that map until its next reboot, then goes back to all channels until a report arrives. The user has not yet listened to a call with the map.

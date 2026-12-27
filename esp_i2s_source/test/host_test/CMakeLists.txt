@@ -104,6 +104,14 @@ target_include_directories(test_mic_meter PRIVATE
 target_link_libraries(test_mic_meter unity m)
 add_test(NAME test_mic_meter COMMAND test_mic_meter)
 
+# afh_feed: pure Wi-Fi channel report for the WROOM32's Bluetooth channel map
+add_executable(test_afh_report test_afh_report.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/afh_feed/afh_report.c)
+target_include_directories(test_afh_report PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/afh_feed/include)
+target_link_libraries(test_afh_report unity)
+add_test(NAME test_afh_report COMMAND test_afh_report)
+
 # PR #5 review R7: mic_in.c's reader against a driver mock that takes the
 # timeout as the real driver does, in milliseconds. Built once per tick rate:
 # the reviewed bug only shows when a tick is not 1 ms. Real threads (the
@@ -312,6 +320,7 @@ target_include_directories(test_main_boot PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/web_ui/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/tone/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../../components/runtime_capabilities/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/afh_feed/include
     ${CMAKE_CURRENT_SOURCE_DIR}/mocks/stubs
     ${CMAKE_CURRENT_SOURCE_DIR}/mocks/include)
 target_compile_definitions(test_main_boot PRIVATE UNIT_TEST ESP_PLATFORM CONFIG_SPIRAM=0)
