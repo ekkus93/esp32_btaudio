@@ -24,6 +24,12 @@ extern "C" {
 void bt_hfp_downlink_alert_report(bool raised, uint32_t generation,
                                   bool *owned);
 
+#ifdef UNIT_TEST
+/* Runs once, at the next report, after the report is decided on and before
+ * the health is changed: another task reporting at that moment. */
+void bt_hfp_downlink_alert_set_before_change_hook_for_test(void (*hook)(void));
+#endif
+
 #ifdef __cplusplus
 }
 #endif

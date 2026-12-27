@@ -429,6 +429,64 @@ esp_err_t bt_duplex_set_health(uint32_t generation,
     return ESP_OK;
 }
 
+esp_err_t bt_duplex_change_health_if(uint32_t generation,
+                                     bt_audio_health_t expected_health,
+                                     const char *expected_text,
+                                     bt_audio_health_t health,
+                                     esp_err_t error,
+                                     const char *error_text,
+                                     bool *changed_out)
+{
+    if (changed_out != NULL) *changed_out = false;
+    if (!BT_DUPLEX_ENUM_VALUE_VALID(health, BT_AUDIO_HEALTH_COUNT) ||
+        !BT_DUPLEX_ENUM_VALUE_VALID(expected_health, BT_AUDIO_HEALTH_COUNT)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (error_text == NULL) error_text = "";
+    if (strlen(error_text) >= BT_DUPLEX_ERROR_TEXT_LEN) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    esp_err_t err = bt_duplex_lock();
+    if (err != ESP_OK) return err;
+
+    /* The whole decision is made here, under the lock: whose session it
+     * is, what its health is now and why. Another report cannot get in
+     * between the look and the change. */
+    bool changed = false;
+    uint64_t count = 0U;
+    char peer_mac[sizeof(g_bt_duplex_ctx.snapshot.peer_mac)] = {0};
+    if (!g_bt_duplex_ctx.snapshot.peer_valid || generation == 0U ||
+        generation != g_bt_duplex_ctx.snapshot.session_generation) {
+        err = ESP_ERR_INVALID_STATE;   /* not this session's any more */
+    } else if (g_bt_duplex_ctx.snapshot.health == expected_health &&
+               (expected_text == NULL ||
+                strcmp(g_bt_duplex_ctx.snapshot.last_error_text,
+                       expected_text) == 0) &&
+               g_bt_duplex_ctx.snapshot.health != health) {
+        g_bt_duplex_ctx.snapshot.health = health;
+        g_bt_duplex_ctx.snapshot.last_error = error;
+        const size_t n = strlen(error_text);
+        memcpy(g_bt_duplex_ctx.snapshot.last_error_text, error_text, n);
+        g_bt_duplex_ctx.snapshot.last_error_text[n] = '\0';
+        memcpy(peer_mac, g_bt_duplex_ctx.snapshot.peer_mac, sizeof(peer_mac));
+        count = next_health_event_count_locked();
+        changed = true;
+    }
+
+    const esp_err_t unlock_err = platform_mutex_unlock(g_bt_duplex_ctx.lock);
+    if (err == ESP_OK && unlock_err != ESP_OK) err = unlock_err;
+
+    /* The event goes out after the lock is released, and only for a change
+     * that was made. */
+    if (changed) {
+        note_delivery_result(bt_hfp_event_emit_health(
+            health, error, count, generation), generation, peer_mac);
+        if (changed_out != NULL) *changed_out = true;
+    }
+    return err;
+}
+
 esp_err_t bt_duplex_recover(uint32_t generation,
                             const char *peer_mac,
                             uint32_t *new_generation_out)

@@ -187,6 +187,21 @@ esp_err_t bt_duplex_set_health(uint32_t generation,
                                bt_audio_health_t health,
                                esp_err_t error,
                                const char *error_text);
+/* Change the health only if it is what the caller expects: the session is
+ * still `generation`'s, its health is `expected_health` and, when
+ * `expected_text` is given, its reason is that text. Decided and done under
+ * the state lock, so a report from another task cannot be lost between the
+ * look and the change. *changed_out says whether the change was made; the
+ * health event is emitted only then, after the lock is released. Returns
+ * ESP_ERR_INVALID_STATE for a session that is no longer current; a health or
+ * reason other than the expected one is not an error. */
+esp_err_t bt_duplex_change_health_if(uint32_t generation,
+                                     bt_audio_health_t expected_health,
+                                     const char *expected_text,
+                                     bt_audio_health_t health,
+                                     esp_err_t error,
+                                     const char *error_text,
+                                     bool *changed_out);
 esp_err_t bt_duplex_recover(uint32_t generation, const char *peer_mac,
                             uint32_t *new_generation_out);
 

@@ -133,15 +133,11 @@ static void report_no_frame_size(uint32_t generation)
              (unsigned)generation,
              (unsigned)atomic_load_explicit(&s_ctx.preferred_frame_size,
                                             memory_order_relaxed));
-    static bt_duplex_snapshot_t snapshot; /* off the task stack */
-    if (bt_duplex_get_snapshot(&snapshot) == ESP_OK && snapshot.peer_valid &&
-        snapshot.session_generation == generation &&
-        snapshot.health == BT_AUDIO_HEALTH_OK) {
-        (void)bt_duplex_set_health(generation, snapshot.peer_mac,
-                                   BT_AUDIO_HEALTH_DEGRADED,
-                                   ESP_ERR_NOT_SUPPORTED,
-                                   DL_NO_FRAME_SIZE_TEXT);
-    }
+    /* Only from OK, decided together with the change (audit F6). */
+    (void)bt_duplex_change_health_if(generation, BT_AUDIO_HEALTH_OK, NULL,
+                                     BT_AUDIO_HEALTH_DEGRADED,
+                                     ESP_ERR_NOT_SUPPORTED,
+                                     DL_NO_FRAME_SIZE_TEXT, NULL);
 }
 
 /* Raise or clear the duplex health state for a downlink underrun. Runs on the

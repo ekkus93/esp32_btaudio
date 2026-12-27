@@ -18,6 +18,7 @@
 #include "audio_ringbuffer.h"
 #include "bt_duplex_state.h"
 #include "bt_hfp_downlink_alert.h"
+#include "bt_hfp_event_command_stub.h"
 #include "hfp_downlink.h"
 
 uint32_t audio_processor_test_get_tag_miss_count(void) { return 0; }
@@ -62,6 +63,8 @@ void setUp(void)
 
     TEST_ASSERT_EQUAL(ESP_OK, hfp_downlink_init());
     hfp_downlink_stop();
+    bt_hfp_downlink_alert_set_before_change_hook_for_test(NULL);
+    bt_hfp_event_command_stub_reset();
     s_alert_owned = false;
     s_raised = 0U;
     s_recovered = 0U;
@@ -495,6 +498,190 @@ static void test_recovery_does_not_clear_a_reason_that_replaced_the_alert(void)
     TEST_ASSERT_EQUAL_STRING("something else", session().last_error_text);
 }
 
+/* ---- PR #5 audit, F6: another report arriving at the same moment ---- */
+
+static bt_audio_health_t s_other_health;
+static uint32_t s_new_gen;
+static size_t s_events_after_replacement;
+
+/* Another task reports its own reason, on the current session. */
+static void another_report_arrives(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      bt_duplex_set_health(s_gen, PEER, s_other_health,
+                                           ESP_FAIL, "something else"));
+}
+
+static uint64_t health_report_failures(void)
+{
+    uint64_t failures = 0U;
+    esp_err_t last = ESP_OK;
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      bt_duplex_get_health_report_diagnostics(&failures, &last));
+    return failures;
+}
+
+static void assert_the_other_report_stands(void)
+{
+    const bt_duplex_snapshot_t now = session();
+    TEST_ASSERT_EQUAL(s_other_health, now.health);
+    TEST_ASSERT_EQUAL(ESP_FAIL, now.last_error);
+    TEST_ASSERT_EQUAL_STRING("something else", now.last_error_text);
+    /* The alert's own change was not attempted and refused: it was never
+     * the alert's to make. */
+    TEST_ASSERT_EQUAL_UINT64(0U, now.counters.illegal_transitions);
+    TEST_ASSERT_EQUAL_UINT64(0U, now.counters.stale_generation_events);
+    TEST_ASSERT_EQUAL_UINT64(0U, health_report_failures());
+}
+
+static void recover(void)
+{
+    for (unsigned i = 0; i < 133U; i++) {
+        keep_playing(500);
+        tick(CVSD_FRAME);
+    }
+    TEST_ASSERT_EQUAL_UINT(1U, s_recovered);
+}
+
+static void another_report_as_the_alert_clears(bt_audio_health_t other)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, hfp_downlink_start(s_gen, PLAYBACK_HZ, CVSD_HZ));
+    starve_until_alert();
+    TEST_ASSERT_TRUE(s_alert_owned);
+    TEST_ASSERT_EQUAL_size_t(1U, bt_hfp_event_command_stub_count());
+
+    /* 132 clean frames; the 133rd brings the recovery, and at that moment
+     * another reason is reported. */
+    s_other_health = other;
+    bt_hfp_downlink_alert_set_before_change_hook_for_test(another_report_arrives);
+    recover();
+
+    TEST_ASSERT_FALSE(s_alert_owned);
+    assert_the_other_report_stands();
+    /* One event for the alert, and one more only if the other report
+     * changed the severity. No "back to OK" that was not true. */
+    TEST_ASSERT_EQUAL_size_t(other == BT_AUDIO_HEALTH_DEGRADED ? 1U : 2U,
+                             bt_hfp_event_command_stub_count());
+}
+
+static void test_f6_another_degraded_reason_as_the_alert_clears_survives(void)
+{
+    another_report_as_the_alert_clears(BT_AUDIO_HEALTH_DEGRADED);
+}
+
+static void test_f6_a_fault_as_the_alert_clears_survives_without_a_refused_report(void)
+{
+    another_report_as_the_alert_clears(BT_AUDIO_HEALTH_FAULTED);
+}
+
+static void another_report_as_the_alert_is_raised(bt_audio_health_t other)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, hfp_downlink_start(s_gen, PLAYBACK_HZ, CVSD_HZ));
+    for (unsigned i = 0; i < 19U; i++) tick(CVSD_FRAME);
+    TEST_ASSERT_EQUAL_UINT(0U, s_raised);
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_OK, session().health);
+
+    /* The 20th starved frame raises the alert; at that moment another
+     * reason is reported. */
+    s_other_health = other;
+    bt_hfp_downlink_alert_set_before_change_hook_for_test(another_report_arrives);
+    tick(CVSD_FRAME);
+    TEST_ASSERT_EQUAL_UINT(1U, s_raised);
+
+    TEST_ASSERT_FALSE(s_alert_owned);          /* the health is not the alert's */
+    assert_the_other_report_stands();
+    TEST_ASSERT_EQUAL_size_t(1U, bt_hfp_event_command_stub_count());
+
+    /* And the recovery leaves it alone as well. */
+    recover();
+    assert_the_other_report_stands();
+    TEST_ASSERT_EQUAL_size_t(1U, bt_hfp_event_command_stub_count());
+}
+
+static void test_f6_another_degraded_reason_as_the_alert_is_raised_survives(void)
+{
+    another_report_as_the_alert_is_raised(BT_AUDIO_HEALTH_DEGRADED);
+}
+
+static void test_f6_a_fault_as_the_alert_is_raised_survives(void)
+{
+    another_report_as_the_alert_is_raised(BT_AUDIO_HEALTH_FAULTED);
+}
+
+/* The session ends and the same headset begins a new one, which has a
+ * report of its own. */
+static void the_session_is_replaced(void)
+{
+    hfp_downlink_stop();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_session_release_idle(s_gen, PEER));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_session_begin(
+                                  PEER, BT_DUPLEX_MODE_AUTO, &s_new_gen));
+    TEST_ASSERT_NOT_EQUAL(s_gen, s_new_gen);
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      bt_duplex_set_health(s_new_gen, PEER,
+                                           BT_AUDIO_HEALTH_DEGRADED, ESP_FAIL,
+                                           "something else"));
+    s_events_after_replacement = bt_hfp_event_command_stub_count();
+}
+
+static void test_f6_an_alert_of_a_session_that_was_replaced_changes_nothing(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, hfp_downlink_start(s_gen, PLAYBACK_HZ, CVSD_HZ));
+    starve_until_alert();
+    TEST_ASSERT_TRUE(s_alert_owned);
+
+    /* The old session's sender clears its alert just as the new session
+     * appears. */
+    bt_hfp_downlink_alert_set_before_change_hook_for_test(the_session_is_replaced);
+    bt_hfp_downlink_alert_report(false, s_gen, &s_alert_owned);
+    TEST_ASSERT_FALSE(s_alert_owned);
+    bt_duplex_snapshot_t now = session();
+    TEST_ASSERT_EQUAL_UINT32(s_new_gen, now.session_generation);
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, now.health);
+    TEST_ASSERT_EQUAL_STRING("something else", now.last_error_text);
+    TEST_ASSERT_EQUAL_UINT64(0U, health_report_failures());
+    /* Whatever the replacement emitted, the old alert added nothing. */
+    TEST_ASSERT_EQUAL_size_t(s_events_after_replacement,
+                             bt_hfp_event_command_stub_count());
+
+    /* Nor can the old session raise one on the new. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_health(s_new_gen, PEER,
+                                                   BT_AUDIO_HEALTH_OK, ESP_OK,
+                                                   NULL));
+    bool owned = false;
+    bt_hfp_downlink_alert_report(true, s_gen, &owned);
+    TEST_ASSERT_FALSE(owned);
+    now = session();
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_OK, now.health);
+    TEST_ASSERT_EQUAL_UINT64(0U, health_report_failures());
+}
+
+static void test_f6_alert_and_recovery_emit_one_health_event_each(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, hfp_downlink_start(s_gen, PLAYBACK_HZ, CVSD_HZ));
+    for (unsigned i = 0; i < 19U; i++) tick(CVSD_FRAME);
+    TEST_ASSERT_EQUAL_size_t(0U, bt_hfp_event_command_stub_count());
+    tick(CVSD_FRAME);                                   /* the 20th */
+    TEST_ASSERT_EQUAL_size_t(1U, bt_hfp_event_command_stub_count());
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, session().health);
+    TEST_ASSERT_EQUAL(ESP_ERR_TIMEOUT, session().last_error);
+    TEST_ASSERT_EQUAL_STRING(BT_HFP_DOWNLINK_UNDERRUN_TEXT,
+                             session().last_error_text);
+
+    for (unsigned i = 0; i < 132U; i++) {
+        keep_playing(500);
+        tick(CVSD_FRAME);
+    }
+    TEST_ASSERT_EQUAL_size_t(1U, bt_hfp_event_command_stub_count());
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, session().health);
+    keep_playing(500);
+    tick(CVSD_FRAME);                                   /* the 133rd */
+    TEST_ASSERT_EQUAL_size_t(2U, bt_hfp_event_command_stub_count());
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_OK, session().health);
+    TEST_ASSERT_EQUAL(ESP_OK, session().last_error);
+    TEST_ASSERT_EQUAL_STRING("", session().last_error_text);
+}
+
 static void test_steady_playback_is_paced_and_bounded(void)
 {
     TEST_ASSERT_EQUAL(ESP_OK, hfp_downlink_start(s_gen, PLAYBACK_HZ, CVSD_HZ));
@@ -535,6 +722,12 @@ int main(void)
     RUN_TEST(test_alert_and_recovery_leave_an_unrelated_degraded_state);
     RUN_TEST(test_alert_and_recovery_leave_an_unrelated_fault);
     RUN_TEST(test_recovery_does_not_clear_a_reason_that_replaced_the_alert);
+    RUN_TEST(test_f6_another_degraded_reason_as_the_alert_clears_survives);
+    RUN_TEST(test_f6_a_fault_as_the_alert_clears_survives_without_a_refused_report);
+    RUN_TEST(test_f6_another_degraded_reason_as_the_alert_is_raised_survives);
+    RUN_TEST(test_f6_a_fault_as_the_alert_is_raised_survives);
+    RUN_TEST(test_f6_an_alert_of_a_session_that_was_replaced_changes_nothing);
+    RUN_TEST(test_f6_alert_and_recovery_emit_one_health_event_each);
     RUN_TEST(test_steady_playback_is_paced_and_bounded);
     return UNITY_END();
 }
