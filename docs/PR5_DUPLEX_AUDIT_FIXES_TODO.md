@@ -1,0 +1,143 @@
+# PR #5 — Duplex audit fixes TODO
+
+[Fix specification](PR5_DUPLEX_AUDIT_FIXES_SPEC.md) · [Original checklist](PR5_DUPLEX_REVIEW_FIXES_TODO.md) · [PR #5](https://github.com/ekkus93/esp32_btaudio/pull/5) · Audited head `76d25d70`
+
+**Status — Open.** Record the tested revision and evidence before checking an item. The previous audit used temporary probes. Turn the sequences below into permanent tests in [the Bluetooth host suite](../esp_bt_audio_source/test/host_test/). Use deterministic hooks or barriers to control ordering. Avoid sleeps and assertions that only inspect cached state.
+
+Work on F1–F3 and F8 together, then check F11 against the same connection lifecycle. Address F4, F5 and F7 together. F6, F9 and F10 can proceed independently. Establish the F12 hardware baseline before changing role selection.
+
+## [F1](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f1) — Cancel across page setup · High
+
+- [ ] In `test_bt_reconnect_deferred.c` and `mocks/fake_reconnect_sched.c`, pause timeout setup before it takes effect. Issue clear from another execution context. Reproduce one late open, one close and a short timeout left active.
+- [ ] Serialize the actual submission boundary with cancellation in `bt_connection_manager.c`. Recheck validity after setup. Count only submitted attempts. Do not hold the state lock across stack calls.
+- [ ] Reconcile timeout settings on completion. Exercise reversed completion order and stack failure. Verify the last successful setting at the stack spy.
+- [ ] Run ordinary and takeover cancellation before setup, during setup, inside an accepted open and after dispatch. Assert zero unissued pages after success, no charge for cancelled preparation and one close for an accepted open.
+
+## [F2](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f2) — Reject late connection success · High
+
+- [ ] Submit an open, then clear or stop. Deliver CONNECTED followed by DISCONNECTED through both the manager and `test_bt_reconnect_routing.c`. Reproduce the unwanted timer in each ordering.
+- [ ] Track cancellation through terminal events and stop accepting work before profile teardown. Protect binding changes, autostart, success notifications, retry state and NVS writes from late callbacks.
+- [ ] Assert no stale success, persistence, page or timer. Test duplicate terminal events, reinit, a fresh explicit CONNECT to the same MAC and an unrelated valid incoming peer.
+
+## [F3](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f3) — Hold outgoing work for an incoming connection · High
+
+- [ ] Send CONNECTING through `bt_events_a2dp_callback` before boot work and during a retry wait. Release the pending work and reproduce the redundant open.
+- [ ] Route validated CONNECTING in `bt_events_a2dp.c`. Distinguish an outgoing attempt's own event and reject stale handles.
+- [ ] Verify zero overlapping submissions, success resetting the round and incoming failure resuming once. Retain budget, timeout, candidate-expiry and fifth-page takeover tests.
+
+## [F4](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f4) — Recover from missing completion · High
+
+- [ ] Extend `test_bt_duplex_policy.c` with a fake clock. Accept START, deliver a successful ACK and omit STARTED. Repeat with SUSPEND. Advance past the deadline without injecting policy events.
+- [ ] Implement deadlines, wakeups and failure reporting in the handoff policy. Document the chosen duration and retry timing. Carry the binding and operation identity into timeout work.
+- [ ] Cover immediate rejection, negative ACK, missing ACK, state before ACK, no state, late state and duplicate events. Check just before and at expiry. Assert at most three submissions per obligation.
+- [ ] Verify terminal failure clears the pending request safely. Exercise a later explicit action, cancellation, binding replacement and stale timer delivery. Keep both orders of the short-call regression passing.
+
+## [F5](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f5) — Preserve ownership across SCO generations · High
+
+- [ ] Start a second call through `bt_duplex_audio_session_begin()` after the first call requests START and before STARTED. Assert the generation changed and the HFP reader remains off.
+- [ ] Separate A2DP binding identity from per-call state in `bt_hfp_manager_fd16.c`. Preserve outstanding requests, deadlines, retry counts and restart obligations on the same binding.
+- [ ] Trace reader ownership through late STARTED, re-suspend, timeout and second-call teardown. Replace the binding at the same MAC and at another peer. Assert no inherited restart or simultaneous ownership.
+
+## [F6](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f6) — Preserve unrelated health reports · Medium
+
+- [ ] In `test_hfp_downlink_starvation.c`, inject a new DEGRADED reason between the old snapshot and clear. Repeat during raise and with FAULTED and stale sessions.
+- [ ] Put conditional health changes in `bt_duplex_state_core.c`. Validate peer, generation and current owner atomically. Update `bt_hfp_downlink_alert.c` and emit health events outside the lock.
+- [ ] Verify unrelated health text, error and event counts survive recovery and stop. Retain the 19/20 and 132/133 boundaries, zero-valued PCM, mute and both codec byte counts.
+
+## [F7](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f7) — Honor explicit STOP during call setup · Medium
+
+- [ ] Reproduce STOPPED during HFP_FULL CONNECTING without a local suspend. Record the selected peer-only policy and its ambiguity alongside the original laptop workaround.
+- [ ] Propagate explicit STOP through `cmd_handlers_audio.c`, `bt_manager_ops.c` and the binding's handoff state. Handle an already stopped stream, pending suspend and in-flight START.
+- [ ] Test explicit STOP before and during setup, failed setup, normal hang-up and a subsequent manual START. Assert no automatic restart after an explicit pause. Separately test peer-only stops, mic-only calls and normal automatic resume.
+
+## [F8](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f8) — Quiesce timer producers before queue deletion · Medium
+
+- [ ] Pause an old expiry before it reads its identity. Arm a different target, release the old expiry and verify it cannot obtain the new operation's identity.
+- [ ] Capture immutable expiry identity and keep callback storage alive. Coordinate stop, initialization rollback and queue destruction in `bt_connection_manager.c`, `bt_manager.c` and `bt_app_core.c`.
+- [ ] Pause a producer before queue send, then stop and reinitialize. Verify no access after deletion, no stale delivery to the replacement queue and no rearm during shutdown.
+- [ ] Inject mutex allocation failure, queue refusal and failed timer rearm. Assert clean startup failure or visible, recoverable delivery failure. Verify successful subsequent startup and scheduling.
+
+## [F9](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f9) — Keep the newest AFH map · Medium
+
+- [ ] In `test_bt_afh.c`, defer a 71-channel map during a call. Interrupt its call-end submission with a 79-channel default request and repeat the default request. Compare the last submitted bytes with status.
+- [ ] Serialize submissions in `bt_afh.c` and recheck call state and desired revision. Reconcile after completion and retain failed work for retry.
+- [ ] Cover a second call starting during submission, a newer Wi-Fi report, identical requests and a controller failure. Verify final map, pending state, result and submission count.
+
+## [F10](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f10) — Repair clean S3 web installation · Medium
+
+- [ ] Reproduce the lock mismatch in a clean `esp_i2s_source/web` checkout with Node 24.22.2 and npm 11.19.1. Record the missing packages and select a supported toolchain.
+- [ ] Document the supported versions, regenerate `package-lock.json` and inspect dependency changes. Review any embedded bundle delta independently.
+- [ ] Add a clean install, web tests and build to `ci-i2s-source.yml` with the selected versions. Verify a fresh run without an install workaround or a skipped web step.
+
+## [F11](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f11) — Roll back a rejected explicit CONNECT · Medium
+
+- [ ] In `test_bt_manager_connection_pairing_events.c`, combine immediate CONNECT rejection and DISCONNECT. Check the stale flag and reproduce the extra stack disconnect.
+- [ ] Roll back only the failed request's connecting flag and target under the context lock in `bt_connection.c`.
+- [ ] Verify zero disconnect submissions after rejection, a successful later CONNECT and preservation of a newer or already established connection when an older call returns an error.
+
+## [F12](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f12) — Reconcile ACL roles · Medium
+
+- [ ] Trace both incoming acceptance calls in the ESP-IDF 6.1 production ELF. Compare `__wrap_btsnd_hcic_accept_conn`, `bt_link_keep_central_role()` and `bt_link_request_central_role()` with the original checklist's lines 203–212.
+- [ ] Document a role decision for first incoming, concurrent incoming, simultaneous paging and refused switches. Record the first-stream protection needed from the existing workaround.
+- [ ] Align the wrapper, link policy, role requests and docs. Test the decision logic where possible. Recheck compiled call sites, version guards and the mock build. Complete H2 and H3 before claiming device success.
+
+## Software verification
+
+Use a disposable checkout of the candidate revision. The Unity build rewrites its own sdkconfig and the web build embeds a generated file. Run each block from the repository root in a fresh shell. Use the existing root Python environment. In a disposable clone, set `REPO_VENV` to the absolute path of the original checkout's `.venv` before running the host checks.
+
+- [ ] Run the full Bluetooth host suite and all existing Bluetooth and HFP sanitizer scripts. Confirm the new regressions ran.
+
+```bash
+set -e
+. "${REPO_VENV:-.venv}/bin/activate"
+host=esp_bt_audio_source/test/host_test
+cmake -S "$host" -B "$host/build_host_tests"
+cmake --build "$host/build_host_tests" --parallel "$(nproc)"
+ctest --test-dir "$host/build_host_tests" --output-on-failure
+cd esp_bt_audio_source
+for script in tools/run_bt_*_test.sh tools/run_hfp_*_test.sh
+do
+    bash "$script"
+done
+```
+
+- [ ] Verify the S3 host, sanitizer, gate and web checks. Require npm to be present and confirm the web tests actually ran.
+
+```bash
+set -e
+. "${REPO_VENV:-.venv}/bin/activate"
+node --version
+npm --version
+(cd esp_i2s_source && ./tools/verify_host.sh)
+git diff --exit-code -- esp_i2s_source/web/package-lock.json
+```
+
+- [ ] Build all three images without flashing. Inspect the configuration diff and check the real stack and wrapper symbols in the production map and ELF.
+
+```bash
+. "$HOME/.espressif/tools/activate_idf_v6.1.sh"
+set -e
+(cd esp_bt_audio_source/test/test_bluetooth && idf.py build)
+test -s esp_bt_audio_source/test/test_bluetooth/build/esp_bt_audio_source_test_bluetooth.bin
+(cd esp_bt_audio_source && idf.py reconfigure && idf.py build)
+test -s esp_bt_audio_source/build/esp_bt_audio_source.bin
+git diff --exit-code -- esp_bt_audio_source/sdkconfig
+(cd esp_i2s_source && idf.py build)
+test -s esp_i2s_source/build/esp_i2s_source.bin
+git diff --stat
+```
+
+- [ ] Record commit, tool versions, test counts, failures and CI links for the same revision. Include the real-stack boundary checks, Unity link and clean web job. Reconcile the 11 earlier checklist gaps with the new evidence.
+
+## [Hardware and unresolved observations](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#hardware-and-unresolved-observations)
+
+Obtain explicit confirmation before flashing either board or writing to the WROOM-32 serial port. Record firmware revision, board, peer, codec, time-stamped logs, audio evidence where applicable and limitations. Keep unobserved conditions open.
+
+- [ ] **H1 · Handoff** — On a physical headset, capture suspend request → SCO close → suspend event in that order. Repeat with SCO close after suspension. Count requests and actual starts, and listen for gaps or duplicate starts. Repeat with explicit STOP before and during setup and with two consecutive calls.
+- [ ] **H2 · ACL loss** — Cause an abrupt supervision timeout during streaming. Record the reason and event order. Reconnect the same headset without a prior suspend, verify a fresh sniff-disable call and have a second peer join and leave without disrupting the stream.
+- [ ] **H3 · Reconnect** — With two peers, capture target addresses, timeout settings, takeover, cancellation, five failed ordinary pages, no sixth and a later successful connection. Include an incoming connection racing boot.
+- [ ] **H3 · Roles and authentication** — Compare requested and negotiated roles before and after F12 for incoming, outgoing, concurrent and manual reconnects. Measure call quality and streaming continuity. Investigate any 0x05 authentication failure separately using the event trace.
+- [ ] **H3 · Profileless ACL** — Close the first peer's profiles while its ACL remains. Try CONNECT to a second peer before and after ACL release. If SDP fails, implement and verify a bounded wait or a clear busy response.
+- [ ] **H4 · Playback** — Repeat raw SCAN under playback on the laptop and headset. Capture feed holds, heap minima, gaps and endpoint selection. If starvation recurs, fix it and repeat the same sequence.
+- [ ] **H5 · HFP connection** — Inject service-level connection timeout with no report and with a late report in host tests. Verify bounded recovery and a successful later request. Record device evidence separately if the slow connection recurs.
+- [ ] **H5 · Downlink** — Starve the actual playback ring, then restore valid samples. Compare CVSD and mSBC audio, padding, `STATS_DL5` and health transitions. Confirm an unrelated degradation survives recovery.

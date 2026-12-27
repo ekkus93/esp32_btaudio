@@ -880,3 +880,13 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 ## 2026-12-27T11:38:38Z - Claude Fable 5.2 - Rig cleanup: kawa's headset pairing removed, arisu Bluetooth off
 
 - At the user's go-ahead: removed the LG HBS750 pairing from kawa; powered arisu's Bluetooth adapter off (it was off before the headset codec check). arisu still lists the LG HBS750 as a paired device; not removed. Headset call quality parked until the headset is recharged.
+
+## 2026-12-27T11:56:20Z - GPT-6 - PR 5 duplex fixes checklist audit
+
+- Audited all 41 checked items at 76d25d70 (commit time 2026-12-27T03:38:38-08:00). 30 verified, 5 partial and 6 incorrect. Code and checklist unchanged. Temporary report in /home/phil/pr5-audit.oGV0VB/report.md.
+- Bluetooth 110/110, strict S3 31/31, all 17 sanitizer scripts and all three ESP-IDF 6.1 images passed. Extra host probes exposed reconnect, handoff, health and AFH ordering problems. Web npm ci failed under npm 11.19.1. No live hardware checks.
+
+## 2026-12-27T12:01:38Z - GPT-6 - PR 5 duplex audit follow-up documents
+
+- Added docs/PR5_DUPLEX_AUDIT_FIXES_SPEC.md and docs/PR5_DUPLEX_AUDIT_FIXES_TODO.md for F1–F12, with 51 open tasks and separate hardware follow-ups. The peer-only pause policy remains a proposal.
+- Checked issue coverage, relative links, anchors, whitespace and shell syntax. Original review files and firmware unchanged. No hardware work.
