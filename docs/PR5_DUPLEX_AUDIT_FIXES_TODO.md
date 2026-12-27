@@ -2,7 +2,7 @@
 
 [Fix specification](PR5_DUPLEX_AUDIT_FIXES_SPEC.md) · [Original checklist](PR5_DUPLEX_REVIEW_FIXES_TODO.md) · [PR #5](https://github.com/ekkus93/esp32_btaudio/pull/5) · Audited head `76d25d70`
 
-**Status — Open.** F1–F3, F8 and F11 are fixed in `e460dcc2` (host tests, sanitizers and both device builds; hardware checks below still open). Record the tested revision and evidence before checking an item. The previous audit used temporary probes. Turn the sequences below into permanent tests in [the Bluetooth host suite](../esp_bt_audio_source/test/host_test/). Use deterministic hooks or barriers to control ordering. Avoid sleeps and assertions that only inspect cached state.
+**Status — Open.** F1–F3, F8 and F11 are fixed in `e460dcc2`, F9 in `0a84e6ff`, F6 in `39f59784`, F10 in `ded17bc3` (host tests, sanitizers and device builds; hardware checks below still open). Record the tested revision and evidence before checking an item. The previous audit used temporary probes. Turn the sequences below into permanent tests in [the Bluetooth host suite](../esp_bt_audio_source/test/host_test/). Use deterministic hooks or barriers to control ordering. Avoid sleeps and assertions that only inspect cached state.
 
 Work on F1–F3 and F8 together, then check F11 against the same connection lifecycle. Address F4, F5 and F7 together. F6, F9 and F10 can proceed independently. Establish the F12 hardware baseline before changing role selection.
 
@@ -46,9 +46,11 @@ Evidence, `e460dcc2` (host): `test_f3_*` in `test_bt_reconnect_routing` (4) and 
 
 ## [F6](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f6) — Preserve unrelated health reports · Medium
 
-- [ ] In `test_hfp_downlink_starvation.c`, inject a new DEGRADED reason between the old snapshot and clear. Repeat during raise and with FAULTED and stale sessions.
-- [ ] Put conditional health changes in `bt_duplex_state_core.c`. Validate peer, generation and current owner atomically. Update `bt_hfp_downlink_alert.c` and emit health events outside the lock.
-- [ ] Verify unrelated health text, error and event counts survive recovery and stop. Retain the 19/20 and 132/133 boundaries, zero-valued PCM, mute and both codec byte counts.
+- [x] In `test_hfp_downlink_starvation.c`, inject a new DEGRADED reason between the old snapshot and clear. Repeat during raise and with FAULTED and stale sessions.
+- [x] Put conditional health changes in `bt_duplex_state_core.c`. Validate peer, generation and current owner atomically. Update `bt_hfp_downlink_alert.c` and emit health events outside the lock.
+- [x] Verify unrelated health text, error and event counts survive recovery and stop. Retain the 19/20 and 132/133 boundaries, zero-valued PCM, mute and both codec byte counts.
+
+Evidence, `39f59784` (host): `test_hfp_downlink_starvation` 23/23, 7 new `test_f6_*`; 5 fail on the previous code with the same injection point. The no-transmit-frame-size report in `bt_hfp_downlink.c` had the same look-then-change pattern and uses the new function too; that file is device-only, so it is covered by the build, not by a test.
 
 ## [F7](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f7) — Honor explicit STOP during call setup · Medium
 
@@ -67,15 +69,19 @@ Evidence, `e460dcc2` (host): `test_f8_*` in `test_bt_reconnect_deferred` (4) and
 
 ## [F9](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f9) — Keep the newest AFH map · Medium
 
-- [ ] In `test_bt_afh.c`, defer a 71-channel map during a call. Interrupt its call-end submission with a 79-channel default request and repeat the default request. Compare the last submitted bytes with status.
-- [ ] Serialize submissions in `bt_afh.c` and recheck call state and desired revision. Reconcile after completion and retain failed work for retry.
-- [ ] Cover a second call starting during submission, a newer Wi-Fi report, identical requests and a controller failure. Verify final map, pending state, result and submission count.
+- [x] In `test_bt_afh.c`, defer a 71-channel map during a call. Interrupt its call-end submission with a 79-channel default request and repeat the default request. Compare the last submitted bytes with status.
+- [x] Serialize submissions in `bt_afh.c` and recheck call state and desired revision. Reconcile after completion and retain failed work for retry.
+- [x] Cover a second call starting during submission, a newer Wi-Fi report, identical requests and a controller failure. Verify final map, pending state, result and submission count.
+
+Evidence, `0a84e6ff` (host): `test_bt_afh` 22/22, 7 new `test_f9_*`; 6 fail on the previous code. A refused map is retried at the next request or call end, not on a timer.
 
 ## [F10](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f10) — Repair clean S3 web installation · Medium
 
-- [ ] Reproduce the lock mismatch in a clean `esp_i2s_source/web` checkout with Node 24.22.2 and npm 11.19.1. Record the missing packages and select a supported toolchain.
-- [ ] Document the supported versions, regenerate `package-lock.json` and inspect dependency changes. Review any embedded bundle delta independently.
-- [ ] Add a clean install, web tests and build to `ci-i2s-source.yml` with the selected versions. Verify a fresh run without an install workaround or a skipped web step.
+- [x] Reproduce the lock mismatch in a clean `esp_i2s_source/web` checkout with Node 24.22.2 and npm 11.19.1. Record the missing packages and select a supported toolchain.
+- [x] Document the supported versions, regenerate `package-lock.json` and inspect dependency changes. Review any embedded bundle delta independently.
+- [x] Add a clean install, web tests and build to `ci-i2s-source.yml` with the selected versions. Verify a fresh run without an install workaround or a skipped web step.
+
+Evidence, `ded17bc3`: `npm ci` failed in a clean copy with Node 24.22.2/npm 11.19.1 and Node 26.13.0/npm 11.20.0, missing the three packages named in the specification. Supported release: Node 24 (`web/.nvmrc`). Lockfile: 3 packages added, 26 `@esbuild` 0.28.1 platform entries removed, no version changed. Bundle byte-identical (`4f52abd28d3f2952`). Clean copy with Node 24: install, 22/22 web tests, build. With Node 26, 17 of 22 web tests fail. The CI job `web` was added in the same commit; its first run is recorded under software verification.
 
 ## [F11](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f11) — Roll back a rejected explicit CONNECT · Medium
 

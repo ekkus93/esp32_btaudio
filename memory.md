@@ -900,3 +900,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Old code reproduction of F1 (new test on old sources): stack calls `dsOC`, short page timeout left on.
 - Checks: host 110/110 targets, 36 new cases; changed tests clean under ASan/UBSan/TSan; sanitizer scripts 17/17; production + Unity device builds 0, sdkconfig unchanged. Nothing flashed; none of this is checked on hardware yet.
 - Unity image: new manager functions must be added to `test/test_bluetooth/main/bt_manager_api_mock.c` or the link pulls in the production manager (duplicate symbols).
+
+## 2026-12-27T15:55:25Z - Claude Opus 5.6 - Audit F6, F9, F10 fixed
+
+- F9 `0a84e6ff`: one task at a time hands channel maps to the controller until it has the wanted one. F6 `39f59784`: `bt_duplex_change_health_if()` decides and changes health under the state lock. F10 `ded17bc3`: S3 web lockfile regenerated, Node 24 pinned (`web/.nvmrc`), CI job `web` added.
+- Web tests fail on Node 26 (17 of 22); `verify_host.sh` picks the pinned Node through nvm.
+- Checks: BT host 110/110, sanitizer scripts all passed, production + Unity builds 0, sdkconfig unchanged; S3 `verify_host.sh` rc 0 (31/31 x3, web 22/22). Nothing flashed.
+- `test_platform_shim` failed once in a loaded parallel ctest run, then passed 3/3 alone and in the next full run; cause not looked into.
+- Open: F4, F5, F7 (next, together), F12, software-verification block, hardware H1-H5.
