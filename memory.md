@@ -848,3 +848,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - After the user reattached jumpers (and the WROOM-32 lost USB power once and came back as /dev/ttyUSB1), the S3's AFH report still timed out. Swapping the S3's TX/RX pins in a test build did not help.
 - Temporary pin test (not committed): each board read its own UART RX pin with a pull-down, then a pull-up. S3 GPIO18 read 1 both ways, so the WROOM-32's TX (GPIO17) is connected and driving it. WROOM-32 GPIO16 read 0 with pull-down and 1 with pull-up, so nothing drives it: the wire from S3 GPIO17 is open or on the wrong pin.
 - Both boards reflashed with the committed firmware afterwards. WROOM-32 is on all channels, HFP mode back to its post-flash default.
+
+## 2026-12-27T10:59:28Z - Claude Fable 5.2 - Channel avoidance works end to end; call loss higher overall after rewiring
+
+- After the user redid the jumpers the S3's AFH report reaches the WROOM-32 by itself: with the WROOM-32 set to AFH DEFAULT and the S3 restarted, the WROOM-32 logged `BT_AFH: channel map 0100C003000000F0FF7F (24 channels): result 0x0` and reported SOURCE=WIFI. Full pin table given to the user (GND; S3 15/16/7 to WROOM 18/19/22 music I2S; S3 17 to WROOM 16 and S3 18 from WROOM 17 commands; S3 9/10/11 from WROOM 32/33/27 call mic I2S).
+- The S3 is now on its UART-bridge USB port (1a86 USB_Single_Serial on /dev/ttyACM1), so its console (USB-Serial-JTAG) is not visible; opening the port still resets it. The WROOM-32 is on /dev/ttyUSB0 again.
+- Seen twice: one `line buffer overflow on uart 2` on the WROOM-32 when the S3 restarts. Not investigated.
+- Headset mSBC calls, bad uplink frames, after the rewiring: with the S3-delivered map 7.3%, 7.4%, 8.8%. Alternating within the S3's report interval: all channels 9.3%, 9.8%, 10.6%, 17.3%; map 7.2%, 6.0%. So loss is higher across the board than an hour earlier (all channels 4-6%, map 0.3-1.5%, one 4.5%), and the map now takes off roughly a third rather than most. What changed is not known; boards and headset were handled during rewiring and loss was position-sensitive before.
