@@ -314,6 +314,18 @@ static esp_err_t snapshot_active_manager_peer(
     return ESP_OK;
 }
 
+/* Whom to disconnect. The hands-free link outlives the music connection, so
+ * the peer of the session counts and not the one music is connected to. */
+static esp_err_t snapshot_hfp_peer(char peer_out[BT_HFP_AG_MAC_STR_LEN])
+{
+    bt_duplex_snapshot_t duplex;
+    if (bt_duplex_get_snapshot(&duplex) == ESP_OK && duplex.peer_valid) {
+        util_safe_copy_str(peer_out, BT_HFP_AG_MAC_STR_LEN, duplex.peer_mac);
+        return ESP_OK;
+    }
+    return snapshot_active_manager_peer(peer_out);
+}
+
 static void rollback_profile_state(bt_hfp_operation_type_t type,
                                    uint32_t generation,
                                    const char *peer)
@@ -428,7 +440,9 @@ static esp_err_t begin_operation(bt_hfp_operation_type_t type,
     }
 
     char active_peer[BT_HFP_AG_MAC_STR_LEN] = {0};
-    err = snapshot_active_manager_peer(active_peer);
+    err = type == BT_HFP_OPERATION_CONNECT
+        ? snapshot_active_manager_peer(active_peer)
+        : snapshot_hfp_peer(active_peer);
     if (err != ESP_OK) return err;
 
     esp_bd_addr_t parsed = {0};

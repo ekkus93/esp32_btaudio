@@ -941,3 +941,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Kawa: refused during music, call and right after a call; ran normally with the music stopped. Not covered: music starting while a scan is already running.
 - Host 110/110, sanitizers 17/17, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build.
 - The last scan found the LG HBS750 (00:18:6B:76:D7:1C), so it was switched on and discoverable then.
+
+## 2026-12-27T17:47:32Z - Claude Opus 5.6 - HFP DISCONNECT works after the music is closed
+
+- To move the board to another device while hands-free is up: DISCONNECT, then HFP DISCONNECT, then CONNECT. HFP DISCONNECT used to answer ESP_ERR_INVALID_STATE once A2DP was closed; it now uses the session's peer. Checked with kawa: link gone within 0.3 s.
+- Lowest free heap seen today: 2,576 bytes (once, moment unknown). Watch MIN_FREE in later runs.
+- Headset checks (H1, H2, H4) not started: the LG headset did not answer pages (0x04) after the switch.
+- Host 110/110, 13 HFP sanitizer scripts, device build clean, sdkconfig unchanged. The WROOM32 runs this build.

@@ -243,6 +243,29 @@ void test_hfp_disconnect_uses_active_peer_and_requires_callback_confirmation(voi
     TEST_ASSERT_FALSE(operation.pending);
 }
 
+void test_hfp_disconnect_works_after_music_is_gone(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connect(PEER));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_handle_event(
+        PEER, BT_HFP_AG_CONNECTION_SLC_CONNECTED));
+
+    bt_ctx.connected = false;          /* DISCONNECT closed A2DP only */
+    bt_ctx.connected_mac[0] = '\0';
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_disconnect());
+    TEST_ASSERT_EQUAL_UINT(1, s_disconnect_calls);
+
+    bt_hfp_connection_snapshot_t operation;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_get_snapshot(&operation));
+    TEST_ASSERT_EQUAL(BT_HFP_OPERATION_REQUEST_SENT, operation.state);
+    TEST_ASSERT_TRUE(operation.pending);
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_handle_event(
+        PEER, BT_HFP_AG_CONNECTION_DISCONNECTED));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connection_get_snapshot(&operation));
+    TEST_ASSERT_EQUAL(BT_HFP_OPERATION_CONFIRMED, operation.state);
+    TEST_ASSERT_FALSE(operation.pending);
+}
+
 void test_hfp_wrong_peer_event_is_ignored_and_counted(void)
 {
     TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_connect(PEER));
@@ -464,6 +487,7 @@ int main(void)
     RUN_TEST(test_hfp_timeout_does_not_fabricate_disconnect);
     RUN_TEST(test_hfp_late_same_peer_event_after_new_generation_is_counted);
     RUN_TEST(test_hfp_disconnect_uses_active_peer_and_requires_callback_confirmation);
+    RUN_TEST(test_hfp_disconnect_works_after_music_is_gone);
     RUN_TEST(test_hfp_wrong_peer_event_is_ignored_and_counted);
     RUN_TEST(test_hfp_timed_out_connect_is_closed_by_stack_disconnect);
     RUN_TEST(test_hfp_timed_out_connect_is_closed_by_late_success);
