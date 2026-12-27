@@ -10,6 +10,7 @@
 #include "bt_pairing_store.h"
 #include "bt_scan.h"
 #include "bt_connection.h"
+#include "bt_duplex_policy.h"
 #include "bt_events_gap.h"
 #include "bt_events_a2dp.h"
 #include "bt_events_avrc.h"
@@ -88,6 +89,9 @@ bt_err_t bt_stop_audio(void) {
     bool initialized = bt_ctx.initialized;
     bool was_playing = bt_ctx.audio_playing;
 
+    /* Remembered even when nothing is playing: a call may have stopped the
+     * stream and would start it again. */
+    const bool handled = initialized && bt_manager_hfp_note_user_pause_locked();
     if (initialized && was_playing) {
         bt_ctx.audio_playing = false;
     }
@@ -97,8 +101,8 @@ bt_err_t bt_stop_audio(void) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (!was_playing) {
-        return ESP_OK; // Not playing
+    if (!was_playing || handled) {
+        return ESP_OK; // Not playing, or being stopped by the handoff
     }
 
 #ifdef ESP_PLATFORM
@@ -142,7 +146,9 @@ static void start_not_made(void)
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (initialized && !audio_playing && connected) {
+    const bool handled = initialized && connected &&
+                         bt_manager_hfp_note_user_play_locked();
+    if (initialized && !audio_playing && connected && !handled) {
         bt_ctx.audio_playing = true;
     }
     bt_ctx_unlock();
@@ -157,6 +163,11 @@ static void start_not_made(void)
 
     if (audio_playing) {
         return ESP_OK; // Already playing
+    }
+
+    if (handled) {
+        ESP_LOGI(TAG, "Audio streaming starts when the call allows it");  // NOLINT(bugprone-branch-clone)
+        return ESP_OK;
     }
 
 #ifdef ESP_PLATFORM

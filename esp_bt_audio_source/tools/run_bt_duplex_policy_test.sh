@@ -41,6 +41,7 @@ common_flags=(
     "${project_dir}/components/platform_shim/platform_sync_host.c" \
     "${project_dir}/components/bt_manager/bt_hfp_event_contract.c" \
     "${project_dir}/components/bt_manager/bt_duplex_state_core.c" \
+    "${project_dir}/components/bt_manager/bt_duplex_state_audio.c" \
     "${project_dir}/components/bt_manager/bt_duplex_state_mode.c" \
     "${project_dir}/components/bt_manager/bt_duplex_state_transitions.c" \
     "${project_dir}/components/bt_manager/bt_duplex_policy.c" \

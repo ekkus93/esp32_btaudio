@@ -9,14 +9,24 @@
 #include "bt_hfp_event_contract.h"
 #include "bt_manager_internal.h"
 #include "platform_sync.h"
+#if defined(ESP_PLATFORM) && !defined(UNIT_TEST)
+#include <stdatomic.h>
+#include "bt_app_core.h"
+#include "esp_timer.h"
+#define BT_HANDOFF_REAL_OPS 1
+#else
+#define BT_HANDOFF_REAL_OPS 0
+#endif
 
 /* Playback handoff. Both paths read the one playback ring, so an HFP_FULL call
  * takes it over by suspending A2DP and gives it back by starting A2DP again.
  * A command being submitted, the stack's answer to it and the audio state
  * that finally shows up are three separate events, and SCO can come and go
- * between any two of them. The state below is what we owe the stream; it
- * lasts until that is settled or the A2DP binding ends. Only one command is
- * ever outstanding. */
+ * between any two of them. The state below is what we owe the stream. It
+ * belongs to the A2DP binding, not to the call: a new call on the same
+ * binding (which gets a new session generation) finds it as it was, and a
+ * replaced binding, even to the same peer, starts with nothing. Only one
+ * command of ours is ever outstanding, and it has a deadline. */
 typedef enum {
     /* Nothing asked and nothing owed. A stream that is paused in this state
      * was paused by the user or the peer, and is never started from here.
@@ -35,29 +45,64 @@ typedef enum {
 
 /* Requests per obligation before giving up on it. */
 #define A2DP_HANDOFF_MAX_TRIES 3U
+/* How long a submitted start or suspend may take until the audio state shows
+ * it. The stack itself gives up on an unanswered AVDTP command after 4 s
+ * (BTA_AV_RET_TOUT, one try) and then reports a refusal; the deadline lies
+ * beyond that, so it only decides when nothing was reported at all. The next
+ * try follows at once: worst case 18 s for one obligation. */
+#define A2DP_HANDOFF_DEADLINE_MS 6000U
+/* Pause before trying again when the stack would not even take a request. */
+#define A2DP_HANDOFF_RETRY_MS 500U
+/* The deadline fired but its work could not be queued: try again. */
+#define A2DP_HANDOFF_REQUEUE_MS 200U
 #define POLICY_TAG "BT_HFP_POLICY"
 
 typedef struct {
     bool a2dp_interrupted_during_sco;
     bt_duplex_policy_reason_t interruption_reason;
-    /* Playback handoff between A2DP and an HFP_FULL call (see
-     * handoff_step_locked). */
-    a2dp_handoff_t handoff;
-    /* Suspend requests submitted in this streaming episode. */
-    uint8_t suspend_tries;
-    /* Start requests submitted for the stream we suspended. */
-    uint8_t start_tries;
-    /* The stream was streaming at the previous handoff step. */
-    bool was_streaming;
     bool input_valid;
     bt_duplex_policy_input_t last_input;
     bt_duplex_policy_snapshot_t snapshot;
 } bt_hfp_policy_runtime_t;
 
+/* What belongs to one A2DP binding (see the handoff notes above). */
+typedef struct {
+    /* bt_duplex_snapshot_t.a2dp_binding this state is for. */
+    uint32_t binding;
+    a2dp_handoff_t handoff;
+    /* Suspend requests submitted for the current reason to suspend. */
+    uint8_t suspend_tries;
+    /* Start requests submitted for the stream we suspended. */
+    uint8_t start_tries;
+    /* The stream was streaming at the previous handoff step. */
+    bool was_streaming;
+    /* The call had the playback path at the previous handoff step. */
+    bool call_owns_playback;
+    /* The stack has answered the outstanding request. */
+    bool answered;
+    /* The user stopped playback here (bt_stop_audio). Until the user starts
+     * it again or the binding ends, nothing is started from here. */
+    bool user_paused;
+    /* The user stopped playback while a request of ours was outstanding: if
+     * the stream is running once that is settled, it has to be suspended. */
+    bool pause_owed;
+    /* The armed wakeup (0: none) and when it is due. */
+    uint32_t op_id;
+    uint64_t due_ms;
+} a2dp_stream_state_t;
+
 #define BT_HFP_DOWNLINK_CVSD_RATE_HZ 8000U
 #define BT_HFP_DOWNLINK_MSBC_RATE_HZ 16000U
 
 static bt_hfp_policy_runtime_t s_policy;
+static a2dp_stream_state_t s_stream;
+/* Requests of ours the stack has not answered although we are done with
+ * them. An answer names only the command, so while one of these is open the
+ * next answer to that command is taken as its answer and not as the current
+ * request's; the deadline settles that one. Outlives the binding. */
+static uint8_t s_unanswered_starts;
+static uint8_t s_unanswered_suspends;
+static uint32_t s_last_op_id;
 static esp_err_t (*s_media_request)(bool start) = bt_hfp_downlink_a2dp_media;
 static bool s_reader_running;
 
@@ -81,6 +126,141 @@ bool bt_manager_hfp_policy_reader_running_for_test(void)
 }
 #endif
 
+/* ---- Deadline wakeup: real on the device, replaceable in host tests ---- */
+
+#if BT_HANDOFF_REAL_OPS
+/* Created once and never deleted, like the reconnect timer. */
+static esp_timer_handle_t s_deadline_timer;
+static atomic_uint s_deadline_op;
+
+static bool deadline_timer_start(uint32_t delay_ms);
+
+static void deadline_work(uint16_t event, void *param)
+{
+    (void)event;
+    bt_manager_hfp_media_deadline((uint32_t)(uintptr_t)param);
+}
+
+/* Timer task: must not wait for bt_ctx, so the work goes to the BT task. */
+static void deadline_timer_cb(void *arg)
+{
+    (void)arg;
+    const uint32_t op_id = (uint32_t)atomic_load(&s_deadline_op);
+    if (op_id == 0U) return;
+    if (!bt_app_work_post_token(deadline_work, 0, (uintptr_t)op_id)) {
+        (void)deadline_timer_start(A2DP_HANDOFF_REQUEUE_MS);
+    }
+}
+
+static bool deadline_timer_start(uint32_t delay_ms)
+{
+    if (s_deadline_timer == NULL) {
+        const esp_timer_create_args_t args = {
+            .callback = deadline_timer_cb,
+            .name = "bt_handoff",
+        };
+        if (esp_timer_create(&args, &s_deadline_timer) != ESP_OK) {
+            s_deadline_timer = NULL;
+            return false;
+        }
+    }
+    /* Twice: the callback may re-arm between our stop and start. */
+    for (int i = 0; i < 2; i++) {
+        (void)esp_timer_stop(s_deadline_timer);
+        if (esp_timer_start_once(s_deadline_timer,
+                                 (uint64_t)delay_ms * 1000ULL) == ESP_OK) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static uint64_t real_now_ms(void)
+{
+    return (uint64_t)esp_timer_get_time() / 1000ULL;
+}
+
+static bool real_arm(uint32_t op_id, uint32_t delay_ms)
+{
+    atomic_store(&s_deadline_op, op_id);
+    return deadline_timer_start(delay_ms);
+}
+
+static void real_disarm(void)
+{
+    atomic_store(&s_deadline_op, 0U);
+    if (s_deadline_timer != NULL) (void)esp_timer_stop(s_deadline_timer);
+}
+#else
+static uint64_t real_now_ms(void) { return 0U; }
+static bool real_arm(uint32_t op_id, uint32_t delay_ms)
+{
+    (void)op_id;
+    (void)delay_ms;
+    return true;
+}
+static void real_disarm(void) {}
+#endif
+
+static const bt_handoff_clock_t s_real_clock = {
+    .now_ms = real_now_ms,
+    .arm = real_arm,
+    .disarm = real_disarm,
+};
+static const bt_handoff_clock_t *s_clock = &s_real_clock;
+
+#ifdef UNIT_TEST
+void bt_manager_hfp_policy_set_clock_for_test(const bt_handoff_clock_t *clock)
+{
+    s_clock = clock != NULL ? clock : &s_real_clock;
+}
+#endif
+
+static void handoff_arm(uint32_t delay_ms)
+{
+    if (++s_last_op_id == 0U) s_last_op_id = 1U;
+    s_stream.op_id = s_last_op_id;
+    s_stream.due_ms = s_clock->now_ms() + delay_ms;
+    if (!s_clock->arm(s_stream.op_id, delay_ms)) {
+        /* The due time is still checked on every evaluation. */
+        ESP_LOGE(POLICY_TAG, "A2DP handoff: deadline timer not started");
+    }
+}
+
+static void handoff_disarm(void)
+{
+    if (s_stream.op_id == 0U) return;
+    s_stream.op_id = 0U;
+    s_clock->disarm();
+}
+
+static bool handoff_pending(void)
+{
+    return s_stream.handoff == A2DP_HANDOFF_SUSPEND_SENT ||
+           s_stream.handoff == A2DP_HANDOFF_START_SENT;
+}
+
+/* The outstanding request is over, whatever became of it. */
+static void handoff_request_done(a2dp_handoff_t next)
+{
+    if (handoff_pending() && !s_stream.answered) {
+        uint8_t *open = s_stream.handoff == A2DP_HANDOFF_START_SENT
+            ? &s_unanswered_starts : &s_unanswered_suspends;
+        if (*open != UINT8_MAX) (*open)++;
+    }
+    handoff_disarm();
+    s_stream.answered = false;
+    s_stream.handoff = next;
+}
+
+/* The binding ended or was replaced: so did everything owed to its stream. */
+static void stream_reset(uint32_t binding)
+{
+    handoff_request_done(A2DP_HANDOFF_IDLE);
+    memset(&s_stream, 0, sizeof(s_stream));
+    s_stream.binding = binding;
+}
+
 static void handoff_note_failure(const char *what)
 {
     if (s_policy.snapshot.a2dp_handoff_failures_lifetime != UINT64_MAX) {
@@ -89,37 +269,56 @@ static void handoff_note_failure(const char *what)
     ESP_LOGW(POLICY_TAG, "A2DP handoff: %s", what);
 }
 
-/* A start for the stream we suspended did not go through. Try again on a
- * later evaluation, up to the limit; after that the stream stays paused and
- * nothing more is owed. */
+/* A start for the stream we suspended did not go through. It is tried again
+ * up to the limit; after that the stream stays paused and nothing more is
+ * owed. */
 static void handoff_start_failed(const char *what)
 {
     handoff_note_failure(what);
-    if (s_policy.start_tries >= A2DP_HANDOFF_MAX_TRIES) {
-        s_policy.handoff = A2DP_HANDOFF_IDLE;
+    if (s_stream.user_paused) {
+        handoff_request_done(A2DP_HANDOFF_IDLE);
+    } else if (s_stream.start_tries >= A2DP_HANDOFF_MAX_TRIES) {
+        handoff_request_done(A2DP_HANDOFF_IDLE);
         ESP_LOGW(POLICY_TAG, "A2DP handoff: giving up, playback stays paused");
     } else {
-        s_policy.handoff = A2DP_HANDOFF_SUSPENDED;
+        handoff_request_done(A2DP_HANDOFF_SUSPENDED);
     }
+}
+
+/* Submit a request and start its deadline, or arrange for another try. */
+static void handoff_submit(bool start)
+{
+    uint8_t *tries = start ? &s_stream.start_tries : &s_stream.suspend_tries;
+    (*tries)++;
+    if (s_media_request(start) == ESP_OK) {
+        s_stream.answered = false;
+        s_stream.handoff = start ? A2DP_HANDOFF_START_SENT
+                                 : A2DP_HANDOFF_SUSPEND_SENT;
+        handoff_arm(A2DP_HANDOFF_DEADLINE_MS);
+        return;
+    }
+    if (start) {
+        handoff_start_failed("start request was not accepted");
+    } else {
+        handoff_note_failure("suspend request was not accepted");
+    }
+    if (*tries < A2DP_HANDOFF_MAX_TRIES) handoff_arm(A2DP_HANDOFF_RETRY_MS);
 }
 
 /* Advance the handoff from what is observed now, submitting at most one
  * command. Returns whether the HFP side may read the playback ring. Runs on
- * every evaluation, including ones whose input has not changed, so a failed
- * request is retried on the next event and never waits for a state change
- * that will not come. */
+ * every evaluation, including ones whose input has not changed, and on the
+ * deadline wakeup, so no request waits for an event that will not come. */
 static bool handoff_step_locked(const bt_duplex_policy_input_t *input,
                                 const bt_duplex_policy_result_t *result,
-                                bool sco_connecting)
+                                bool sco_connecting,
+                                uint32_t binding)
 {
     if (!input->a2dp_connected) {
-        /* The binding is gone; so is anything owed to its stream. */
-        s_policy.handoff = A2DP_HANDOFF_IDLE;
-        s_policy.suspend_tries = 0U;
-        s_policy.start_tries = 0U;
-        s_policy.was_streaming = false;
+        stream_reset(0U);
         return result->run_hfp_downlink;
     }
+    if (s_stream.binding != binding) stream_reset(binding);
 
     /* The call has the playback path from the moment its audio starts to
      * connect: a start sent while SCO is still coming up would only be
@@ -127,53 +326,123 @@ static bool handoff_step_locked(const bt_duplex_policy_input_t *input,
     const bool call_owns_playback =
         result->request_hfp_downlink &&
         (input->sco_connected || sco_connecting);
-    const bool stopped_now = s_policy.was_streaming && !input->a2dp_streaming;
-    s_policy.was_streaming = input->a2dp_streaming;
-    if (!input->a2dp_streaming) s_policy.suspend_tries = 0U;
+    s_stream.call_owns_playback = call_owns_playback;
+    const bool stopped_now = s_stream.was_streaming && !input->a2dp_streaming;
+    s_stream.was_streaming = input->a2dp_streaming;
+    if (stopped_now) s_stream.pause_owed = false;
 
-    /* Settle what the observed state completes. */
-    if (s_policy.handoff == A2DP_HANDOFF_SUSPEND_SENT &&
+    /* Settle what the observed state completes. This comes before the
+     * deadline: a request whose effect has shown up is not late. */
+    if (s_stream.handoff == A2DP_HANDOFF_SUSPEND_SENT &&
         !input->a2dp_streaming) {
-        s_policy.handoff = A2DP_HANDOFF_SUSPENDED;
-        s_policy.start_tries = 0U;
-    } else if ((s_policy.handoff == A2DP_HANDOFF_START_SENT ||
-                s_policy.handoff == A2DP_HANDOFF_SUSPENDED) &&
+        handoff_request_done(s_stream.user_paused ? A2DP_HANDOFF_IDLE
+                                                  : A2DP_HANDOFF_SUSPENDED);
+        s_stream.start_tries = 0U;
+    } else if ((s_stream.handoff == A2DP_HANDOFF_START_SENT ||
+                s_stream.handoff == A2DP_HANDOFF_SUSPENDED) &&
                input->a2dp_streaming) {
         /* Started again, by us or by the peer: nothing is owed any more. */
-        s_policy.handoff = A2DP_HANDOFF_IDLE;
-    } else if (s_policy.handoff == A2DP_HANDOFF_IDLE && stopped_now &&
+        handoff_request_done(A2DP_HANDOFF_IDLE);
+    } else if (s_stream.handoff == A2DP_HANDOFF_IDLE && stopped_now &&
+               !s_stream.user_paused &&
                input->requested == BT_DUPLEX_MODE_HFP_FULL_DUPLEX &&
                result->request_hfp_downlink && sco_connecting) {
         /* The peer stopped the stream for the call before we asked. Only
          * during call setup: once SCO is up our own suspend is on its way,
-         * and a stop with none outstanding is somebody's pause. */
-        s_policy.handoff = A2DP_HANDOFF_SUSPENDED;
-        s_policy.start_tries = 0U;
+         * and a stop with none outstanding is somebody's pause. A pause the
+         * wearer happens to make on the headset in this short time looks
+         * the same and is undone after the call; the events do not tell
+         * them apart. A pause made on this side is known and respected. */
+        handoff_request_done(A2DP_HANDOFF_SUSPENDED);
+        s_stream.start_tries = 0U;
         ESP_LOGI(POLICY_TAG,
                  "A2DP handoff: stream stopped by the peer for the call");
     }
 
-    if (s_policy.handoff == A2DP_HANDOFF_SUSPENDED && !call_owns_playback) {
-        s_policy.start_tries++;
-        if (s_media_request(true) == ESP_OK) {
-            s_policy.handoff = A2DP_HANDOFF_START_SENT;
+    if (handoff_pending() && s_clock->now_ms() >= s_stream.due_ms) {
+        if (s_stream.handoff == A2DP_HANDOFF_START_SENT) {
+            handoff_start_failed("start did not take effect in time");
         } else {
-            handoff_start_failed("start request was not accepted");
+            handoff_note_failure("suspend did not take effect in time");
+            handoff_request_done(A2DP_HANDOFF_IDLE);
         }
-    } else if (s_policy.handoff == A2DP_HANDOFF_IDLE &&
-               result->request_a2dp_suspend &&
-               s_policy.suspend_tries < A2DP_HANDOFF_MAX_TRIES) {
-        s_policy.suspend_tries++;
-        if (s_media_request(false) == ESP_OK) {
-            s_policy.handoff = A2DP_HANDOFF_SUSPEND_SENT;
+    }
+
+    const bool want_suspend = result->request_a2dp_suspend ||
+        (s_stream.pause_owed && input->a2dp_streaming);
+    if (!want_suspend && s_stream.handoff == A2DP_HANDOFF_IDLE) {
+        /* The reason to suspend is gone; the next one gets its own tries. */
+        s_stream.suspend_tries = 0U;
+        handoff_disarm();
+    }
+
+    if (s_stream.handoff == A2DP_HANDOFF_SUSPENDED && !call_owns_playback) {
+        /* A2DP is about to read the ring: the call lets go of it first. */
+        if (s_reader_running) set_reader_locked(false, 0U, 0U);
+        handoff_submit(true);
+    } else if (s_stream.handoff == A2DP_HANDOFF_IDLE && want_suspend) {
+        if (s_stream.suspend_tries < A2DP_HANDOFF_MAX_TRIES) {
+            handoff_submit(false);
         } else {
-            handoff_note_failure("suspend request was not accepted");
+            s_stream.pause_owed = false;
         }
     }
 
     /* While a start is on its way A2DP is about to read the ring again. */
     return result->run_hfp_downlink &&
-           s_policy.handoff != A2DP_HANDOFF_START_SENT;
+           s_stream.handoff != A2DP_HANDOFF_START_SENT;
+}
+
+bool bt_manager_hfp_note_user_pause_locked(void)
+{
+    s_stream.user_paused = true;
+    if (s_stream.handoff == A2DP_HANDOFF_SUSPENDED) {
+        /* Already stopped for the call; now it stays that way. */
+        handoff_request_done(A2DP_HANDOFF_IDLE);
+        handoff_disarm();
+        return true;
+    }
+    if (handoff_pending()) {
+        /* A suspend is already on its way, or a start that has to be undone
+         * once it has happened. No second command on top of it. */
+        s_stream.pause_owed = true;
+        return true;
+    }
+    return false;
+}
+
+bool bt_manager_hfp_note_user_play_locked(void)
+{
+    s_stream.user_paused = false;
+    s_stream.pause_owed = false;
+    if (s_stream.handoff != A2DP_HANDOFF_IDLE) {
+        /* Started by the handoff: as soon as the outstanding request is
+         * settled and no call has the playback path. */
+        return true;
+    }
+    if (s_stream.call_owns_playback && !s_stream.was_streaming) {
+        /* The call is playing. The stream gets its start when it ends. */
+        s_stream.handoff = A2DP_HANDOFF_SUSPENDED;
+        s_stream.start_tries = 0U;
+        return true;
+    }
+    return false;
+}
+
+void bt_manager_hfp_media_deadline(uint32_t op_id)
+{
+    if (op_id == 0U || bt_ctx_lock(PLATFORM_WAIT_FOREVER) != ESP_OK) return;
+    if (bt_ctx.initialized && op_id == s_stream.op_id) {
+        const uint64_t now = s_clock->now_ms();
+        if (now < s_stream.due_ms) {
+            /* An expiry of an earlier request picked up this one's id. */
+            (void)s_clock->arm(op_id, (uint32_t)(s_stream.due_ms - now));
+        } else {
+            s_stream.op_id = 0U;  /* delivered: a second one does nothing */
+            (void)bt_manager_hfp_policy_refresh_locked();
+        }
+    }
+    bt_ctx_unlock();
 }
 
 static bool valid_peer(const bt_duplex_snapshot_t *duplex,
@@ -246,6 +515,9 @@ static void record_delivery_failure(const bt_duplex_snapshot_t *duplex,
 void bt_manager_hfp_policy_runtime_reset(void)
 {
     set_reader_locked(false, 0U, 0U);
+    stream_reset(0U);
+    s_unanswered_starts = 0U;
+    s_unanswered_suspends = 0U;
     memset(&s_policy, 0, sizeof(s_policy));
     s_policy.interruption_reason = BT_DUPLEX_POLICY_REASON_REQUESTED_MODE;
     s_policy.snapshot.reason = BT_DUPLEX_POLICY_REASON_REQUESTED_MODE;
@@ -274,7 +546,8 @@ static void begin_generation_locked(uint32_t generation)
     const uint64_t handoff_failures =
         s_policy.snapshot.a2dp_handoff_failures_lifetime;
 
-    /* Also drops any handoff owed to the previous session's stream. */
+    /* Every call gets a new generation, so this is per-call state only. What
+     * is owed to the A2DP stream is in s_stream and follows the binding. */
     memset(&s_policy, 0, sizeof(s_policy));
     s_policy.snapshot.a2dp_handoff_failures_lifetime = handoff_failures;
     s_policy.interruption_reason = BT_DUPLEX_POLICY_REASON_REQUESTED_MODE;
@@ -293,10 +566,7 @@ static esp_err_t refresh_from_duplex_locked(bt_duplex_snapshot_t *duplex)
         /* No session: nothing may keep sending on its behalf, and nothing is
          * owed to a stream that no longer has one. */
         set_reader_locked(false, 0U, 0U);
-        s_policy.handoff = A2DP_HANDOFF_IDLE;
-        s_policy.was_streaming = false;
-        s_policy.suspend_tries = 0U;
-        s_policy.start_tries = 0U;
+        stream_reset(0U);
         return ESP_ERR_NOT_FOUND;
     }
 
@@ -334,7 +604,8 @@ static esp_err_t refresh_from_duplex_locked(bt_duplex_snapshot_t *duplex)
      * answers, which change no input. */
     const bool run_reader = handoff_step_locked(
         &input, &result,
-        duplex->hfp_audio_state == BT_HFP_AUDIO_CONNECTING);
+        duplex->hfp_audio_state == BT_HFP_AUDIO_CONNECTING,
+        duplex->a2dp_binding);
     set_reader_locked(
         run_reader, duplex->session_generation,
         duplex->hfp_audio_state == BT_HFP_AUDIO_CONNECTED_MSBC
@@ -428,14 +699,22 @@ esp_err_t bt_manager_hfp_handle_a2dp_media_ack(bt_a2dp_media_cmd_t cmd,
     /* Only a refusal of the one outstanding request changes anything. An
      * accepted command is finished by the audio state it produces, and an
      * answer to a command somebody else sent is not ours to act on. */
-    if (!accepted) {
-        if (cmd == BT_A2DP_MEDIA_CMD_SUSPEND &&
-            s_policy.handoff == A2DP_HANDOFF_SUSPEND_SENT) {
-            s_policy.handoff = A2DP_HANDOFF_IDLE;
-            handoff_note_failure("suspend was refused by the stack");
-        } else if (cmd == BT_A2DP_MEDIA_CMD_START &&
-                   s_policy.handoff == A2DP_HANDOFF_START_SENT) {
-            handoff_start_failed("start was refused by the stack");
+    const bool is_start = cmd == BT_A2DP_MEDIA_CMD_START;
+    if (is_start || cmd == BT_A2DP_MEDIA_CMD_SUSPEND) {
+        uint8_t *open = is_start ? &s_unanswered_starts
+                                 : &s_unanswered_suspends;
+        const bool ours = s_stream.handoff ==
+            (is_start ? A2DP_HANDOFF_START_SENT : A2DP_HANDOFF_SUSPEND_SENT);
+        if (*open > 0U) {
+            (*open)--;
+        } else if (ours) {
+            s_stream.answered = true;
+            if (!accepted && is_start) {
+                handoff_start_failed("start was refused by the stack");
+            } else if (!accepted) {
+                handoff_note_failure("suspend was refused by the stack");
+                handoff_request_done(A2DP_HANDOFF_IDLE);
+            }
         }
     }
     err = bt_manager_hfp_policy_refresh_locked();

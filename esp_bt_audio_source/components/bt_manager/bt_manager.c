@@ -13,6 +13,7 @@
 #include "bt_pairing_store.h"
 #include "bt_scan.h"
 #include "bt_connection.h"
+#include "bt_duplex_policy.h"
 #include "bt_events_gap.h"
 #include "bt_events_a2dp.h"
 #include "bt_events_avrc.h"
@@ -541,6 +542,11 @@ fail:
 
     if (callbacks_stopped) {
         bt_app_task_shut_down();
+        /* Ends the playback handoff's deadline wakeup with it. */
+        if (bt_ctx_lock(PLATFORM_WAIT_FOREVER) == ESP_OK) {
+            bt_manager_hfp_policy_runtime_reset();
+            bt_ctx_unlock();
+        }
         bt_hfp_ag_force_cleanup_after_stack_shutdown();
         bt_duplex_state_deinit();
         ESP_LOGI(TAG, "Bluetooth manager deinitialized");

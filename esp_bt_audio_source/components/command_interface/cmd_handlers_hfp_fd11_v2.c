@@ -99,14 +99,18 @@ static bool send_policy_status(const bt_hfp_manager_status_t *status)
     if (!format_checked(
             data, sizeof(data),
             "STATE=%s,REASON=%s,REQUESTED=%s,EFFECTIVE=%s,"
-            "DOWNLINK_OWNER=%s,HFP_DOWNLINK_REQUESTED=%u,GEN=%" PRIu32,
+            "DOWNLINK_OWNER=%s,HFP_DOWNLINK_REQUESTED=%u,GEN=%" PRIu32
+            ",HANDOFF_FAILURES=%" PRIu32,
             available ? wire_policy_state(policy->state) : "UNAVAILABLE",
             available ? wire_policy_reason(policy->reason) : "NONE",
             available ? wire_mode(policy->requested) : "NONE",
             available ? wire_mode(policy->effective) : "NONE",
             available ? wire_downlink_owner(policy->downlink_owner) : "NONE",
             available && policy->request_hfp_downlink ? 1U : 0U,
-            available ? policy->generation : 0U)) {
+            available ? policy->generation : 0U,
+            policy->a2dp_handoff_failures_lifetime > UINT32_MAX
+                ? UINT32_MAX
+                : (uint32_t)policy->a2dp_handoff_failures_lifetime)) {
         (void)cmd_send_response(CMD_STATUS_ERR, "HFP",
                                 "STATUS_POLICY_LINE_TOO_LONG", NULL);
         return false;

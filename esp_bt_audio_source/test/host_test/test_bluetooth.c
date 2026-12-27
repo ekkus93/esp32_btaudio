@@ -60,6 +60,8 @@ void tearDown(void) {
     TEST_ASSERT_EQUAL(ESP_OK, bt_manager_deinit());
 }
 
+void test_bt_stop_and_start_reach_the_playback_handoff(void);
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -68,6 +70,7 @@ int main(void) {
     RUN_TEST(test_bt_connect_disconnect);
     RUN_TEST(test_bt_connect_by_name);
     RUN_TEST(test_bt_audio_operations);
+    RUN_TEST(test_bt_stop_and_start_reach_the_playback_handoff);
     RUN_TEST(test_bt_scan_hook_counts);
     RUN_TEST(test_bt_scan_requires_init);
     RUN_TEST(test_bt_pairing);

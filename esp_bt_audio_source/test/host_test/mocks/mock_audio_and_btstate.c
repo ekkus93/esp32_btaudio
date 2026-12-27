@@ -157,6 +157,31 @@ __attribute__((weak)) esp_err_t bt_manager_hfp_handle_a2dp_media_ack(
     return ESP_OK;
 }
 
+/* Targets without the real playback handoff: it never takes a request over
+ * unless the test says so. */
+static unsigned s_user_pauses;
+static unsigned s_user_plays;
+static bool s_handoff_takes_requests;
+
+void bt_manager_test_set_handoff_takes_requests(bool takes) {
+    s_handoff_takes_requests = takes;
+    s_user_pauses = 0U;
+    s_user_plays = 0U;
+}
+
+unsigned bt_manager_test_get_user_pauses(void) { return s_user_pauses; }
+unsigned bt_manager_test_get_user_plays(void) { return s_user_plays; }
+
+__attribute__((weak)) bool bt_manager_hfp_note_user_pause_locked(void) {
+    s_user_pauses++;
+    return s_handoff_takes_requests;
+}
+
+__attribute__((weak)) bool bt_manager_hfp_note_user_play_locked(void) {
+    s_user_plays++;
+    return s_handoff_takes_requests;
+}
+
 uint32_t bt_manager_test_get_last_hfp_profile_generation(void) {
     return s_last_hfp_profile_generation;
 }

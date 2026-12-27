@@ -9,6 +9,7 @@
 #include "bt_hfp_event_command_stub.h"
 
 #define PEER "11:22:33:44:55:66"
+#define OTHER_PEER "AA:BB:CC:DD:EE:01"
 
 static bool s_state_initialized;
 
@@ -21,10 +22,15 @@ static struct {
     esp_err_t suspend_result;
     char order[32];
     size_t order_len;
+    /* A start went out while the HFP reader still had the ring. */
+    bool started_under_reader;
 } s_media;
 
 static esp_err_t media_spy(bool start)
 {
+    if (start && bt_manager_hfp_policy_reader_running_for_test()) {
+        s_media.started_under_reader = true;
+    }
     if (start) s_media.starts++; else s_media.suspends++;
     if (s_media.order_len + 1U < sizeof(s_media.order)) {
         s_media.order[s_media.order_len++] = start ? 'S' : 'P';
@@ -33,8 +39,52 @@ static esp_err_t media_spy(bool start)
     return start ? s_media.start_result : s_media.suspend_result;
 }
 
+/* Fake time for the handoff deadline. Nothing here waits: advance() moves
+ * the clock and delivers the wakeups that come due on the way. */
+static struct {
+    uint64_t now;
+    uint32_t op_id;
+    uint64_t due;
+    unsigned arms;
+    bool refuse;
+} s_time;
+
+static uint64_t fake_now(void) { return s_time.now; }
+
+static bool fake_arm(uint32_t op_id, uint32_t delay_ms)
+{
+    s_time.arms++;
+    if (s_time.refuse) return false;
+    s_time.op_id = op_id;
+    s_time.due = s_time.now + delay_ms;
+    return true;
+}
+
+static void fake_disarm(void) { s_time.op_id = 0U; }
+
+static const bt_handoff_clock_t s_fake_clock = {
+    fake_now, fake_arm, fake_disarm,
+};
+
+static void advance(uint64_t ms)
+{
+    const uint64_t end = s_time.now + ms;
+    while (s_time.op_id != 0U && s_time.due <= end) {
+        const uint32_t op_id = s_time.op_id;
+        s_time.now = s_time.due;
+        s_time.op_id = 0U;
+        bt_manager_hfp_media_deadline(op_id);
+    }
+    s_time.now = end;
+}
+
 void setUp(void)
 {
+    bt_manager_hfp_policy_set_clock_for_test(NULL);
+    bt_manager_hfp_policy_runtime_reset();
+    memset(&s_time, 0, sizeof(s_time));
+    s_time.now = 1000U;
+    bt_manager_hfp_policy_set_clock_for_test(&s_fake_clock);
     memset(&s_media, 0, sizeof(s_media));
     bt_manager_hfp_policy_set_media_request_for_test(media_spy);
     bt_hfp_event_command_stub_reset();
@@ -50,6 +100,7 @@ void tearDown(void)
         bt_duplex_state_deinit();
         s_state_initialized = false;
     }
+    TEST_ASSERT_FALSE(s_media.started_under_reader);
 }
 
 static bt_duplex_policy_input_t ready_input(bt_duplex_mode_t mode)
@@ -863,6 +914,467 @@ void test_handoff_never_runs_two_readers_across_back_to_back_calls(void)
     TEST_ASSERT_FALSE(reader_running());
 }
 
+/* ---- Audit F4: no request waits for ever ---- */
+
+#define DEADLINE 6000U
+
+/* Streaming headset, call over, stream suspended by us: the start is out. */
+static uint32_t restart_requested(void)
+{
+    uint32_t generation = call_on_streaming_headset();
+    media_ack(BT_A2DP_MEDIA_CMD_SUSPEND, true);
+    a2dp_audio(generation, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    disconnect_sco(generation);
+    TEST_ASSERT_EQUAL_STRING("PS", s_media.order);
+    return generation;
+}
+
+void test_f4_start_acknowledged_but_never_started(void)
+{
+    uint32_t generation = restart_requested();
+    media_ack(BT_A2DP_MEDIA_CMD_START, true);
+
+    advance(DEADLINE - 1U);
+    TEST_ASSERT_EQUAL_STRING("PS", s_media.order);
+    TEST_ASSERT_EQUAL_UINT64(0U, handoff_failures());
+    advance(1U);
+    TEST_ASSERT_EQUAL_STRING("PSS", s_media.order);
+    TEST_ASSERT_EQUAL_UINT64(1U, handoff_failures());
+
+    advance(DEADLINE);
+    TEST_ASSERT_EQUAL_UINT(3U, s_media.starts);
+    advance(DEADLINE);
+    TEST_ASSERT_EQUAL_UINT64(3U, handoff_failures());
+
+    /* Given up: nothing armed, nothing sent any more. */
+    TEST_ASSERT_EQUAL_UINT32(0U, s_time.op_id);
+    advance(100U * DEADLINE);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_policy_refresh());
+    TEST_ASSERT_EQUAL_STRING("PSSS", s_media.order);
+
+    /* A later play request is the caller's own again, and a late start is
+     * simply a running stream. */
+    TEST_ASSERT_FALSE(bt_manager_hfp_note_user_play_locked());
+    a2dp_audio(generation, BT_A2DP_AUDIO_STARTED);
+    TEST_ASSERT_EQUAL_STRING("PSSS", s_media.order);
+
+    /* The next call has its own three tries. */
+    connect_sco(generation);
+    TEST_ASSERT_EQUAL_STRING("PSSSP", s_media.order);
+    a2dp_audio(generation, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    TEST_ASSERT_TRUE(reader_running());
+    disconnect_sco(generation);
+    TEST_ASSERT_EQUAL_STRING("PSSSPS", s_media.order);
+}
+
+void test_f4_suspend_acknowledged_but_never_suspended(void)
+{
+    uint32_t generation = call_on_streaming_headset();
+    media_ack(BT_A2DP_MEDIA_CMD_SUSPEND, true);
+
+    advance(DEADLINE - 1U);
+    TEST_ASSERT_EQUAL_UINT(1U, s_media.suspends);
+    advance(1U);
+    TEST_ASSERT_EQUAL_UINT(2U, s_media.suspends);
+    advance(DEADLINE);
+    advance(DEADLINE);
+    advance(100U * DEADLINE);
+    TEST_ASSERT_EQUAL_STRING("PPP", s_media.order);
+    TEST_ASSERT_EQUAL_UINT64(3U, handoff_failures());
+    TEST_ASSERT_FALSE(reader_running());   /* A2DP still has the ring */
+    TEST_ASSERT_EQUAL_UINT32(0U, s_time.op_id);
+
+    /* The next call tries again. */
+    disconnect_sco(generation);
+    connect_sco(generation);
+    TEST_ASSERT_EQUAL_UINT(4U, s_media.suspends);
+}
+
+void test_f4_missing_answers_are_bounded_too(void)
+{
+    (void)restart_requested();
+    advance(10U * DEADLINE);     /* neither answer nor state */
+    TEST_ASSERT_EQUAL_UINT(3U, s_media.starts);
+    TEST_ASSERT_EQUAL_UINT64(3U, handoff_failures());
+}
+
+void test_f4_requests_not_taken_are_retried_without_any_event(void)
+{
+    uint32_t generation = call_on_streaming_headset();
+    a2dp_audio(generation, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    s_media.start_result = ESP_FAIL;
+    disconnect_sco(generation);
+    TEST_ASSERT_EQUAL_UINT(1U, s_media.starts);
+    advance(10U * DEADLINE);
+    TEST_ASSERT_EQUAL_UINT(3U, s_media.starts);
+    TEST_ASSERT_EQUAL_UINT64(3U, handoff_failures());
+
+    TEST_ASSERT_EQUAL_UINT32(0U, s_time.op_id);
+}
+
+void test_f4_suspends_not_taken_are_retried_without_any_event(void)
+{
+    s_media.suspend_result = ESP_FAIL;
+    uint32_t generation;
+    prepare_active(BT_DUPLEX_MODE_HFP_FULL_DUPLEX, &generation);
+    TEST_ASSERT_EQUAL_UINT(1U, s_media.suspends);
+    advance(10U * DEADLINE);
+    TEST_ASSERT_EQUAL_UINT(3U, s_media.suspends);
+    TEST_ASSERT_EQUAL_UINT64(3U, handoff_failures());
+}
+
+void test_f4_state_before_the_answer_completes_the_request(void)
+{
+    uint32_t generation = restart_requested();
+    a2dp_audio(generation, BT_A2DP_AUDIO_STARTED);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_time.op_id);
+    media_ack(BT_A2DP_MEDIA_CMD_START, true);
+    media_ack(BT_A2DP_MEDIA_CMD_START, true);
+    advance(10U * DEADLINE);
+    TEST_ASSERT_EQUAL_STRING("PS", s_media.order);
+    TEST_ASSERT_EQUAL_UINT64(0U, handoff_failures());
+}
+
+/* The state is there but its event has not been evaluated when the deadline
+ * comes: that is success, not a reason to start again. */
+void test_f4_state_known_at_the_deadline_wins(void)
+{
+    uint32_t generation = restart_requested();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_a2dp_audio_state(
+        generation, PEER, BT_A2DP_AUDIO_STARTED));
+    advance(DEADLINE);
+    TEST_ASSERT_EQUAL_STRING("PS", s_media.order);
+    TEST_ASSERT_EQUAL_UINT64(0U, handoff_failures());
+}
+
+/* The answer to a request that has timed out arrives while the next one is
+ * outstanding. It cannot be told apart, so it must not fail the new one. */
+void test_f4_late_refusal_does_not_hit_the_next_request(void)
+{
+    uint32_t generation = restart_requested();
+    advance(DEADLINE);
+    TEST_ASSERT_EQUAL_UINT(2U, s_media.starts);
+    media_ack(BT_A2DP_MEDIA_CMD_START, false);
+    TEST_ASSERT_EQUAL_UINT(2U, s_media.starts);
+    TEST_ASSERT_EQUAL_UINT64(1U, handoff_failures());
+    a2dp_audio(generation, BT_A2DP_AUDIO_STARTED);
+    TEST_ASSERT_EQUAL_UINT(2U, s_media.starts);
+}
+
+void test_f4_stale_wakeup_does_nothing(void)
+{
+    uint32_t generation = restart_requested();
+    const uint32_t old = s_time.op_id;
+    TEST_ASSERT_NOT_EQUAL(0U, old);
+    a2dp_audio(generation, BT_A2DP_AUDIO_STARTED);
+    s_time.now += 2U * DEADLINE;
+    bt_manager_hfp_media_deadline(old);
+    bt_manager_hfp_media_deadline(0U);
+    TEST_ASSERT_EQUAL_STRING("PS", s_media.order);
+
+    /* The same during the next request, and one that comes too early. */
+    connect_sco(generation);
+    TEST_ASSERT_EQUAL_STRING("PSP", s_media.order);
+    bt_manager_hfp_media_deadline(old);
+    const uint32_t current = s_time.op_id;
+    bt_manager_hfp_media_deadline(current);
+    TEST_ASSERT_EQUAL_STRING("PSP", s_media.order);
+    TEST_ASSERT_EQUAL_UINT64(0U, handoff_failures());
+    TEST_ASSERT_EQUAL_UINT32(current, s_time.op_id);   /* still armed */
+    advance(DEADLINE);
+    TEST_ASSERT_EQUAL_STRING("PSPP", s_media.order);
+}
+
+void test_f4_binding_replaced_before_the_deadline(void)
+{
+    uint32_t generation = restart_requested();
+    const uint32_t old = s_time.op_id;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_handle_a2dp_profile_event(
+        generation, PEER, BT_A2DP_PROFILE_DISCONNECTED));
+    TEST_ASSERT_EQUAL_UINT32(0U, s_time.op_id);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_handle_a2dp_profile_event(
+        generation, PEER, BT_A2DP_PROFILE_CONNECTED));
+    s_time.now += 2U * DEADLINE;
+    bt_manager_hfp_media_deadline(old);
+    TEST_ASSERT_EQUAL_STRING("PS", s_media.order);
+    TEST_ASSERT_EQUAL_UINT64(0U, handoff_failures());
+}
+
+/* Without a timer the due time still counts at the next event. */
+void test_f4_deadline_holds_without_a_timer(void)
+{
+    s_time.refuse = true;
+    (void)restart_requested();
+    s_time.now += DEADLINE;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_policy_refresh());
+    TEST_ASSERT_EQUAL_STRING("PSS", s_media.order);
+}
+
+/* ---- Audit F5: the stream's state outlives the call ---- */
+
+/* The way a call really starts: a new session generation, then SCO. */
+static uint32_t next_call_connecting(void)
+{
+    uint32_t generation = 0U;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_audio_session_begin(PEER, &generation));
+    sco_state(generation, BT_HFP_AUDIO_CONNECTING);
+    return generation;
+}
+
+void test_f5_second_call_before_the_restart_took_effect(void)
+{
+    uint32_t first = restart_requested();
+    uint32_t second = next_call_connecting();
+    TEST_ASSERT_NOT_EQUAL(first, second);
+    TEST_ASSERT_FALSE(reader_running());
+    sco_state(second, BT_HFP_AUDIO_CONNECTED_MSBC);
+    TEST_ASSERT_FALSE(reader_running());   /* the start is still out */
+    TEST_ASSERT_EQUAL_STRING("PS", s_media.order);
+
+    a2dp_audio(second, BT_A2DP_AUDIO_STARTED);
+    TEST_ASSERT_EQUAL_STRING("PSP", s_media.order);
+    TEST_ASSERT_FALSE(reader_running());
+    a2dp_audio(second, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    TEST_ASSERT_TRUE(reader_running());
+
+    disconnect_sco(second);
+    TEST_ASSERT_EQUAL_STRING("PSPS", s_media.order);
+    TEST_ASSERT_FALSE(reader_running());
+    a2dp_audio(second, BT_A2DP_AUDIO_STARTED);
+    TEST_ASSERT_EQUAL_STRING("PSPS", s_media.order);
+}
+
+/* The start never happens: at its deadline the second call may read, and the
+ * start is owed again, with the tries already used, when that call ends. */
+void test_f5_restart_times_out_during_the_second_call(void)
+{
+    (void)restart_requested();
+    uint32_t second = next_call_connecting();
+    sco_state(second, BT_HFP_AUDIO_CONNECTED_CVSD);
+    TEST_ASSERT_FALSE(reader_running());
+    advance(DEADLINE);
+    TEST_ASSERT_TRUE(reader_running());
+    TEST_ASSERT_EQUAL_STRING("PS", s_media.order);
+    TEST_ASSERT_EQUAL_UINT64(1U, handoff_failures());
+
+    disconnect_sco(second);
+    TEST_ASSERT_EQUAL_UINT(2U, s_media.starts);
+    TEST_ASSERT_FALSE(reader_running());
+    advance(10U * DEADLINE);
+    TEST_ASSERT_EQUAL_UINT(3U, s_media.starts);
+}
+
+/* A suspend that is still out when the first call ends belongs to the stream
+ * and lands in the second call. */
+void test_f5_suspend_pending_across_calls(void)
+{
+    uint32_t first = call_on_streaming_headset();
+    disconnect_sco(first);
+    uint32_t second = next_call_connecting();
+    sco_state(second, BT_HFP_AUDIO_CONNECTED_CVSD);
+    TEST_ASSERT_EQUAL_STRING("P", s_media.order);
+    TEST_ASSERT_FALSE(reader_running());
+    a2dp_audio(second, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    TEST_ASSERT_TRUE(reader_running());
+    disconnect_sco(second);
+    TEST_ASSERT_EQUAL_STRING("PS", s_media.order);
+}
+
+void test_f5_second_call_setup_fails(void)
+{
+    uint32_t first = call_on_streaming_headset();
+    a2dp_audio(first, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    s_media.start_result = ESP_FAIL;
+    disconnect_sco(first);
+    s_media.start_result = ESP_OK;
+    uint32_t second = next_call_connecting();
+    advance(DEADLINE);
+    TEST_ASSERT_EQUAL_UINT(1U, s_media.starts);   /* not during setup */
+    sco_state(second, BT_HFP_AUDIO_DISCONNECTED);
+    TEST_ASSERT_EQUAL_UINT(2U, s_media.starts);
+}
+
+/* Same peer, same MAC, new A2DP connection, and nothing was evaluated in
+ * between: the new stream inherits nothing. */
+void test_f5_replaced_binding_at_the_same_mac_inherits_nothing(void)
+{
+    (void)restart_requested();
+    uint32_t second = next_call_connecting();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_a2dp_profile_state(
+        second, PEER, BT_A2DP_PROFILE_DISCONNECTED));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_a2dp_profile_state(
+        second, PEER, BT_A2DP_PROFILE_CONNECTING));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_a2dp_profile_state(
+        second, PEER, BT_A2DP_PROFILE_CONNECTED));
+    sco_state(second, BT_HFP_AUDIO_CONNECTED_CVSD);
+    TEST_ASSERT_TRUE(reader_running());
+    TEST_ASSERT_EQUAL_UINT32(0U, s_time.op_id);
+    disconnect_sco(second);
+    advance(10U * DEADLINE);
+    TEST_ASSERT_EQUAL_STRING("PS", s_media.order);
+}
+
+void test_f5_another_peer_inherits_nothing(void)
+{
+    uint32_t generation = restart_requested();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_handle_a2dp_profile_event(
+        generation, PEER, BT_A2DP_PROFILE_DISCONNECTED));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_hfp_profile_state(
+        generation, PEER, BT_HFP_PROFILE_DISCONNECTED));
+    TEST_ASSERT_TRUE(bt_manager_hfp_release_idle_session_for(OTHER_PEER));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_handle_a2dp_profile_event(
+        0U, OTHER_PEER, BT_A2DP_PROFILE_CONNECTED));
+    advance(10U * DEADLINE);
+    TEST_ASSERT_EQUAL_STRING("PS", s_media.order);
+    TEST_ASSERT_EQUAL_UINT64(0U, handoff_failures());
+}
+
+/* ---- Audit F7: the user's STOP ---- */
+
+void test_f7_stop_before_the_call_keeps_the_stream_stopped(void)
+{
+    uint32_t generation = begin_session(BT_DUPLEX_MODE_HFP_FULL_DUPLEX);
+    start_a2dp(generation);
+    connect_hfp(generation);
+    /* The caller sends its own suspend; it takes effect during call setup,
+     * where a peer's stop would count as the call's. */
+    TEST_ASSERT_FALSE(bt_manager_hfp_note_user_pause_locked());
+    uint32_t call = next_call_connecting();
+    a2dp_audio(call, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    sco_state(call, BT_HFP_AUDIO_CONNECTED_CVSD);
+    TEST_ASSERT_TRUE(reader_running());
+    disconnect_sco(call);
+    advance(10U * DEADLINE);
+    TEST_ASSERT_EQUAL_STRING("", s_media.order);
+}
+
+void test_f7_stop_during_setup_after_the_peer_stopped(void)
+{
+    for (int failed_setup = 0; failed_setup < 2; failed_setup++) {
+        tearDown();
+        setUp();
+        uint32_t generation = begin_session(BT_DUPLEX_MODE_HFP_FULL_DUPLEX);
+        start_a2dp(generation);
+        connect_hfp(generation);
+        uint32_t call = next_call_connecting();
+        a2dp_audio(call, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+        TEST_ASSERT_TRUE(bt_manager_hfp_note_user_pause_locked());
+        if (!failed_setup) sco_state(call, BT_HFP_AUDIO_CONNECTED_CVSD);
+        sco_state(call, BT_HFP_AUDIO_DISCONNECTED);
+        advance(10U * DEADLINE);
+        TEST_ASSERT_EQUAL_STRING("", s_media.order);
+    }
+}
+
+void test_f7_stop_while_our_suspend_is_pending(void)
+{
+    uint32_t generation = call_on_streaming_headset();
+    TEST_ASSERT_TRUE(bt_manager_hfp_note_user_pause_locked());
+    a2dp_audio(generation, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    TEST_ASSERT_TRUE(reader_running());
+    disconnect_sco(generation);
+    advance(10U * DEADLINE);
+    TEST_ASSERT_EQUAL_STRING("P", s_media.order);
+}
+
+/* The call is over when its suspend times out; the user's STOP still needs
+ * one. */
+void test_f7_stop_survives_a_lost_suspend(void)
+{
+    uint32_t generation = call_on_streaming_headset();
+    TEST_ASSERT_TRUE(bt_manager_hfp_note_user_pause_locked());
+    disconnect_sco(generation);
+    advance(DEADLINE);
+    TEST_ASSERT_EQUAL_STRING("PP", s_media.order);
+    a2dp_audio(generation, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    advance(10U * DEADLINE);
+    TEST_ASSERT_EQUAL_STRING("PP", s_media.order);
+}
+
+void test_f7_stop_during_the_call(void)
+{
+    uint32_t generation = call_on_streaming_headset();
+    a2dp_audio(generation, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    TEST_ASSERT_TRUE(bt_manager_hfp_note_user_pause_locked());
+    disconnect_sco(generation);
+    advance(10U * DEADLINE);
+    TEST_ASSERT_EQUAL_STRING("P", s_media.order);
+}
+
+void test_f7_stop_while_the_restart_is_in_flight(void)
+{
+    uint32_t generation = restart_requested();
+    TEST_ASSERT_TRUE(bt_manager_hfp_note_user_pause_locked());
+    TEST_ASSERT_EQUAL_STRING("PS", s_media.order);   /* one at a time */
+    a2dp_audio(generation, BT_A2DP_AUDIO_STARTED);
+    TEST_ASSERT_EQUAL_STRING("PSP", s_media.order);
+    a2dp_audio(generation, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    advance(10U * DEADLINE);
+    TEST_ASSERT_EQUAL_STRING("PSP", s_media.order);
+}
+
+void test_f7_stop_ends_the_retries_and_undoes_a_late_start(void)
+{
+    uint32_t generation = restart_requested();
+    TEST_ASSERT_TRUE(bt_manager_hfp_note_user_pause_locked());
+    advance(10U * DEADLINE);
+    TEST_ASSERT_EQUAL_STRING("PS", s_media.order);
+    a2dp_audio(generation, BT_A2DP_AUDIO_STARTED);
+    TEST_ASSERT_EQUAL_STRING("PSP", s_media.order);
+}
+
+void test_f7_pause_lasts_over_calls_until_play(void)
+{
+    uint32_t generation = restart_requested();
+    (void)bt_manager_hfp_note_user_pause_locked();
+    a2dp_audio(generation, BT_A2DP_AUDIO_STARTED);
+    a2dp_audio(generation, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    uint32_t call = next_call_connecting();
+    sco_state(call, BT_HFP_AUDIO_CONNECTED_CVSD);
+    disconnect_sco(call);
+    TEST_ASSERT_EQUAL_STRING("PSP", s_media.order);
+
+    /* Play: the caller sends the start, and calls resume it again. */
+    TEST_ASSERT_FALSE(bt_manager_hfp_note_user_play_locked());
+    a2dp_audio(call, BT_A2DP_AUDIO_STARTED);
+    call = next_call_connecting();
+    sco_state(call, BT_HFP_AUDIO_CONNECTED_CVSD);
+    a2dp_audio(call, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    disconnect_sco(call);
+    TEST_ASSERT_EQUAL_STRING("PSPPS", s_media.order);
+}
+
+void test_f7_play_during_a_call_starts_once_it_ends(void)
+{
+    uint32_t generation = call_on_streaming_headset();
+    TEST_ASSERT_TRUE(bt_manager_hfp_note_user_pause_locked());
+    a2dp_audio(generation, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    TEST_ASSERT_TRUE(bt_manager_hfp_note_user_play_locked());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_policy_refresh());
+    TEST_ASSERT_TRUE(reader_running());
+    TEST_ASSERT_EQUAL_STRING("P", s_media.order);
+    disconnect_sco(generation);
+    TEST_ASSERT_EQUAL_STRING("PS", s_media.order);
+}
+
+void test_f7_new_binding_forgets_the_pause(void)
+{
+    uint32_t generation = call_on_streaming_headset();
+    (void)bt_manager_hfp_note_user_pause_locked();
+    a2dp_audio(generation, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    disconnect_sco(generation);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_handle_a2dp_profile_event(
+        generation, PEER, BT_A2DP_PROFILE_DISCONNECTED));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_manager_hfp_handle_a2dp_profile_event(
+        generation, PEER, BT_A2DP_PROFILE_CONNECTED));
+    start_a2dp(generation);
+    uint32_t call = next_call_connecting();
+    sco_state(call, BT_HFP_AUDIO_CONNECTED_CVSD);
+    a2dp_audio(call, BT_A2DP_AUDIO_REMOTE_SUSPENDED);
+    disconnect_sco(call);
+    TEST_ASSERT_EQUAL_STRING("PPS", s_media.order);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -898,5 +1410,32 @@ int main(void)
     RUN_TEST(test_handoff_rejected_suspend_is_bounded_and_owes_no_restart);
     RUN_TEST(test_handoff_suspend_refused_by_the_stack_releases_the_request);
     RUN_TEST(test_handoff_never_runs_two_readers_across_back_to_back_calls);
+    RUN_TEST(test_f4_start_acknowledged_but_never_started);
+    RUN_TEST(test_f4_suspend_acknowledged_but_never_suspended);
+    RUN_TEST(test_f4_missing_answers_are_bounded_too);
+    RUN_TEST(test_f4_requests_not_taken_are_retried_without_any_event);
+    RUN_TEST(test_f4_suspends_not_taken_are_retried_without_any_event);
+    RUN_TEST(test_f4_state_before_the_answer_completes_the_request);
+    RUN_TEST(test_f4_state_known_at_the_deadline_wins);
+    RUN_TEST(test_f4_late_refusal_does_not_hit_the_next_request);
+    RUN_TEST(test_f4_stale_wakeup_does_nothing);
+    RUN_TEST(test_f4_binding_replaced_before_the_deadline);
+    RUN_TEST(test_f4_deadline_holds_without_a_timer);
+    RUN_TEST(test_f5_second_call_before_the_restart_took_effect);
+    RUN_TEST(test_f5_restart_times_out_during_the_second_call);
+    RUN_TEST(test_f5_suspend_pending_across_calls);
+    RUN_TEST(test_f5_second_call_setup_fails);
+    RUN_TEST(test_f5_replaced_binding_at_the_same_mac_inherits_nothing);
+    RUN_TEST(test_f5_another_peer_inherits_nothing);
+    RUN_TEST(test_f7_stop_before_the_call_keeps_the_stream_stopped);
+    RUN_TEST(test_f7_stop_during_setup_after_the_peer_stopped);
+    RUN_TEST(test_f7_stop_while_our_suspend_is_pending);
+    RUN_TEST(test_f7_stop_survives_a_lost_suspend);
+    RUN_TEST(test_f7_stop_during_the_call);
+    RUN_TEST(test_f7_stop_while_the_restart_is_in_flight);
+    RUN_TEST(test_f7_stop_ends_the_retries_and_undoes_a_late_start);
+    RUN_TEST(test_f7_pause_lasts_over_calls_until_play);
+    RUN_TEST(test_f7_play_during_a_call_starts_once_it_ends);
+    RUN_TEST(test_f7_new_binding_forgets_the_pause);
     return UNITY_END();
 }

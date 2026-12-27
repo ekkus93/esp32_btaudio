@@ -147,6 +147,12 @@ esp_err_t bt_duplex_set_a2dp_profile_state(uint32_t generation,
         err = bt_duplex_illegal_locked();
     }
     if (err == ESP_OK) {
+        if (state == BT_A2DP_PROFILE_CONNECTED &&
+            g_bt_duplex_ctx.snapshot.a2dp_profile_state != state) {
+            g_bt_duplex_ctx.snapshot.a2dp_binding =
+                bt_duplex_next_generation(
+                    g_bt_duplex_ctx.snapshot.a2dp_binding);
+        }
         g_bt_duplex_ctx.snapshot.a2dp_profile_state = state;
         /* No profile, no stream. The stack can close the profile without an
          * audio stop event (a local disconnect straight after a suspend

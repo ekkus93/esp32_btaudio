@@ -276,7 +276,9 @@ esp_err_t bt_duplex_session_begin(const char *peer_mac,
     bt_duplex_counters_t counters = g_bt_duplex_ctx.snapshot.counters;
     uint32_t generation =
         bt_duplex_next_generation(g_bt_duplex_ctx.snapshot.session_generation);
+    const uint32_t a2dp_binding = g_bt_duplex_ctx.snapshot.a2dp_binding;
     bt_duplex_snapshot_defaults(&g_bt_duplex_ctx.snapshot);
+    g_bt_duplex_ctx.snapshot.a2dp_binding = a2dp_binding;
     g_bt_duplex_ctx.snapshot.counters = counters;
     g_bt_duplex_ctx.snapshot.peer_valid = true;
     memcpy(g_bt_duplex_ctx.snapshot.peer_mac, peer_mac, BT_DUPLEX_MAC_STR_LEN);

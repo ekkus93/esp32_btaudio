@@ -146,10 +146,24 @@ typedef enum {
  * bt_hfp_manager_fd16.c). */
 esp_err_t bt_manager_hfp_handle_a2dp_media_ack(bt_a2dp_media_cmd_t cmd,
                                                bool accepted);
+/* The deadline wakeup of the handoff request op_id. Does nothing if that
+ * request has been settled or replaced. Runs on the Bluetooth work task. */
+void bt_manager_hfp_media_deadline(uint32_t op_id);
 esp_err_t bt_manager_hfp_get_policy_snapshot(
     bt_duplex_policy_snapshot_t *out);
 
+/* Time source and wakeup for the handoff deadline. One wakeup is armed at a
+ * time; arming replaces it. When it is due, bt_manager_hfp_media_deadline()
+ * is to be called with the id. Called with bt_ctx held: must not block. */
+typedef struct {
+    uint64_t (*now_ms)(void);
+    bool (*arm)(uint32_t op_id, uint32_t delay_ms);
+    void (*disarm)(void);
+} bt_handoff_clock_t;
+
 #ifdef UNIT_TEST
+/* Replace the clock and wakeup; NULL restores the default. */
+void bt_manager_hfp_policy_set_clock_for_test(const bt_handoff_clock_t *clock);
 /* Replace the function that submits A2DP start (true) / suspend (false);
  * NULL restores the real one. */
 void bt_manager_hfp_policy_set_media_request_for_test(
@@ -159,6 +173,13 @@ bool bt_manager_hfp_policy_reader_running_for_test(void);
 #endif
 
 /* Internal helpers. Caller must hold bt_ctx. */
+/* The user asked for playback to stop, or to start. A pause is remembered
+ * until the user starts playback again or the A2DP binding ends: no call
+ * restarts the stream meanwhile. True when the playback handoff takes care of
+ * the request itself (it has a command outstanding, or a call is using the
+ * playback path); the caller then sends no media command. */
+bool bt_manager_hfp_note_user_pause_locked(void);
+bool bt_manager_hfp_note_user_play_locked(void);
 bt_duplex_mode_t bt_manager_hfp_configured_mode_locked(void);
 esp_err_t bt_manager_hfp_policy_refresh_locked(void);
 void bt_manager_hfp_policy_copy_locked(bt_duplex_policy_snapshot_t *out);

@@ -102,6 +102,10 @@ typedef struct {
     bt_duplex_mode_t effective_mode;
     bt_a2dp_profile_state_t a2dp_profile_state;
     bt_a2dp_audio_state_t a2dp_audio_state;
+    /* Counts A2DP connections (each time the profile reaches CONNECTED), so
+     * it names the current one. Unlike session_generation it does not change
+     * when a call starts. */
+    uint32_t a2dp_binding;
     bt_hfp_profile_state_t hfp_profile_state;
     bt_hfp_audio_state_t hfp_audio_state;
     bt_hfp_codec_t codec;
