@@ -100,16 +100,35 @@ Evidence, `e460dcc2` (host): `test_f11_*` in `test_bt_manager_connection_pairing
 ## [F12](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#f12) — Reconcile ACL roles · Medium
 
 - [x] Trace both incoming acceptance calls in the ESP-IDF 6.1 production ELF. Compare `__wrap_btsnd_hcic_accept_conn`, `bt_link_keep_central_role()` and `bt_link_request_central_role()` with the original checklist's lines 203–212.
-- [ ] Document a role decision for first incoming, concurrent incoming, simultaneous paging and refused switches. Record the first-stream protection needed from the existing workaround.
-- [ ] Align the wrapper, link policy, role requests and docs. Test the decision logic where possible. Recheck compiled call sites, version guards and the mock build. Complete H2 and H3 before claiming device success.
+- [x] Document a role decision for first incoming, concurrent incoming, simultaneous paging and refused switches. Record the first-stream protection needed from the existing workaround.
+- [x] Align the wrapper, link policy, role requests and docs. Test the decision logic where possible. Recheck compiled call sites, version guards and the mock build. Complete H2 and H3 before claiming device success.
 
 Trace, production ELF of `66b28703`: `l2c_link_hci_conn_req` calls `__wrap_btsnd_hcic_accept_conn` at both places, and the wrapper passes role 1 (stay peripheral) every time. So the statement in the original checklist's finding 7 that links a peer opens are accepted as central does not hold for this binary: `bt_link_keep_central_role()` sets that wish, the wrapper overrides it. Its hardware runs did end up central on such links, which the accept command does not explain. `bt_link_request_central_role()` cannot correct it, because role switch is off in the link policy. The decision and any change wait for a hardware baseline.
+
+**Role decision** (`bt_link_role.c`, `bt_acl_accept_role.c`), `024c317c`:
+
+| Case | Role of this device |
+| --- | --- |
+| It opens the link | central; no switch offered |
+| A peer opens it, nothing else going on | central, as part of the connection setup |
+| A peer opens it with another link up or a page in progress | peripheral; the switch kills the new link and can take the first one with it |
+| The peer is known not to support switching, or refuses | peripheral, and it stays that way |
+| Later | nobody switches: role switch is off in the link policy, and the firmware does not ask |
+
+What the hardware runs with kawa showed:
+
+- The old request for the central role after the link was up could not work. The controller refused it (`0x080b`, command disallowed), Bluedroid never closed the request, and it held every call on that link: `HFP AUDIO START` timed out on the first peer-opened link after each boot. Request and bookkeeping removed (`4022ac50`).
+- `L2CA_SetDesireRole(central)` at start-up did not last: `bta_dm_adjust_roles()` resets it when a profile connects or disconnects. Removed; the wrapper decides by itself.
+- Uplink loss, mSBC, 7 to 10 s windows. Central: 0 to 1 packet per window in 5 windows. Peripheral: 0.0 to 1.2% in 5 windows, 23% once, and 100% in 12 windows in a row (role confirmed on kawa for 8 of them) of a bad state that a board reset did not clear for peripheral links and that was gone after kawa's adapter was restarted.
+- Bluedroid itself calls `BTM_SwitchRole` when a second ACL joins an A2DP link (`bta_dm_adjust_roles`). With role switch off that could hold calls the same way. Not tested: it needs a second peer.
+
+Decision logic: `test_bt_link_acl` (`test_accept_role`). Both call sites checked in the ELF; the ESP-IDF 6.1 guard and the Unity (mock stack) build are kept. Device success is claimed only for the cases above; the second-peer cases are open under H3.
 
 ## Software verification
 
 Use a disposable checkout of the candidate revision. The Unity build rewrites its own sdkconfig and the web build embeds a generated file. Run each block from the repository root in a fresh shell. Use the existing root Python environment. In a disposable clone, set `REPO_VENV` to the absolute path of the original checkout's `.venv` before running the host checks.
 
-- [ ] Run the full Bluetooth host suite and all existing Bluetooth and HFP sanitizer scripts. Confirm the new regressions ran.
+- [x] Run the full Bluetooth host suite and all existing Bluetooth and HFP sanitizer scripts. Confirm the new regressions ran.
 
 ```bash
 set -e
@@ -125,7 +144,7 @@ do
 done
 ```
 
-- [ ] Verify the S3 host, sanitizer, gate and web checks. Require npm to be present and confirm the web tests actually ran.
+- [x] Verify the S3 host, sanitizer, gate and web checks. Require npm to be present and confirm the web tests actually ran.
 
 ```bash
 set -e
@@ -136,7 +155,7 @@ npm --version
 git diff --exit-code -- esp_i2s_source/web/package-lock.json
 ```
 
-- [ ] Build all three images without flashing. Inspect the configuration diff and check the real stack and wrapper symbols in the production map and ELF.
+- [x] Build all three images without flashing. Inspect the configuration diff and check the real stack and wrapper symbols in the production map and ELF.
 
 ```bash
 . "$HOME/.espressif/tools/activate_idf_v6.1.sh"
@@ -151,17 +170,59 @@ test -s esp_i2s_source/build/esp_i2s_source.bin
 git diff --stat
 ```
 
-- [ ] Record commit, tool versions, test counts, failures and CI links for the same revision. Include the real-stack boundary checks, Unity link and clean web job. Reconcile the 11 earlier checklist gaps with the new evidence.
+- [x] Record commit, tool versions, test counts, failures and CI links for the same revision. Include the real-stack boundary checks, Unity link and clean web job. Reconcile the 11 earlier checklist gaps with the new evidence.
+
+Results for `024c317c`, clean clone, all three blocks (script order changed so independent parts ran side by side):
+
+| Check | Result |
+| --- | --- |
+| Bluetooth host suite | 110 of 110 programs; all 27 `test_f4/f5/f7_*` cases and `test_bt_hfp_manager_handoff` ran |
+| Bluetooth and HFP sanitizer scripts | 17 of 17 |
+| S3 `verify_host.sh` | strict, ASan, UBSan 31 of 31 each; web 22 of 22; lockfile unchanged |
+| Images | production 1,032,864 bytes, Unity 421,136, S3 1,849,760; production `sdkconfig` unchanged, only the Unity project rewrote its own |
+| Real stack in the production map and ELF | Bluedroid objects present, no stub objects; both accept calls go to the wrapper |
+| Failures | none in this run |
+
+Tools: ESP-IDF v6.1, CMake 4.0.3, GCC 14.2.0 (host), Node 24.22.2, npm 11.19.1.
+
+CI for the same revision, all green: [host tests](https://github.com/ekkus93/esp32_btaudio/actions/runs/52140444235), [device build](https://github.com/ekkus93/esp32_btaudio/actions/runs/52140444250), [S3 with clean web job](https://github.com/ekkus93/esp32_btaudio/actions/runs/52140444234), [BBGW](https://github.com/ekkus93/esp32_btaudio/actions/runs/52140444249).
+
+One sanitizer script (`run_bt_a2dp_binding_lifecycle_test.sh`) failed once when all 17 ran in parallel and passed every time on its own; it shares the host build folder with the others. Run it by itself.
+
+The 11 earlier checklist gaps (lines of the original checklist):
+
+| Lines | Now |
+| --- | --- |
+| 27, 28, 29 (handoff) | closed by F4, F5, F7 on the host; calls with kawa confirm the normal, short, back-to-back and STOP cases |
+| 39, 40, 41 (cancellation) | closed by F1, F2, F3, F8, F11 on the host |
+| 53 (underrun alert) | closed by F6 on the host |
+| 72, 76 (retry budget) | closed by F1, F2, F3 on the host |
+| 152, 155 (hardware) | **still open**, as H1 and H2 |
 
 ## [Hardware and unresolved observations](PR5_DUPLEX_AUDIT_FIXES_SPEC.md#hardware-and-unresolved-observations)
 
 Obtain explicit confirmation before flashing either board or writing to the WROOM-32 serial port. Record firmware revision, board, peer, codec, time-stamped logs, audio evidence where applicable and limitations. Keep unobserved conditions open.
 
 - [ ] **H1 · Handoff** — On a physical headset, capture suspend request → SCO close → suspend event in that order. Repeat with SCO close after suspension. Count requests and actual starts, and listen for gaps or duplicate starts. Repeat with explicit STOP before and during setup and with two consecutive calls.
+
+  Partly done, kawa, `14145d9b`: normal, short (0.6 s) and two back-to-back calls each resumed the music once within 0.3 s; with STOP during a call or just before it, the music stayed off until START. The first run found a gap in F4, fixed in `14145d9b`: a call that timed out left the music paused, because the start and stop code set the call state without telling the handoff (`test_bt_hfp_manager_handoff`, 4 cases, 3 fail before). That fix was not seen on the board, as the timeouts stopped with the F12 change. Open: a physical headset, the suspend → SCO close → suspend event order, and listening.
 - [ ] **H2 · ACL loss** — Cause an abrupt supervision timeout during streaming. Record the reason and event order. Reconnect the same headset without a prior suspend, verify a fresh sniff-disable call and have a second peer join and leave without disrupting the stream.
 - [ ] **H3 · Reconnect** — With two peers, capture target addresses, timeout settings, takeover, cancellation, five failed ordinary pages, no sixth and a later successful connection. Include an incoming connection racing boot.
+
+  Seen once, `98a11d8e`: kawa connected in while the boot connect was running; the link was replaced about 10 s later and streaming resumed without help. Open: the rest.
 - [ ] **H3 · Roles and authentication** — Compare requested and negotiated roles before and after F12 for incoming, outgoing, concurrent and manual reconnects. Measure call quality and streaming continuity. Investigate any 0x05 authentication failure separately using the event trace.
+
+  Partly done: see the F12 results. Open: concurrent peers and the 0x05 failure, which did not recur.
 - [ ] **H3 · Profileless ACL** — Close the first peer's profiles while its ACL remains. Try CONNECT to a second peer before and after ACL release. If SDP fails, implement and verify a bounded wait or a clear busy response.
 - [ ] **H4 · Playback** — Repeat raw SCAN under playback on the laptop and headset. Capture feed holds, heap minima, gaps and endpoint selection. If starvation recurs, fix it and repeat the same sequence.
-- [ ] **H5 · HFP connection** — Inject service-level connection timeout with no report and with a late report in host tests. Verify bounded recovery and a successful later request. Record device evidence separately if the slow connection recurs.
+
+  Laptop part done, kawa, `024c317c`: a 12.8 s SCAN during playback gave no feed hold and no underflow (before: 281 holds); lowest free heap since boot 9,836 bytes. Open: the headset.
+- [x] **H5 · HFP connection** — Inject service-level connection timeout with no report and with a late report in host tests. Verify bounded recovery and a successful later request. Record device evidence separately if the slow connection recurs.
+
+  `98a11d8e`, host: 5 new cases in `test_bt_hfp_connection` (19). After a timeout with no report the next request is refused for 10 s and then goes out; no disconnect is made up, and a late report still settles the state. The slow connection did not recur on hardware.
 - [ ] **H5 · Downlink** — Starve the actual playback ring, then restore valid samples. Compare CVSD and mSBC audio, padding, `STATS_DL5` and health transitions. Confirm an unrelated degradation survives recovery.
+
+### Found while testing, not on the list
+
+- **Music may not start after a reconnect.** With A2DP and HFP connected and idle, 22 to 24.7 KB of DRAM is free now (38 KB when the limit was set), and `bt_start_audio` refuses at 24 KB. Seen 3 times in one boot, also for an explicit START. Free memory returns to 30 to 33 KB after each disconnect, so it does not leak. The limit was set by the project owner; not changed.
+- **Closing a link from both ends at once can hang for 31 s** and leaves kawa refusing connections until its adapter is restarted (seen twice; it does not happen every time). Closing from the board only: gone within 1.2 s, 5 of 5. A wake-up lost to a crossing sniff request is now repeated (`024c317c`, `test_bt_link_sniff`; seen working once), which does not cover this case.

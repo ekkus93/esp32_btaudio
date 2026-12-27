@@ -915,3 +915,15 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Checks: host 110/110, sanitizer scripts 17/17, production and Unity builds 0, sdkconfig unchanged. CI for `6a20ade9` (F6, F9, F10) passed, web job included. Nothing flashed.
 - F12: in the production ELF both accept calls go through the wrapper that forces peripheral, against finding 7 in the review checklist ("accepted as central"). Needs a hardware baseline before any change.
 - Open: F12 decision, software-verification block, hardware H1-H5.
+
+## 2026-12-27T16:58:00Z - Claude Opus 5.6 - PR #5 audit: software part finished, first hardware round with kawa
+
+- User approved flashing the WROOM32. It runs 024c317c; the S3 was not reflashed.
+- H5 (98a11d8e): after an HFP connection timeout with no report, a new request is allowed again after 10 s.
+- F4 gap found on hardware (14145d9b): a call that timed out left the music paused; the command wrappers now tell the playback handoff.
+- F12 (4022ac50, 024c317c): the after-the-fact central-role request is gone. The controller refused it (0x080b), Bluedroid never closed it and held every call on the first peer-opened link after a boot. A lone incoming link is now accepted as central; with another link up or a page running it stays peripheral. Bluedroid resets L2CA_SetDesireRole on every profile connect or disconnect, so that setting is useless at start-up.
+- Loss with kawa: central 0-0.1%; as peripheral 0-1.2%, 23% once, and 100% in a bad state that ended when kawa's adapter was restarted. "Peripheral is fine" (0.4-0.6% earlier today) is therefore not dependable.
+- Six calls with kawa: normal, short, back to back, STOP during and before a call all behave. SCAN during music no longer starves the stream.
+- Verification of 024c317c in a clean clone and CI: all green (numbers in docs/PR5_DUPLEX_AUDIT_FIXES_TODO.md).
+- Open: H1-H4 rest (headset, second peer), H5 downlink. Music may be refused after a reconnect: idle connected DRAM is 22-24.7 KB, the start limit 24 KB (user's earlier decision, not changed).
+- Rig: closing a link from the board and with bluetoothctl at the same time can jam kawa for 31 s and longer; use one side only. kawa's adapter was restarted twice, the Echo was disconnected repeatedly (it reconnects by itself).
