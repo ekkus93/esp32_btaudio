@@ -859,3 +859,9 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 ## 2026-12-27T11:04:08Z - Claude Fable 5.2 - User heard less static on the headset calls
 
 - After the calls run with the S3-delivered channel map and the alternating off/on rounds, the user reported "There was less static." They did not say which calls they compared; my reading is the recent calls against the earlier all-scratchy ones. First by-ear sign that channel avoidance helps, in a session where the measured loss was 6-9% with the map and 9-17% without.
+
+## 2026-12-27T11:09:34Z - Claude Fable 5.2 - Headset call loss stays at 5-7% with the map; S3 ruled out again
+
+- After the user said "try it now" (asked to restore the earlier headset/board position; they did not say what they moved): S3-delivered map, mSBC calls 6.4%, 5.9%, 7.2% bad uplink frames.
+- S3 held in reset over its UART bridge (RTS asserted, 0 bytes seen from it) while the WROOM-32 kept the map: 6.2%, 4.7%; S3 running again: 4.9%. So the S3 (its access point, scans, command traffic) is not what raised the loss.
+- Still unexplained why the same map gave 0.3-1.5% earlier in the session. Not tested: Wi-Fi traffic load at the time (the map is built from signal strength, not from how busy a network is).
