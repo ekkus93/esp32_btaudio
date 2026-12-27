@@ -475,8 +475,31 @@ esp_err_t bt_manager_hfp_connect(const char *mac)
 }
 
 esp_err_t bt_manager_hfp_disconnect(void) { return bt_hfp_disconnect(); }
-esp_err_t bt_manager_hfp_audio_start(void) { return bt_hfp_audio_start(); }
-esp_err_t bt_manager_hfp_audio_stop(void) { return bt_hfp_audio_stop(); }
+
+/* A start or stop that times out, is rolled back or clears a fault sets the
+ * call state itself, without an event from the stack. The playback handoff
+ * has to hear of that too: the call may have cost the stream its playback,
+ * and it is owed a start as after any other call. */
+static esp_err_t after_audio_control(esp_err_t result)
+{
+    bt_duplex_snapshot_t duplex;
+    if (bt_duplex_get_snapshot(&duplex) == ESP_OK && duplex.peer_valid) {
+        (void)bt_manager_hfp_policy_note_hfp_audio_transition(
+            duplex.session_generation, duplex.peer_mac,
+            duplex.hfp_audio_state, duplex.hfp_audio_state);
+    }
+    return result;
+}
+
+esp_err_t bt_manager_hfp_audio_start(void)
+{
+    return after_audio_control(bt_hfp_audio_start());
+}
+
+esp_err_t bt_manager_hfp_audio_stop(void)
+{
+    return after_audio_control(bt_hfp_audio_stop());
+}
 
 esp_err_t bt_manager_hfp_get_stats(bt_hfp_manager_stats_t *out)
 {

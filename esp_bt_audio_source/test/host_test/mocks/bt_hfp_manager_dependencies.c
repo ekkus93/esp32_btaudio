@@ -20,6 +20,7 @@ static esp_err_t s_slc_connect_result;
 static esp_err_t s_slc_disconnect_result;
 static esp_err_t s_audio_start_result;
 static esp_err_t s_audio_stop_result;
+static void (*s_audio_hook)(bool start);
 static unsigned s_slc_connect_calls;
 static unsigned s_slc_disconnect_calls;
 static unsigned s_audio_start_calls;
@@ -143,6 +144,11 @@ void mock_bt_hfp_manager_set_audio_stop_result(esp_err_t result)
     s_audio_stop_result = result;
 }
 
+void mock_bt_hfp_manager_set_audio_hook(void (*hook)(bool start))
+{
+    s_audio_hook = hook;
+}
+
 unsigned mock_bt_hfp_manager_slc_connect_calls(void) { return s_slc_connect_calls; }
 unsigned mock_bt_hfp_manager_slc_disconnect_calls(void) { return s_slc_disconnect_calls; }
 unsigned mock_bt_hfp_manager_audio_start_calls(void) { return s_audio_start_calls; }
@@ -196,11 +202,13 @@ esp_err_t bt_hfp_disconnect(void)
 esp_err_t bt_hfp_audio_start(void)
 {
     s_audio_start_calls++;
+    if (s_audio_hook != NULL) s_audio_hook(true);
     return s_audio_start_result;
 }
 
 esp_err_t bt_hfp_audio_stop(void)
 {
     s_audio_stop_calls++;
+    if (s_audio_hook != NULL) s_audio_hook(false);
     return s_audio_stop_result;
 }
