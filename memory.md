@@ -836,3 +836,9 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - NOT working end to end: the S3 gets no answer from the WROOM-32 on the command wire (`SEND_FAILS=1`, ESP_ERR_TIMEOUT), and it did not before this change either (boot probe `DIAG|BTLINK|PROBE_DONE|ok=0/2` on the old firmware). The WROOM-32 reports its UART2 ready (tx=17 rx=16). Expected wiring: S3 GPIO17 (TX) to WROOM GPIO16 (RX), S3 GPIO18 (RX) to WROOM GPIO17 (TX), common ground. Not diagnosed further; needs the user to look at the jumpers.
 - The S3's report typed into the WROOM-32 by hand over USB gave map 0100C003000000F0FF7F (24 channels) and headset mSBC calls with 0.7% and 0.3% bad frames (default map earlier the same session: 6.4%, 7.4%).
 - State left: the WROOM-32 holds that map until its next reboot, then goes back to all channels until a report arrives. The user has not yet listened to a call with the map.
+
+## 2026-12-27T08:30:09Z - Claude Fable 5.2 - Board-to-board command wire still dead after ground reattached; map on/off call comparison
+
+- User found the GND jumper between the boards had come off and reattached it. The S3's AFH report still times out. With the WROOM-32 set to AFH DEFAULT, an S3 report left it at DEFAULT, so S3 TX (GPIO17) to WROOM RX (GPIO16) is not arriving; the answer direction is untested. User says the two signal jumpers still need attaching.
+- Headset mSBC calls, bad uplink frames. All channels: 4.1%, 4.6%, 6.4% (user: all scratchy). Map from the S3's scan typed in over USB (`AFH WIFI 64000000003D00005100290000`, map 0100C003000000F0FF7F): 0.3%, 1.0%, 4.5%. The third call shows the map does not hold on every call; cause unknown. User's ear verdict on the map-on calls still pending.
+- The WROOM-32 holds the typed-in map until its next reboot.
