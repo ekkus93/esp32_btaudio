@@ -126,6 +126,17 @@ static void a2dp_reason(const uint8_t bda[6], bool streaming)
                               "A2DP audio");
 }
 
+/* The calls bt_hfp_ag_events.c makes for the service level up and down. */
+static void hfp_profile(const uint8_t bda[6], bool open)
+{
+    bt_link_note_profile(bda, BT_LINK_PROFILE_HFP, open,
+                         open ? "HFP open" : "HFP closed, no profile left");
+    if (!open) {
+        bt_link_set_sniff_allowed(bda, BT_LINK_ACTIVE_FOR_HFP_AUDIO, true,
+                                  "HFP closed");
+    }
+}
+
 #define ASSERT_CALLS(blocks, allows) do { \
         TEST_ASSERT_EQUAL_UINT_MESSAGE((blocks), s_blocks, "sniff-disable calls"); \
         TEST_ASSERT_EQUAL_UINT_MESSAGE((allows), s_allows, "sniff-enable calls"); \
@@ -159,16 +170,18 @@ void test_loss_reported_by_a2dp_first_then_the_acl(void)
     a2dp_connection(ESP_A2D_CONNECTION_STATE_CONNECTED, 7);
     a2dp_audio(ESP_A2D_AUDIO_STATE_STARTED, 7);
 
+    /* The last profile closed: the link is woken for its last seconds, and
+     * that is a call of its own although the stream already held it awake. */
     a2dp_connection(ESP_A2D_CONNECTION_STATE_DISCONNECTED, 7);
-    ASSERT_CALLS(1U, 1U);            /* the profile closed: reason given back */
+    ASSERT_CALLS(2U, 0U);
     acl_down(HEADSET);
-    ASSERT_CALLS(1U, 1U);
+    ASSERT_CALLS(2U, 0U);
 
     acl_up(HEADSET, ESP_BT_STATUS_SUCCESS);
     a2dp_connection(ESP_A2D_CONNECTION_STATE_CONNECTED, 8);
     a2dp_audio(ESP_A2D_AUDIO_STATE_STARTED, 8);
-    ASSERT_CALLS(2U, 1U);
-    TEST_ASSERT_EQUAL_STRING("BAB", s_order);
+    ASSERT_CALLS(3U, 0U);
+    TEST_ASSERT_EQUAL_STRING("BBB", s_order);
 }
 
 void test_acl_up_alone_also_voids_what_an_unreported_loss_left(void)
@@ -229,6 +242,7 @@ void test_a2dp_profile_closing_under_a_call_keeps_the_link_awake(void)
     acl_up(HEADSET, ESP_BT_STATUS_SUCCESS);
     a2dp_connection(ESP_A2D_CONNECTION_STATE_CONNECTED, 7);
     a2dp_audio(ESP_A2D_AUDIO_STATE_STARTED, 7);
+    hfp_profile(HEADSET, true);
     hfp_audio(HEADSET, true);
     ASSERT_CALLS(1U, 0U);
 
@@ -309,21 +323,131 @@ void test_late_stop_of_the_old_link_cannot_unblock_the_new_one(void)
     acl_up(HEADSET, ESP_BT_STATUS_SUCCESS);
     a2dp_connection(ESP_A2D_CONNECTION_STATE_CONNECTED, 8);
     a2dp_audio(ESP_A2D_AUDIO_STATE_STARTED, 8);
-    ASSERT_CALLS(2U, 1U);
+    ASSERT_CALLS(3U, 0U);
 
     /* The old connection's stop, late: the production handler turns it away
      * by its handle before it can reach the policy. */
     a2dp_audio(ESP_A2D_AUDIO_STATE_STOPPED, 7);
+    ASSERT_CALLS(3U, 0U);
+    a2dp_audio(ESP_A2D_AUDIO_STATE_STARTED, 8);
+    ASSERT_CALLS(3U, 0U);
+    a2dp_audio(ESP_A2D_AUDIO_STATE_STOPPED, 8);
+    ASSERT_CALLS(3U, 1U);
+    TEST_ASSERT_EQUAL_STRING("BBBA", s_order);
+}
+
+/* ---- a link with no profile left stays awake until it ends ----
+ *
+ * On a WROOM-32 as ACL central: Bluedroid sniffs the link when A2DP closes
+ * and disconnects it 4 s later; that disconnect took 31 s and left a BlueZ
+ * peer refusing connections. Woken first, it took 0.1 s. */
+
+void test_idle_link_is_woken_when_its_only_profile_closes(void)
+{
+    acl_up(HEADSET, ESP_BT_STATUS_SUCCESS);
+    a2dp_connection(ESP_A2D_CONNECTION_STATE_CONNECTED, 7);
+    ASSERT_CALLS(0U, 0U);            /* connected and idle: sniff is fine */
+    a2dp_connection(ESP_A2D_CONNECTION_STATE_DISCONNECTED, 7);
+    ASSERT_CALLS(1U, 0U);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(HEADSET, s_last_bda, 6U);
+    acl_down(HEADSET);
+    ASSERT_CALLS(1U, 0U);
+}
+
+void test_stopped_stream_then_close_wakes_the_link_again(void)
+{
+    acl_up(HEADSET, ESP_BT_STATUS_SUCCESS);
+    a2dp_connection(ESP_A2D_CONNECTION_STATE_CONNECTED, 7);
+    a2dp_audio(ESP_A2D_AUDIO_STATE_STARTED, 7);
+    a2dp_audio(ESP_A2D_AUDIO_STATE_STOPPED, 7);
+    ASSERT_CALLS(1U, 1U);
+    a2dp_connection(ESP_A2D_CONNECTION_STATE_DISCONNECTED, 7);
     ASSERT_CALLS(2U, 1U);
+    TEST_ASSERT_EQUAL_STRING("BAB", s_order);
+}
+
+void test_profile_reopening_on_the_same_link_gives_sniff_back(void)
+{
+    acl_up(HEADSET, ESP_BT_STATUS_SUCCESS);
+    a2dp_connection(ESP_A2D_CONNECTION_STATE_CONNECTED, 7);
+    a2dp_connection(ESP_A2D_CONNECTION_STATE_DISCONNECTED, 7);
+    ASSERT_CALLS(1U, 0U);
+    /* The peer keeps the ACL and A2DP comes back on it. */
+    a2dp_connection(ESP_A2D_CONNECTION_STATE_CONNECTED, 8);
+    ASSERT_CALLS(1U, 1U);
     a2dp_audio(ESP_A2D_AUDIO_STATE_STARTED, 8);
     ASSERT_CALLS(2U, 1U);
-    a2dp_audio(ESP_A2D_AUDIO_STATE_STOPPED, 8);
-    ASSERT_CALLS(2U, 2U);
-    TEST_ASSERT_EQUAL_STRING("BABA", s_order);
+}
+
+void test_a2dp_closing_with_hfp_open_leaves_sniff_alone(void)
+{
+    acl_up(HEADSET, ESP_BT_STATUS_SUCCESS);
+    hfp_profile(HEADSET, true);
+    a2dp_connection(ESP_A2D_CONNECTION_STATE_CONNECTED, 7);
+    a2dp_connection(ESP_A2D_CONNECTION_STATE_DISCONNECTED, 7);
+    ASSERT_CALLS(0U, 0U);
+    /* HFP goes last: now nothing is left. */
+    hfp_profile(HEADSET, false);
+    ASSERT_CALLS(1U, 0U);
+}
+
+void test_hfp_closing_with_a2dp_open_leaves_sniff_alone(void)
+{
+    acl_up(HEADSET, ESP_BT_STATUS_SUCCESS);
+    a2dp_connection(ESP_A2D_CONNECTION_STATE_CONNECTED, 7);
+    hfp_profile(HEADSET, true);
+    hfp_profile(HEADSET, false);
+    ASSERT_CALLS(0U, 0U);
+    a2dp_connection(ESP_A2D_CONNECTION_STATE_DISCONNECTED, 7);
+    ASSERT_CALLS(1U, 0U);
+}
+
+void test_failed_open_wakes_nothing(void)
+{
+    /* A2DP reports DISCONNECTED for an open that never succeeded. */
+    acl_up(HEADSET, ESP_BT_STATUS_SUCCESS);
+    a2dp_connection(ESP_A2D_CONNECTION_STATE_DISCONNECTED, 7);
+    ASSERT_CALLS(0U, 0U);
+    /* The same with HFP open on that link: HFP still needs it. */
+    hfp_profile(HEADSET, true);
+    a2dp_connection(ESP_A2D_CONNECTION_STATE_DISCONNECTED, 7);
+    ASSERT_CALLS(0U, 0U);
+}
+
+void test_another_devices_profiles_leave_the_tracked_link_alone(void)
+{
+    acl_up(HEADSET, ESP_BT_STATUS_SUCCESS);
+    a2dp_connection(ESP_A2D_CONNECTION_STATE_CONNECTED, 7);
+    a2dp_audio(ESP_A2D_AUDIO_STATE_STARTED, 7);
+    ASSERT_CALLS(1U, 0U);
+    /* A second device opens and closes HFP while the headset streams. */
+    hfp_profile(OTHER, true);
+    hfp_profile(OTHER, false);
+    ASSERT_CALLS(1U, 0U);
+    a2dp_audio(ESP_A2D_AUDIO_STATE_STOPPED, 7);
+    ASSERT_CALLS(1U, 1U);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(HEADSET, s_last_bda, 6U);
+}
+
+void test_link_whose_open_was_not_noted_is_still_woken_after_streaming(void)
+{
+    /* A second headset takes over: its A2DP opens while the first link is
+     * still the tracked one, so the open is not noted. */
+    a2dp_reason(OTHER, true);
+    bt_link_note_profile(HEADSET, BT_LINK_PROFILE_A2DP, true, "A2DP open");
+    acl_down(OTHER);
+    a2dp_reason(HEADSET, true);
+    ASSERT_CALLS(2U, 0U);
+    bt_link_note_profile(HEADSET, BT_LINK_PROFILE_A2DP, false,
+                         "A2DP closed, no profile left");
+    ASSERT_CALLS(3U, 0U);
+    a2dp_reason(HEADSET, false);     /* the handler's next call: no effect */
+    ASSERT_CALLS(3U, 0U);
 }
 
 void test_null_arguments_are_ignored(void)
 {
+    bt_link_note_profile(NULL, BT_LINK_PROFILE_A2DP, false, NULL);
     bt_link_set_sniff_allowed(NULL, BT_LINK_ACTIVE_FOR_A2DP_AUDIO, false, NULL);
     bt_link_note_acl_changed(NULL);
     bt_events_gap_callback(ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT, NULL);
@@ -349,6 +473,14 @@ int main(void)
     RUN_TEST(test_failed_acl_attempt_to_the_same_address_changes_nothing);
     RUN_TEST(test_stop_arriving_after_the_link_is_gone_makes_no_call);
     RUN_TEST(test_late_stop_of_the_old_link_cannot_unblock_the_new_one);
+    RUN_TEST(test_idle_link_is_woken_when_its_only_profile_closes);
+    RUN_TEST(test_stopped_stream_then_close_wakes_the_link_again);
+    RUN_TEST(test_profile_reopening_on_the_same_link_gives_sniff_back);
+    RUN_TEST(test_a2dp_closing_with_hfp_open_leaves_sniff_alone);
+    RUN_TEST(test_hfp_closing_with_a2dp_open_leaves_sniff_alone);
+    RUN_TEST(test_failed_open_wakes_nothing);
+    RUN_TEST(test_another_devices_profiles_leave_the_tracked_link_alone);
+    RUN_TEST(test_link_whose_open_was_not_noted_is_still_woken_after_streaming);
     RUN_TEST(test_null_arguments_are_ignored);
     return UNITY_END();
 }

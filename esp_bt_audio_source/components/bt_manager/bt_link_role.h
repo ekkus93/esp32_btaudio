@@ -15,7 +15,30 @@ extern "C" {
 typedef enum {
     BT_LINK_ACTIVE_FOR_HFP_AUDIO = 1U << 0,
     BT_LINK_ACTIVE_FOR_A2DP_AUDIO = 1U << 1,
+    /* Set by bt_link_note_profile() only: no profile is left on the link. */
+    BT_LINK_ACTIVE_UNTIL_CLOSED = 1U << 2,
 } bt_link_active_reason_t;
+
+/* The profiles this firmware opens on a link. */
+typedef enum {
+    BT_LINK_PROFILE_A2DP = 1U << 0,
+    BT_LINK_PROFILE_HFP = 1U << 1,
+} bt_link_profile_t;
+
+/* Tell the sniff tracking that a profile to remote_bda opened or closed.
+ *
+ * When the last profile closes, the link is woken and kept out of sniff mode
+ * until it ends: Bluedroid asks for sniff the moment A2DP closes and
+ * disconnects the idle ACL 4 s later. As ACL central the ESP32 controller
+ * then takes 31 s to finish that disconnect (LMP response timeout, HCI 0x22)
+ * and a BlueZ peer is left refusing and ignoring connections until its
+ * adapter is restarted. Awake, the same disconnect completes in 0.1 s.
+ * A profile that opens on the same link gives sniff back.
+ *
+ * Call it for a close before dropping that profile's audio reason, so the
+ * policy is not switched on and off again. Bluetooth callback task only. */
+void bt_link_note_profile(const uint8_t *remote_bda, bt_link_profile_t profile,
+                          bool open, const char *tag);
 
 /* Add (allowed=false) or drop (allowed=true) one reason for keeping the link
  * to remote_bda out of ACL sniff mode. Block it while a SCO/eSCO audio link

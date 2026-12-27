@@ -18,6 +18,7 @@ static struct {
     bool valid;
     uint8_t bda[6];
     unsigned reasons;
+    unsigned profiles;      /* bt_link_profile_t bits that are open */
 } s_link;
 
 #ifdef UNIT_TEST
@@ -73,10 +74,51 @@ void bt_link_set_sniff_allowed(const uint8_t *remote_bda,
         memcpy(s_link.bda, remote_bda, sizeof(s_link.bda));
         s_link.valid = true;
         s_link.reasons = 0U;
+        s_link.profiles = 0U;
     }
     const bool was_blocked = s_link.reasons != 0U;
     s_link.reasons |= (unsigned)reason;
     if (!was_blocked) apply_policy(remote_bda, false, tag);
+}
+
+void bt_link_note_profile(const uint8_t *remote_bda, bt_link_profile_t profile,
+                          bool open, const char *tag)
+{
+    if (remote_bda == NULL) return;
+    if (open) {
+        if (!is_tracked(remote_bda)) {
+            /* Another device's profile must not take the tracking away from
+             * a link that has something noted against it. */
+            if (s_link.valid && (s_link.reasons != 0U || s_link.profiles != 0U)) {
+                return;
+            }
+            memcpy(s_link.bda, remote_bda, sizeof(s_link.bda));
+            s_link.valid = true;
+            s_link.reasons = 0U;
+            s_link.profiles = 0U;
+        }
+        s_link.profiles |= (unsigned)profile;
+        if ((s_link.reasons & (unsigned)BT_LINK_ACTIVE_UNTIL_CLOSED) != 0U) {
+            s_link.reasons &= ~(unsigned)BT_LINK_ACTIVE_UNTIL_CLOSED;
+            if (s_link.reasons == 0U) apply_policy(remote_bda, true, tag);
+        }
+        return;
+    }
+    /* A close for a link that is not tracked: another device, a failed open,
+     * or a link that is already gone. Nothing to keep awake. */
+    if (!is_tracked(remote_bda)) return;
+    const bool was_open = (s_link.profiles & (unsigned)profile) != 0U;
+    s_link.profiles &= ~(unsigned)profile;
+    if (s_link.profiles != 0U) return;
+    /* An open that was never noted (it came while another device's link was
+     * the tracked one) still counts if audio ran on it. A failed open on a
+     * link with nothing against it does not. */
+    if (!was_open && s_link.reasons == 0U) return;
+    /* The stack has just switched sniff back on for this link by itself, so
+     * make the call even when a reason was already held. No audio without a
+     * profile: this reason replaces the audio ones. */
+    s_link.reasons = (unsigned)BT_LINK_ACTIVE_UNTIL_CLOSED;
+    apply_policy(remote_bda, false, tag);
 }
 
 void bt_link_note_acl_changed(const uint8_t *remote_bda)
