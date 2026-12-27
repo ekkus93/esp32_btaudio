@@ -756,3 +756,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - eSCO settings with the headset (temporary `BTM_ReadEScoLinkParms` probe, removed): eSCO, interval 12 slots, retransmission window 2, 60 bytes each way, air mode 3 (mSBC) / 2 (CVSD). Same as kawa and arisu.
 - Bad-frame positions in a 14 s mSBC call (temporary recorder, removed): the first 19 frames, then 94 of about 1790 (5%) at irregular gaps (2 to 94 frames, no period). So after call start the loss looks like random radio errors, not a scheduling fault. Distance and obstacles between board and headset not known; TX power is the IDF default.
 - Checks: ctest 109/109, sanitizer scripts rc 0, prod build 0, sdkconfig unchanged, Unity build 0. Board on the clean build.
+
+## 2026-12-27T03:50:44Z - Claude Fable 5.2 - Headset call loss: S3 Wi-Fi and channel range ruled out, distance matters (no code change)
+
+- Uplink bad-frame rate in 22 s mSBC calls to the LG HBS750, headset 1-2 feet from the board: 5.3%, 2.6% with the S3 running; 3.4%, 4.1% with the S3 held in its bootloader (`esptool --after no_reset`, reset afterwards). The S3's Wi-Fi is not the cause. The user moved the headset closer during these runs; the earlier 12 s calls gave 10-11%.
+- Nearby 2.4 GHz Wi-Fi seen from kawa: channels 1, 6, 9 (strongest) and 11.
+- Channel map experiment inside one call (temporary `esp_bt_gap_set_afh_channels` switch, removed): all 79 channels 2.7%, BT 0-22 only 2.3%. No clear gain. Setting BT 59-78 (20 channels) mid-call hung the controller (task watchdog on CPU 0, btController spinning, every 5 s); the board had to be reflashed/reset. Do not set a minimal map during an eSCO call.
+- Not tried: BR/EDR TX power (IDF default 0 to +3 dBm, max +9 dBm; nothing in the firmware sets it), basic-rate EV3 packets instead of 2-EV3. The direction the user hears cannot be measured from the board.
