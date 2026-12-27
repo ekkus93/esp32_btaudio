@@ -137,6 +137,90 @@ static void test_hold_ends_when_heap_recovers_and_episodes_are_counted(void)
                            bt_manager_test_get_audio_processor_read_calls());
 }
 
+/* A standing queue in the stack: free heap rests two buffers low, and every
+ * further packet takes it under the reserve. Seen on a WROOM-32 with an LG
+ * HBS750 after STOP and START: 24 KB with the queue empty, 15.3 KB with two
+ * packets queued, 10.9 KB with three. */
+#define HEAP_QUEUE_EMPTY 24028U
+#define HEAP_ONE_QUEUED 19676U
+#define HEAP_TWO_QUEUED 15300U
+#define HEAP_THREE_QUEUED 10924U
+
+static void test_hold_lasts_until_the_stack_queue_has_emptied(void)
+{
+    uint8_t buffer[16];
+    bt_manager_test_set_audio_processor_read_result(ESP_OK, 16U);
+
+    bt_events_a2dp_test_set_free_heap(HEAP_TWO_QUEUED);
+    TEST_ASSERT_EQUAL_INT32(16, bt_events_a2dp_data_callback(buffer, 16));
+    bt_events_a2dp_test_set_free_heap(HEAP_THREE_QUEUED);
+    TEST_ASSERT_EQUAL_INT32(0, bt_events_a2dp_data_callback(buffer, 16));
+    /* Back above the reserve, but two and then one are still queued. */
+    bt_events_a2dp_test_set_free_heap(HEAP_TWO_QUEUED);
+    TEST_ASSERT_EQUAL_INT32(0, bt_events_a2dp_data_callback(buffer, 16));
+    bt_events_a2dp_test_set_free_heap(HEAP_ONE_QUEUED);
+    TEST_ASSERT_EQUAL_INT32(0, bt_events_a2dp_data_callback(buffer, 16));
+    bt_events_a2dp_test_set_free_heap(HEAP_QUEUE_EMPTY);
+    TEST_ASSERT_EQUAL_INT32(16, bt_events_a2dp_data_callback(buffer, 16));
+    /* From here one packet at a time: never under the reserve again. */
+    bt_events_a2dp_test_set_free_heap(HEAP_ONE_QUEUED);
+    TEST_ASSERT_EQUAL_INT32(16, bt_events_a2dp_data_callback(buffer, 16));
+
+    const bt_events_a2dp_data_diag_snapshot_t snapshot = data_snapshot();
+    TEST_ASSERT_EQUAL_UINT64(3U, snapshot.heap_held_reads);
+    TEST_ASSERT_EQUAL_UINT32(1U, snapshot.heap_hold_episodes);
+}
+
+static void test_wait_for_an_empty_queue_is_bounded(void)
+{
+    uint8_t buffer[16];
+    bt_manager_test_set_audio_processor_read_result(ESP_OK, 16U);
+
+    /* The heap is short for another reason: it never reaches the target. */
+    bt_events_a2dp_test_set_free_heap(HEAP_THREE_QUEUED);
+    TEST_ASSERT_EQUAL_INT32(0, bt_events_a2dp_data_callback(buffer, 16));
+    bt_events_a2dp_test_set_free_heap(HEAP_TWO_QUEUED);
+    for (unsigned i = 0U; i < 11U; ++i) {
+        TEST_ASSERT_EQUAL_INT32(0, bt_events_a2dp_data_callback(buffer, 16));
+    }
+    TEST_ASSERT_EQUAL_INT32(16, bt_events_a2dp_data_callback(buffer, 16));
+
+    const bt_events_a2dp_data_diag_snapshot_t snapshot = data_snapshot();
+    TEST_ASSERT_EQUAL_UINT64(12U, snapshot.heap_held_reads);
+    TEST_ASSERT_EQUAL_UINT32(1U, snapshot.heap_hold_episodes);
+}
+
+static void test_after_a_wait_that_ran_out_the_plain_reserve_rule_applies(void)
+{
+    uint8_t buffer[16];
+    bt_manager_test_set_audio_processor_read_result(ESP_OK, 16U);
+
+    bt_events_a2dp_test_set_free_heap(HEAP_THREE_QUEUED);
+    for (unsigned i = 0U; i < 12U; ++i) {
+        TEST_ASSERT_EQUAL_INT32(0, bt_events_a2dp_data_callback(buffer, 16));
+    }
+    bt_events_a2dp_test_set_free_heap(HEAP_TWO_QUEUED);
+    TEST_ASSERT_EQUAL_INT32(16, bt_events_a2dp_data_callback(buffer, 16));
+
+    /* The next dip is held for exactly as long as it lasts, as before. */
+    bt_events_a2dp_test_set_free_heap(HEAP_THREE_QUEUED);
+    TEST_ASSERT_EQUAL_INT32(0, bt_events_a2dp_data_callback(buffer, 16));
+    bt_events_a2dp_test_set_free_heap(HEAP_TWO_QUEUED);
+    TEST_ASSERT_EQUAL_INT32(16, bt_events_a2dp_data_callback(buffer, 16));
+
+    /* Once the heap has been seen above the target, draining is tried again. */
+    bt_events_a2dp_test_set_free_heap(HEAP_QUEUE_EMPTY);
+    TEST_ASSERT_EQUAL_INT32(16, bt_events_a2dp_data_callback(buffer, 16));
+    bt_events_a2dp_test_set_free_heap(HEAP_THREE_QUEUED);
+    TEST_ASSERT_EQUAL_INT32(0, bt_events_a2dp_data_callback(buffer, 16));
+    bt_events_a2dp_test_set_free_heap(HEAP_TWO_QUEUED);
+    TEST_ASSERT_EQUAL_INT32(0, bt_events_a2dp_data_callback(buffer, 16));
+
+    const bt_events_a2dp_data_diag_snapshot_t snapshot = data_snapshot();
+    TEST_ASSERT_EQUAL_UINT64(15U, snapshot.heap_held_reads);
+    TEST_ASSERT_EQUAL_UINT32(3U, snapshot.heap_hold_episodes);
+}
+
 static void test_low_heap_does_not_mask_a_read_failure(void)
 {
     uint8_t buffer[16];
@@ -159,6 +243,9 @@ int main(void)
     RUN_TEST(test_low_heap_returns_no_audio_but_still_consumes_it);
     RUN_TEST(test_heap_at_reserve_feeds_normally);
     RUN_TEST(test_hold_ends_when_heap_recovers_and_episodes_are_counted);
+    RUN_TEST(test_hold_lasts_until_the_stack_queue_has_emptied);
+    RUN_TEST(test_wait_for_an_empty_queue_is_bounded);
+    RUN_TEST(test_after_a_wait_that_ran_out_the_plain_reserve_rule_applies);
     RUN_TEST(test_low_heap_does_not_mask_a_read_failure);
     return UNITY_END();
 }

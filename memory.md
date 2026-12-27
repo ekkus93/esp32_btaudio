@@ -720,3 +720,12 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - On the 4 build the user confirmed a steady 10 s tone. Three calls in a row left streaming heap at 24.8 KB and a beep with 0 held reads. MIN_FREE fell to 2,328 bytes during a call start.
 - Starvation reproduced without a call: `STOP`/`START` cycles alternate between 24.9 KB and 16.1 KB free while streaming; at 16.1 KB a beep has held reads (12 in 11 s). The headset acknowledged one suspend only 6.7 s after `STOP`; a `START` before that gets "un-acked a2dp cmd: 3" and "start was not accepted (status 2)". What the missing 8.7 KB is (two media buffers?) is not found. `MEM` readings move by 4.1 KB per packet in flight, so compare several.
 - Rig: board on the AVDT_NUM_SEPS=4 build, connected to the headset (A2DP + HFP SLC, mode HFP_FULL). LAST_MAC is the headset.
+
+## 2026-12-27T03:18:27Z - Claude Fable 5.2 - A2DP starvation: standing 2-packet queue, fixed by draining during a hold
+
+- Heap maps (temporary `heap_caps_walk` output in `MEM`, removed) showed the "missing" 8.7 KB is two queued media packets of 4,352 bytes each, not a leak. The queue forms at `START` (0.4 s unsniff while audio is produced) and never shrinks. Rest level 15.3 KB instead of 24.0 KB; a third packet gives 10.9 KB, under the 12 KB reserve, so one read in two or three was dropped for as long as the stream ran.
+- Fix in `bt_events_a2dp_data.c`: once held, stay held until free heap reaches reserve + 2 packets (20,992), at most 12 reads; if the wait runs out, use the plain reserve rule until the heap has been seen above that level. 3 new host cases (11 in `test_a2dp_data_callback_diagnostics`).
+- Checks: ctest 109/109, sanitizer scripts rc 0, prod build 0, sdkconfig unchanged, Unity build 0. Hardware (LG HBS750): 6 `STOP`/`START` cycles, 0 held reads during a 10 s tone in each. A 1.4 s run of holds appeared once while the headset opened HFP during the stream.
+- The 17-read holds seen on the first headset build (tapping every 0.5 s) were not reproduced on this build; cause of that exact pattern not confirmed.
+- `MEM` and the heap walk are not atomic: free size moves by 4,352 per packet between them.
+- Rig: board on this build, streaming to the headset; headset opened HFP SLC by itself; HFP mode DISABLED after the reflash.

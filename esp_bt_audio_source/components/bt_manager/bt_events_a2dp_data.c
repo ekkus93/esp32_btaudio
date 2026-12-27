@@ -29,6 +29,29 @@
  * same size for the rest of the stack. */
 #define A2DP_FEED_HEAP_RESERVE_BYTES (12U * 1024U)
 
+/* Once held, stay held until the stack's queue has emptied.
+ *
+ * A start can leave two packets queued for good (the link needs 0.4 s to wake
+ * from sniff mode while the stack already produces audio), and nothing in the
+ * stack ever shortens that queue. Free heap then rests two buffers lower
+ * (about 15 KB instead of 24 KB on a WROOM-32) and every further packet takes
+ * it under the reserve: the feed dropped a read every 50 ms for as long as
+ * the stream ran, about 18 holds in a 10 s tone. Holding a few reads longer
+ * lets the queue run empty, after which the stream rests at the higher level
+ * and is not held again.
+ *
+ * Each queued packet takes 4,352 bytes of heap (the 4,112-byte buffer and its
+ * headers). The target is the reserve plus two of them: below it at least one
+ * packet is still queued on a board whose stream rests at about 24 KB.
+ *
+ * The wait is bounded, because the heap may be short for another reason and
+ * never reach the target. After a wait that ran out, the plain reserve rule
+ * applies again until the heap has been seen above the target. */
+#define A2DP_FEED_QUEUED_PACKET_BYTES 4352U
+#define A2DP_FEED_DRAIN_TARGET_BYTES \
+    (A2DP_FEED_HEAP_RESERVE_BYTES + 2U * A2DP_FEED_QUEUED_PACKET_BYTES)
+#define A2DP_FEED_DRAIN_MAX_READS 12U
+
 typedef struct {
     uint64_t audio_read_failures;
     esp_err_t last_audio_read_error;
@@ -37,6 +60,7 @@ typedef struct {
     uint32_t heap_hold_episodes;
     bool heap_hold_active;
     uint32_t heap_hold_reads_this_episode;
+    bool heap_drain_pointless;   /* the last wait for an empty queue ran out */
 } a2dp_data_diagnostics_t;
 
 /* The ESP-IDF A2DP source invokes its data callback serially. Only that
@@ -90,14 +114,29 @@ static size_t a2dp_feed_free_heap(void)
 static bool a2dp_feed_hold_for_heap(void)
 {
     const size_t free_heap = a2dp_feed_free_heap();
+    if (free_heap >= A2DP_FEED_DRAIN_TARGET_BYTES) {
+        s_a2dp_data_diag.heap_drain_pointless = false;
+    }
     if (free_heap >= A2DP_FEED_HEAP_RESERVE_BYTES) {
-        if (s_a2dp_data_diag.heap_hold_active) {
+        if (!s_a2dp_data_diag.heap_hold_active) {
+            return false;
+        }
+        const bool drained = free_heap >= A2DP_FEED_DRAIN_TARGET_BYTES;
+        const bool waited_enough =
+            s_a2dp_data_diag.heap_hold_reads_this_episode >=
+            A2DP_FEED_DRAIN_MAX_READS;
+        if (drained || waited_enough ||
+            s_a2dp_data_diag.heap_drain_pointless) {
+            if (!drained) {
+                s_a2dp_data_diag.heap_drain_pointless = true;
+            }
             s_a2dp_data_diag.heap_hold_active = false;
             ESP_LOGW(TAG, "A2DP feed resumed after %u held reads (free heap %u)",
                      (unsigned)s_a2dp_data_diag.heap_hold_reads_this_episode,
                      (unsigned)free_heap);
+            return false;
         }
-        return false;
+        /* Above the reserve, but packets are still queued: keep holding. */
     }
     if (!s_a2dp_data_diag.heap_hold_active) {
         s_a2dp_data_diag.heap_hold_active = true;
