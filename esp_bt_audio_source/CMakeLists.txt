@@ -10,9 +10,11 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # the same number caps how many of the peer's endpoints are kept from its
 # discovery answer (avdt_msg_prs_discover_rsp). A headset that lists a codec
 # we do not have first (LG HBS750: aptX, then SBC) then looks as if it had no
-# SBC endpoint and A2DP fails with "stream connection failed". Keep up to six
-# of the peer's endpoints; still register one of our own.
-idf_build_set_property(COMPILE_DEFINITIONS "AVDT_NUM_SEPS=6" APPEND)
+# SBC endpoint and A2DP fails with "stream connection failed". Keep up to four
+# of the peer's endpoints; still register one of our own. Each one costs 448
+# bytes of RAM that is never freed, and this heap is short: two was not enough
+# for that headset, four is, six worked but is not needed.
+idf_build_set_property(COMPILE_DEFINITIONS "AVDT_NUM_SEPS=4" APPEND)
 idf_build_set_property(COMPILE_DEFINITIONS "BTA_AV_MAX_SEPS=1" APPEND)
 project(esp_bt_audio_source)
 

@@ -216,6 +216,8 @@ Found on the way, none fixed here:
    - Fix: `AVDT_NUM_SEPS=6` and `BTA_AV_MAX_SEPS=1` as build-wide compile definitions in `esp_bt_audio_source/CMakeLists.txt`. Up to six peer endpoints are kept; the board still registers one. `sdkconfig` unchanged.
    - On hardware: `CONNECT` to the headset connected in 3.6 s, board central, stream started, two beeps sent. Before: status 3 on every one of about 15 attempts.
    - Limits: one connect on the fixed build so far. Whether the user heard the beeps is not confirmed. Not yet re-checked with kawa after this change. No host test (stack configuration).
+   - Later the same day: reduced to `AVDT_NUM_SEPS=4`. Each kept endpoint costs 448 bytes of static RAM (`sizeof(tAVDT_SCB)`). With 2 the headset's music was refused again (SBC is its third or fourth endpoint); with 4 it connected at boot by itself and the user heard a steady 10 s tone, with and without the hands-free link.
+   - Open: the stream can starve ("tapping" in the headset, one packet about every 0.5 s, `A2DP feed held back` in the log). Free heap while streaming is then about 16.1 KB instead of 24.8 KB, and each 4.1 KB media packet takes it under the 12 KB feed reserve. Reproduced with `STOP` then `START` on the headset (every second cycle in three); in one of them `START` arrived before the headset had acknowledged the suspend, 6.7 s after `STOP` ("A2DP start was not accepted (status 2)"). What holds the 8.7 KB is not found. Lowest free heap during a call start: 2,328 bytes.
    - Found on the way: `CONNECT` to a second device while another peer still holds an ACL with no profile on it fails at once (SDP error 0x09 from "connection limit exceeded", A2DP status 2) and is not retried. Not fixed.
 
 ### R2 with a physical headset, 2026-12-26

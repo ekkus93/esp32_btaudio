@@ -712,3 +712,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Not done: listening check by the user; a hang-up landing exactly inside the ~50 ms suspend window.
 - `docs/PR5_DUPLEX_REVIEW_FIXES_TODO.md`: R2 ticked, results table added. All hardware items in that file are now ticked.
 - Rig: board streaming to the headset with HFP SLC up, mode HFP_FULL. Logs in scratchpad: `r2_a.log`, `r2_b_*.log`, `r2_c.log`.
+
+## 2026-12-27T03:06:34Z - Claude Fable 5.2 - Headset audible; AVDT_NUM_SEPS cut to 4; stream starvation found
+
+- User heard "tapping" on the 1536736e build after the R2 calls: the A2DP feed was held back almost all the time (free heap 15.1 KB at rest, 10.7 KB with one 4.1 KB packet out, reserve 12 KB), so one packet went out about every 0.5 s. The R2 event counts stand, but music after those calls was not playing properly.
+- `AVDT_NUM_SEPS`: 448 bytes each (`sizeof(tAVDT_SCB)` via gdb on the ELF). 2 -> headset A2DP refused again (status 3). 4 -> works. Committed 4.
+- On the 4 build the user confirmed a steady 10 s tone. Three calls in a row left streaming heap at 24.8 KB and a beep with 0 held reads. MIN_FREE fell to 2,328 bytes during a call start.
+- Starvation reproduced without a call: `STOP`/`START` cycles alternate between 24.9 KB and 16.1 KB free while streaming; at 16.1 KB a beep has held reads (12 in 11 s). The headset acknowledged one suspend only 6.7 s after `STOP`; a `START` before that gets "un-acked a2dp cmd: 3" and "start was not accepted (status 2)". What the missing 8.7 KB is (two media buffers?) is not found. `MEM` readings move by 4.1 KB per packet in flight, so compare several.
+- Rig: board on the AVDT_NUM_SEPS=4 build, connected to the headset (A2DP + HFP SLC, mode HFP_FULL). LAST_MAC is the headset.
