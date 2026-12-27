@@ -967,6 +967,28 @@ void test_f4_start_acknowledged_but_never_started(void)
     TEST_ASSERT_EQUAL_STRING("PSSSPS", s_media.order);
 }
 
+/* What SCAN asks: busy from call setup until the music has its restart. */
+void test_audio_busy_covers_the_whole_call(void)
+{
+    uint32_t generation = begin_session(BT_DUPLEX_MODE_HFP_FULL_DUPLEX);
+    connect_hfp(generation);                     /* no music at all */
+    TEST_ASSERT_FALSE(bt_manager_hfp_audio_busy_locked());
+    sco_state(generation, BT_HFP_AUDIO_CONNECTING);
+    TEST_ASSERT_TRUE(bt_manager_hfp_audio_busy_locked());
+    sco_state(generation, BT_HFP_AUDIO_CONNECTED_MSBC);
+    TEST_ASSERT_TRUE(bt_manager_hfp_audio_busy_locked());
+    disconnect_sco(generation);
+    TEST_ASSERT_FALSE(bt_manager_hfp_audio_busy_locked());
+}
+
+void test_audio_busy_until_restart_happened(void)
+{
+    uint32_t generation = restart_requested();   /* call over, start sent */
+    TEST_ASSERT_TRUE(bt_manager_hfp_audio_busy_locked());
+    a2dp_audio(generation, BT_A2DP_AUDIO_STARTED);
+    TEST_ASSERT_FALSE(bt_manager_hfp_audio_busy_locked());
+}
+
 void test_f4_suspend_acknowledged_but_never_suspended(void)
 {
     uint32_t generation = call_on_streaming_headset();
@@ -1411,6 +1433,8 @@ int main(void)
     RUN_TEST(test_handoff_suspend_refused_by_the_stack_releases_the_request);
     RUN_TEST(test_handoff_never_runs_two_readers_across_back_to_back_calls);
     RUN_TEST(test_f4_start_acknowledged_but_never_started);
+    RUN_TEST(test_audio_busy_covers_the_whole_call);
+    RUN_TEST(test_audio_busy_until_restart_happened);
     RUN_TEST(test_f4_suspend_acknowledged_but_never_suspended);
     RUN_TEST(test_f4_missing_answers_are_bounded_too);
     RUN_TEST(test_f4_requests_not_taken_are_retried_without_any_event);

@@ -429,6 +429,15 @@ bool bt_manager_hfp_note_user_play_locked(void)
     return false;
 }
 
+bool bt_manager_hfp_audio_busy_locked(void)
+{
+    if (s_stream.handoff != A2DP_HANDOFF_IDLE) return true;
+    bt_duplex_snapshot_t duplex;
+    return bt_duplex_get_snapshot(&duplex) == ESP_OK &&
+           duplex.hfp_audio_state != BT_HFP_AUDIO_DISCONNECTED &&
+           duplex.hfp_audio_state != BT_HFP_AUDIO_FAULTED;
+}
+
 void bt_manager_hfp_media_deadline(uint32_t op_id)
 {
     if (op_id == 0U || bt_ctx_lock(PLATFORM_WAIT_FOREVER) != ESP_OK) return;

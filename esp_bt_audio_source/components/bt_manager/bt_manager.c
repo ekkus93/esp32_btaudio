@@ -662,7 +662,7 @@ MAYBE_WEAK int bt_manager_start_scan(void) {
     extern int bt_manager_forced_start_failure(void);
     if (bt_manager_forced_start_failure()) return -1;
 #endif
-    return (bt_start_scan() == ESP_OK) ? 0 : -1;
+    return bt_start_scan();
 }
 
 MAYBE_WEAK int bt_manager_start_pair(const char* mac) {

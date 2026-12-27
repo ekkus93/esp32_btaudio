@@ -21,16 +21,17 @@ extern int bt_get_streaming_state_int(void);
 cmd_status_t cmd_handle_scan(const cmd_context_t *ctx)
 {
     (void)ctx;
+#if defined(ESP_PLATFORM) || defined(UNIT_TEST)
+    const int err = bt_manager_start_scan();
+    if (err == ESP_OK) {
 #ifdef ESP_PLATFORM
-    if (bt_manager_start_scan() == ESP_OK) {
         cmd_send_response("OK", "SCAN", "STARTED", NULL);
-    }
-    else {
-        cmd_send_response("ERR", "SCAN", "FAILED", NULL);
-    }
-#elif defined(UNIT_TEST)
-    if (bt_manager_start_scan() == ESP_OK) {
+#else
         cmd_send_response("OK", "SCAN", "MOCK_STARTED", NULL);
+#endif
+    }
+    else if (err == ESP_ERR_INVALID_STATE) {
+        cmd_send_response("ERR", "SCAN", "BUSY", "AUDIO_ACTIVE");
     }
     else {
         cmd_send_response("ERR", "SCAN", "FAILED", NULL);

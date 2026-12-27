@@ -177,6 +177,12 @@ __attribute__((weak)) bool bt_manager_hfp_note_user_pause_locked(void) {
     return s_handoff_takes_requests;
 }
 
+static bool s_hfp_audio_busy;
+void bt_manager_test_set_hfp_audio_busy(bool busy) { s_hfp_audio_busy = busy; }
+__attribute__((weak)) bool bt_manager_hfp_audio_busy_locked(void) {
+    return s_hfp_audio_busy;
+}
+
 __attribute__((weak)) bool bt_manager_hfp_note_user_play_locked(void) {
     s_user_plays++;
     return s_handoff_takes_requests;

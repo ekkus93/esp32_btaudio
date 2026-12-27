@@ -180,6 +180,10 @@ bool bt_manager_hfp_policy_reader_running_for_test(void);
  * playback path); the caller then sends no media command. */
 bool bt_manager_hfp_note_user_pause_locked(void);
 bool bt_manager_hfp_note_user_play_locked(void);
+/* True while a call is up or changing state, or while music that was paused
+ * for a call is still owed its restart. Playback without a call is not
+ * reported here; bt_ctx.audio_playing has that. */
+bool bt_manager_hfp_audio_busy_locked(void);
 bt_duplex_mode_t bt_manager_hfp_configured_mode_locked(void);
 esp_err_t bt_manager_hfp_policy_refresh_locked(void);
 void bt_manager_hfp_policy_copy_locked(bt_duplex_policy_snapshot_t *out);

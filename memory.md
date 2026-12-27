@@ -933,3 +933,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - User decision: bt_start_audio needs more than 18 KiB free DRAM (was 24). Kawa: music started after 6 of 6 reconnects, none refused; resumed after 4 of 4 calls. Lowest free heap 5.3 KB.
 - Correction to the previous entry: SCAN during music does still starve the stream. 4 of 5 scans gave 266-423 feed holds, also straight after a boot, so the limit is not the cause. H4 stays open.
 - Host 110/110, device build clean, sdkconfig unchanged. The WROOM32 runs this build.
+
+## 2026-12-27T17:40:16Z - Claude Opus 5.6 - SCAN is refused while music or a call is running
+
+- User decision (H4). Answer: ERR|SCAN|BUSY|AUDIO_ACTIVE. Also covers a call being set up and music still owed its restart after a call (bt_manager_hfp_audio_busy_locked). STOP first, then SCAN.
+- The S3's scan button is not affected: ctrl.c disconnects the headset before it sends SCAN (read in the code, not run).
+- Kawa: refused during music, call and right after a call; ran normally with the music stopped. Not covered: music starting while a scan is already running.
+- Host 110/110, sanitizers 17/17, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build.
+- The last scan found the LG HBS750 (00:18:6B:76:D7:1C), so it was switched on and discoverable then.

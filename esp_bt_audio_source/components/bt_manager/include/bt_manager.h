@@ -345,6 +345,8 @@ bt_err_t bt_set_pin(const char* pin);
 bool bt_pairing_get_pending_request(bt_pairing_request_info_t* info);
 
 /* Legacy int-returning helpers used by command_interface and some host tests. */
+/* 0 when started, ESP_ERR_INVALID_STATE while music or a call is running,
+ * another value on failure. */
 int bt_manager_start_scan(void);
 int bt_manager_pair(const char* mac);
 int bt_manager_connect(const char* mac);

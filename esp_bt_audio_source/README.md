@@ -33,7 +33,7 @@ Commands are sent over UART (USB console or GPIO16/17 secondary port). Each comm
 | `HELP` | `HELP` | Show list of all commands | `OK\|HELP\|DONE` |
 | `STATUS` | `STATUS` | Get system status | `OK\|STATUS\|CURRENT\|MUTE=0,SAMPLE_RATE=44100,PAIRED_COUNT=2` |
 | `VERSION` | `VERSION` | Get firmware version | `OK\|VERSION\|1.0.0` |
-| `SCAN` | `SCAN` | Start Bluetooth scan | `OK\|SCAN\|STARTED` |
+| `SCAN` | `SCAN` | Start Bluetooth scan (refused while music or a call is running) | `OK\|SCAN\|STARTED`, `ERR\|SCAN\|BUSY\|AUDIO_ACTIVE` |
 | `CONNECT` | `CONNECT <MAC>` | Connect by MAC address | `OK\|CONNECT\|INITIATED` |
 | `CONNECT_NAME` | `CONNECT_NAME <NAME>` | Connect by device name | `OK\|CONNECT_NAME\|INITIATED` |
 | `DISCONNECT` | `DISCONNECT` | Disconnect current connection | `OK\|DISCONNECT\|DONE` |
