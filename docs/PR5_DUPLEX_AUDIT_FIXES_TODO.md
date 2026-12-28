@@ -220,7 +220,11 @@ Obtain explicit confirmation before flashing either board or writing to the WROO
   - None of the five tries reached it. It answers a page only after 2.8 to 3.7 s (6 of 6 manual connects), and tries paged for 2.56 s. Tries 2, 4 and 5 now page for 5.12 s; 1 and 3 stay short so that another device can get in (`test_a_round_has_short_and_long_pages`).
   - A half-open link lost at the edge of the range (0x08) was taken for a peer that cannot stand the central role (see H3 Roles), and the headset was accepted as peripheral from then on. A supervision timeout no longer counts (`test_accept_role_is_learned_from_a_dead_link`).
 
-  A manual CONNECT afterwards streamed at once, with sniff blocked again without a prior suspend. Open: automatic reconnection after a range loss with the new build, and a call after it.
+  A manual CONNECT afterwards streamed at once, with sniff blocked again without a prior suspend.
+
+  Second range loss, build `c6a9fba8`: 0x08 again, and the board then stayed in "connecting" for more than six minutes. The headset called in while the board paged it; its link came up, then the board's page failed and Bluedroid applied that failure to the link that was up. It forgot the link, the controller kept it, every new try got "connection exists", and no failure was reported. Such a failure is no longer passed on (`__wrap_btm_acl_connected` in `bt_acl_accept_role.c`; device only, no host test). Provoked with kawa: 4 of 4 links kept, 3 of them with music at once; the fourth carried no data at all and ended with 0x08 after 30 s, after which kawa connected. So the worst case is about 30 s, not for ever.
+
+  Open: automatic reconnection of the headset after a range loss with this build, and a call after it.
 - [ ] **H3 · Reconnect** — With two peers, capture target addresses, timeout settings, takeover, cancellation, five failed ordinary pages, no sixth and a later successful connection. Include an incoming connection racing boot.
 
   Seen once, `98a11d8e`: kawa connected in while the boot connect was running; the link was replaced about 10 s later and streaming resumed without help. Open: the rest.

@@ -38,9 +38,18 @@
  *
  * The role is not changed afterwards; see bt_link_role.c.
  *
+ * Both at once. When this device pages a peer and the peer connects in at the
+ * same moment, the incoming link comes up and the controller goes on paging.
+ * The page then fails, and Bluedroid applies that failure to the link that is
+ * up: it forgets it, while the controller and the peer keep it. With a profile
+ * open that closed the profile (bt_link_drop_forgotten_acl() cleans up); with
+ * the music connection still being opened nothing was reported at all, and the
+ * board stayed in "connecting" for good (LG headset coming back into range).
+ * The failure of a page to a peer whose link is up is therefore not passed on.
+ *
  * The linker's --wrap (see CMakeLists.txt) routes Bluedroid's calls of
- * btsnd_hcic_accept_conn() and btsnd_hcic_create_conn() here, on Bluedroid's
- * own task.
+ * btsnd_hcic_accept_conn() and btsnd_hcic_create_conn() here, and the reports
+ * of links to btm_acl_connected(), on Bluedroid's own task.
  */
 #include "bt_real_stack.h"
 
@@ -110,6 +119,28 @@ bool __wrap_btsnd_hcic_create_conn(uint8_t *dest, uint16_t packet_types,
     return __real_btsnd_hcic_create_conn(dest, packet_types,
                                          page_scan_rep_mode, page_scan_mode,
                                          clock_offset, allow_switch);
+}
+
+/* stack/acl_hci_link_interface.h, stack/btm_api.h */
+void __real_btm_acl_connected(uint8_t *bda, uint16_t handle, uint8_t link_type,
+                              uint8_t enc_mode, uint8_t status);
+extern uint8_t BTM_IsAclConnectionUp(uint8_t *remote_bda, uint8_t transport);
+#define LINK_TYPE_ACL 1U             /* HCI_LINK_TYPE_ACL */
+#define TRANSPORT_BR_EDR 1U          /* BT_TRANSPORT_BR_EDR */
+
+void __wrap_btm_acl_connected(uint8_t *bda, uint16_t handle, uint8_t link_type,
+                              uint8_t enc_mode, uint8_t status)
+{
+#if ESP_IDF_VERSION_MAJOR == 6 && ESP_IDF_VERSION_MINOR == 1
+    if (link_type == LINK_TYPE_ACL && status != 0U &&
+        BTM_IsAclConnectionUp(bda, TRANSPORT_BR_EDR) != 0U) {
+        ESP_LOGW("BT_LINK_ROLE",
+                 "our page to a peer that connected in meanwhile ended "
+                 "(status 0x%x): its link stays", (unsigned)status);
+        return;
+    }
+#endif
+    __real_btm_acl_connected(bda, handle, link_type, enc_mode, status);
 }
 
 #endif

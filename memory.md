@@ -1014,3 +1014,11 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - A link lost to range was mistaken for a peer that cannot stand the central role; 0x08 no longer counts.
 - Host 111/111, sanitizers 17/17, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build, connected to the headset.
 - Open: a second range loss to confirm the automatic reconnect, then a call (H2). H1 rare ordering.
+
+## 2026-12-28T04:55:46Z - Claude Opus 5.6 - Board stuck in "connecting" after a range loss, fixed
+
+- Second range loss with the LG headset: board and headset paged each other, the failure of the board's page was applied by Bluedroid to the headset's good link, and the board hung in "connecting" for over six minutes. The failure is now dropped when the peer's link is up.
+- Provoked with kawa: 4 of 4 links kept, 3 with music at once, one dead link ended by itself after 30 s.
+- User: the tone was clean until the link dropped.
+- Host 111/111, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build.
+- Open: a third range loss to confirm the automatic reconnect, then a call (H2). H1 rare ordering.

@@ -91,15 +91,17 @@ endif()
 set_source_files_properties(bt_hfp_plc.c PROPERTIES COMPILE_OPTIONS "-O2")
 
 # bt_acl_accept_role.c replaces the role Bluedroid asks for when it accepts an
-# incoming link, and withholds the role switch it offers when it opens one
-# (see that file). The -u keeps the wrapper in the link: nothing
+# incoming link, withholds the role switch it offers when it opens one, and
+# keeps the failure of a page from ending a link that is up (see that file). The -u keeps the wrapper in the link: nothing
 # else refers to it by name.
 if(CONFIG_BT_ENABLED AND NOT CONFIG_APP_NO_BLOBS)
     target_link_libraries(${COMPONENT_LIB} INTERFACE
         "-Wl,--wrap=btsnd_hcic_accept_conn"
         "-u __wrap_btsnd_hcic_accept_conn"
         "-Wl,--wrap=btsnd_hcic_create_conn"
-        "-u __wrap_btsnd_hcic_create_conn")
+        "-u __wrap_btsnd_hcic_create_conn"
+        "-Wl,--wrap=btm_acl_connected"
+        "-u __wrap_btm_acl_connected")
 endif()
 
 # bt_a2dp_tx_shrink.c gives back the unused three quarters of every A2DP media
