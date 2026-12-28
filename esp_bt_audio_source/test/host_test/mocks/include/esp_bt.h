@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 // Status codes
+#define ESP_BT_STATUS_BASE_FOR_HCI_ERR 0x0100  /* as in the real header */
 typedef enum {
     ESP_BT_STATUS_SUCCESS = 0,
     ESP_BT_STATUS_FAIL,

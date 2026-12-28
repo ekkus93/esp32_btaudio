@@ -95,21 +95,26 @@ void test_accept_role_is_learned_from_a_dead_link(void)
     /* A profile opened: whatever ends the link later proves nothing. */
     bt_link_accept_note(FINE, BT_LINK_ACCEPT_CENTRAL, 1000U);
     bt_link_accept_note_profile_open(FINE);
-    TEST_ASSERT_FALSE(bt_link_accept_note_closed(FINE, 60000U));
+    TEST_ASSERT_FALSE(bt_link_accept_note_closed(FINE, 60000U, false));
     /* Closed quickly: a service search. */
     bt_link_accept_note(FINE, BT_LINK_ACCEPT_CENTRAL, 1000U);
-    TEST_ASSERT_FALSE(bt_link_accept_note_closed(FINE, 1000U + 4999U));
+    TEST_ASSERT_FALSE(bt_link_accept_note_closed(FINE, 1000U + 4999U, false));
     /* No profile, but as peripheral: not the role's fault. */
     bt_link_accept_note(FINE, BT_LINK_ACCEPT_PERIPHERAL, 1000U);
     TEST_ASSERT_TRUE(bt_link_accepted_as_peripheral(FINE));
-    TEST_ASSERT_FALSE(bt_link_accept_note_closed(FINE, 60000U));
+    TEST_ASSERT_FALSE(bt_link_accept_note_closed(FINE, 60000U, false));
     TEST_ASSERT_FALSE(bt_link_accepted_as_peripheral(FINE));
+    TEST_ASSERT_FALSE(bt_link_accept_central_failed(FINE));
+
+    /* No profile, as central, but the peer went out of range. */
+    bt_link_accept_note(FINE, BT_LINK_ACCEPT_CENTRAL, 1000U);
+    TEST_ASSERT_FALSE(bt_link_accept_note_closed(FINE, 60000U, true));
     TEST_ASSERT_FALSE(bt_link_accept_central_failed(FINE));
 
     /* Dead. The clock may wrap meanwhile. */
     bt_link_accept_note(DEAD, BT_LINK_ACCEPT_CENTRAL, UINT32_MAX - 1000U);
-    TEST_ASSERT_FALSE(bt_link_accept_note_closed(FINE, 4000U));
-    TEST_ASSERT_TRUE(bt_link_accept_note_closed(DEAD, 4000U));
+    TEST_ASSERT_FALSE(bt_link_accept_note_closed(FINE, 4000U, false));
+    TEST_ASSERT_TRUE(bt_link_accept_note_closed(DEAD, 4000U, false));
     TEST_ASSERT_TRUE(bt_link_accept_central_failed(DEAD));
     TEST_ASSERT_FALSE(bt_link_accept_central_failed(FINE));
     TEST_ASSERT_EQUAL_UINT8(BT_LINK_ACCEPT_PERIPHERAL,

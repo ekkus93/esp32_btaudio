@@ -213,7 +213,14 @@ Obtain explicit confirmation before flashing either board or writing to the WROO
 
   Partly done, kawa (`9ae00497` and the role fix after it): Bluetooth cut during music, reason 0x15 (kawa signs off when it is switched off, so this was not a supervision timeout). Order: link closed, stream stopped, A2DP disconnected, reconnect started. After a 10 s cut (2 of 2) the second try connected, sniff was blocked again without a prior suspend, and the music started by itself; the tone after it was clean. Headset: 20 minutes of tones, never lost. Open: a silent loss (0x08), the headset, the second peer.
 
-  Second peer, kawa streaming, arisu (Realtek) joining: refused cleanly, left again after 4 s; kawa's stream did not stop and no packet was dropped. In a call: 4 of 1,364 packets lost while arisu joined and left, 1 of 937 before, 3 of 938 after. Open now: the silent loss (0x08) and the headset.
+  Second peer, kawa streaming, arisu (Realtek) joining: refused cleanly, left again after 4 s; kawa's stream did not stop and no packet was dropped. In a call: 4 of 1,364 packets lost while arisu joined and left, 1 of 937 before, 3 of 938 after. The silent loss and the headset follow.
+
+  Headset (LG HBS750) carried out of range during a tone, build `7813aea4`: link closed with reason 0x08 (supervision timeout), stream stopped, A2DP disconnected, reconnect started, in that order. Two faults found:
+
+  - None of the five tries reached it. It answers a page only after 2.8 to 3.7 s (6 of 6 manual connects), and tries paged for 2.56 s. Tries 2, 4 and 5 now page for 5.12 s; 1 and 3 stay short so that another device can get in (`test_a_round_has_short_and_long_pages`).
+  - A half-open link lost at the edge of the range (0x08) was taken for a peer that cannot stand the central role (see H3 Roles), and the headset was accepted as peripheral from then on. A supervision timeout no longer counts (`test_accept_role_is_learned_from_a_dead_link`).
+
+  A manual CONNECT afterwards streamed at once, with sniff blocked again without a prior suspend. Open: automatic reconnection after a range loss with the new build, and a call after it.
 - [ ] **H3 · Reconnect** — With two peers, capture target addresses, timeout settings, takeover, cancellation, five failed ordinary pages, no sixth and a later successful connection. Include an incoming connection racing boot.
 
   Seen once, `98a11d8e`: kawa connected in while the boot connect was running; the link was replaced about 10 s later and streaming resumed without help. Open: the rest.

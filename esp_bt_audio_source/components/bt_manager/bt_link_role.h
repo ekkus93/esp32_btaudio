@@ -89,8 +89,10 @@ uint8_t bt_link_accept_role(bool can_switch, unsigned links, bool paging,
 void bt_link_accept_note(const uint8_t *remote_bda, uint8_t role,
                          uint32_t now_ms);
 void bt_link_accept_note_profile_open(const uint8_t *remote_bda);
-/* The link ended. True if that marked the peer just now. */
-bool bt_link_accept_note_closed(const uint8_t *remote_bda, uint32_t now_ms);
+/* The link ended. True if that marked the peer just now. lost: by supervision
+ * timeout; the peer was out of range, which says nothing about the role. */
+bool bt_link_accept_note_closed(const uint8_t *remote_bda, uint32_t now_ms,
+                                bool lost);
 bool bt_link_accept_central_failed(const uint8_t *remote_bda);
 /* The current link to this peer was accepted as peripheral. */
 bool bt_link_accepted_as_peripheral(const uint8_t *remote_bda);

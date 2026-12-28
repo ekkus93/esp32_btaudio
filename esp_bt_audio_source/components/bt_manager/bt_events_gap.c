@@ -5,10 +5,15 @@
 #include "esp_log.h"
 #include "platform_timing.h"
 
+/* HCI "connection timeout" as the GAP events report it. */
+#define ACL_LOST ((esp_bt_status_t)(ESP_BT_STATUS_BASE_FOR_HCI_ERR + 0x08))
+
 /* A link that ended, or never came up. */
-static void note_accepted_link_closed(const uint8_t *bda)
+static void note_accepted_link_closed(const uint8_t *bda,
+                                      esp_bt_status_t reason)
 {
-    if (bt_link_accept_note_closed(bda, (uint32_t)platform_get_time_ms())) {
+    if (bt_link_accept_note_closed(bda, (uint32_t)platform_get_time_ms(),
+                                   reason == ACL_LOST)) {
         ESP_LOGW("BT_LINK_ROLE", "link was dead with this device as central: "
                  "accepting this peer as peripheral from now on");
     }
@@ -22,7 +27,8 @@ static void handle_acl_event(esp_bt_gap_cb_event_t event,
     if (param == NULL) return;
     if (event == ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT) {
         if (param->acl_conn_cmpl_stat.stat != ESP_BT_STATUS_SUCCESS) {
-            note_accepted_link_closed(param->acl_conn_cmpl_stat.bda);
+            note_accepted_link_closed(param->acl_conn_cmpl_stat.bda,
+                                      param->acl_conn_cmpl_stat.stat);
             bt_connection_manager_note_incoming_link(
                 param->acl_conn_cmpl_stat.bda, false);
             return;
@@ -38,7 +44,8 @@ static void handle_acl_event(esp_bt_gap_cb_event_t event,
     } else if (event == ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT) {
         bt_link_note_acl_changed(param->acl_disconn_cmpl_stat.bda);
         bt_link_acl_note_down(param->acl_disconn_cmpl_stat.bda);
-        note_accepted_link_closed(param->acl_disconn_cmpl_stat.bda);
+        note_accepted_link_closed(param->acl_disconn_cmpl_stat.bda,
+                                  param->acl_disconn_cmpl_stat.reason);
         bt_connection_manager_note_acl_disconnected(
             param->acl_disconn_cmpl_stat.bda);
     } else if (event == ESP_BT_GAP_MODE_CHG_EVT) {

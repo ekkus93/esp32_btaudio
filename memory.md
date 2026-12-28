@@ -1007,3 +1007,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - 24 takeovers with the fix: 22 in, with music and hands-free. One page went unheard (the board pages itself for 2.6 s and else listens 11 ms every 1.28 s), one hit the known dead link after closing from both ends.
 - Host 111/111, sanitizers 17/17, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build, connected to kawa. arisu's Bluetooth is off again.
 - Open: H1 rare ordering, H2 silent loss and headset.
+
+## 2026-12-28T04:43:15Z - Claude Opus 5.6 - Headset out of range: two faults found and fixed
+
+- First silent loss captured (0x08) with the LG headset. The automatic tries never reached it: it answers after 2.8-3.7 s, they paged 2.56 s. Tries 2, 4 and 5 now page 5.12 s.
+- A link lost to range was mistaken for a peer that cannot stand the central role; 0x08 no longer counts.
+- Host 111/111, sanitizers 17/17, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build, connected to the headset.
+- Open: a second range loss to confirm the automatic reconnect, then a call (H2). H1 rare ordering.

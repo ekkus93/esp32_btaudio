@@ -281,9 +281,12 @@ static bool rc_read_armed(uint32_t *op_id, uint32_t *due_lo)
 
 #if BT_RECONNECT_REAL_OPS
 /* While the board pages the old headset it cannot be reached by anyone
- * else. Retries therefore page for 2.56 s, not the stack's 5.12 s: with the
- * 4 s pause that leaves a listening gap in any 5 s stretch, which is how
- * long a headset trying to connect to us keeps paging. Units of 0.625 ms. */
+ * else. A page of 2.56 s, not the stack's 5.12 s, leaves a listening gap in
+ * any 5 s stretch, which is how long a headset trying to connect to us keeps
+ * paging. But the first 2.56 s of a page use only half of the frequencies,
+ * and some headsets listen on the other half: an LG HBS750 answered after 2.8
+ * to 3.7 s every time, so short pages never reached it. Tries 1 and 3 are
+ * therefore short, 2, 4 and 5 long (rc_page_short()). Units of 0.625 ms. */
 #define BT_RECONNECT_PAGE_TIMEOUT 0x1000
 #define BT_DEFAULT_PAGE_TIMEOUT   0x2000
 
@@ -610,6 +613,12 @@ static bool rc_wait_for_other_link_locked(const uint8_t addr[6])
     return false;
 }
 
+/* The page length of a round's next try, after done earlier ones. */
+static bool rc_page_short(uint8_t done)
+{
+    return done == 0U || done == 2U;
+}
+
 /* Everything scheduled or submitted so far loses its authority. */
 static void rc_invalidate_locked(void)
 {
@@ -854,7 +863,8 @@ void bt_connection_manager_reconnect_work(uint32_t op_id)
     s_rc.phase = RC_SUBMITTING;
     s_rc.in_call = false;
     s_rc.page_short_wanted =
-        kind == RC_KIND_ORDINARY ? !s_rc.next_page_full : false;
+        kind == RC_KIND_ORDINARY && !s_rc.next_page_full &&
+        rc_page_short(s_reconnect_attempts);
     rc_unlock();
 
     rc_sync_page_timeout();

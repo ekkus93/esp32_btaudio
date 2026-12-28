@@ -540,7 +540,21 @@ void test_r6_candidate_that_leaves_during_the_retry_wait_is_dropped(void)
     TEST_ASSERT_EQUAL_UINT32(4000U, fake_reconnect_timer_delay_ms());
     wait_and_submit();
     TEST_ASSERT_EQUAL_size_t(2U, fake_reconnect_opens_to(HEADSET_MAC));
-    TEST_ASSERT_TRUE(fake_reconnect_page_timeout_is_short());    /* retries */
+    TEST_ASSERT_FALSE(fake_reconnect_page_timeout_is_short());   /* try 2: long */
+}
+
+/* Short pages let another headset in, but some headsets answer only a long
+ * one. */
+void test_a_round_has_short_and_long_pages(void)
+{
+    static const bool SHORT[5] = {true, false, true, false, false};
+    lose_headset();
+    for (int i = 0; i < 5; i++) {
+        wait_and_submit();
+        TEST_ASSERT_EQUAL(SHORT[i], fake_reconnect_page_timeout_is_short());
+        open_fails();
+    }
+    assert_nothing_more_happens(5U);
 }
 
 void test_r6_a_connection_resets_the_round(void)
@@ -1241,6 +1255,7 @@ int main(void)
     RUN_TEST(test_r6_other_device_during_an_open_then_the_round_resumes);
     RUN_TEST(test_r6_candidate_that_left_long_ago_is_not_paged);
     RUN_TEST(test_r6_candidate_that_leaves_during_the_retry_wait_is_dropped);
+    RUN_TEST(test_a_round_has_short_and_long_pages);
     RUN_TEST(test_r6_a_connection_resets_the_round);
     RUN_TEST(test_r6_terminal_events_do_not_consume_the_budget_twice);
     RUN_TEST(test_r6_cancelling_a_waiting_attempt_consumes_nothing);

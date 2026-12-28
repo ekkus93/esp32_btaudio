@@ -123,11 +123,12 @@ void bt_link_accept_note_profile_open(const uint8_t *remote_bda)
     if (is_last_accepted(remote_bda)) atomic_store(&s_last_unproven, false);
 }
 
-bool bt_link_accept_note_closed(const uint8_t *remote_bda, uint32_t now_ms)
+bool bt_link_accept_note_closed(const uint8_t *remote_bda, uint32_t now_ms,
+                                bool lost)
 {
     if (!is_last_accepted(remote_bda)) return false;
     const bool failed =
-        atomic_exchange(&s_last_unproven, false) &&
+        atomic_exchange(&s_last_unproven, false) && !lost &&
         now_ms - atomic_load(&s_last_ms) >= BT_LINK_ACCEPT_DEAD_MS;
     atomic_store(&s_last_accepted, 0);
     if (!failed || bt_link_accept_central_failed(remote_bda)) return false;
