@@ -10,6 +10,7 @@
 #include "bt_pairing_store.h"
 #include "bt_scan.h"
 #include "bt_connection.h"
+#include "bt_duplex_policy.h"
 #include "bt_events_gap.h"
 #include "bt_events_a2dp.h"
 #include "bt_events_avrc.h"
@@ -88,6 +89,9 @@ bt_err_t bt_stop_audio(void) {
     bool initialized = bt_ctx.initialized;
     bool was_playing = bt_ctx.audio_playing;
 
+    /* Remembered even when nothing is playing: a call may have stopped the
+     * stream and would start it again. */
+    const bool handled = initialized && bt_manager_hfp_note_user_pause_locked();
     if (initialized && was_playing) {
         bt_ctx.audio_playing = false;
     }
@@ -97,8 +101,8 @@ bt_err_t bt_stop_audio(void) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (!was_playing) {
-        return ESP_OK; // Not playing
+    if (!was_playing || handled) {
+        return ESP_OK; // Not playing, or being stopped by the handoff
     }
 
 #ifdef ESP_PLATFORM
@@ -113,6 +117,18 @@ bt_err_t bt_stop_audio(void) {
 
     return ESP_OK;
 }
+
+#ifdef ESP_PLATFORM
+/* bt_start_audio() marks the stream as playing before it asks the stack. When
+ * the start is then not made, the mark has to go again: left set, the next
+ * start request found "already playing", did nothing and reported success. */
+static void start_not_made(void)
+{
+    if (bt_ctx_lock(PLATFORM_WAIT_FOREVER) != ESP_OK) return;
+    bt_ctx.audio_playing = false;
+    bt_ctx_unlock();
+}
+#endif
 
 // Start audio streaming
  bt_err_t bt_start_audio(void) {
@@ -130,7 +146,9 @@ bt_err_t bt_stop_audio(void) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (initialized && !audio_playing && connected) {
+    const bool handled = initialized && connected &&
+                         bt_manager_hfp_note_user_play_locked();
+    if (initialized && !audio_playing && connected && !handled) {
         bt_ctx.audio_playing = true;
     }
     bt_ctx_unlock();
@@ -147,6 +165,11 @@ bt_err_t bt_stop_audio(void) {
         return ESP_OK; // Already playing
     }
 
+    if (handled) {
+        ESP_LOGI(TAG, "Audio streaming starts when the call allows it");  // NOLINT(bugprone-branch-clone)
+        return ESP_OK;
+    }
+
 #ifdef ESP_PLATFORM
     /* Stronger safety checks: ensure not only that total free DRAM looks
      * reasonable but also that a sufficiently large contiguous block is
@@ -155,8 +178,23 @@ bt_err_t bt_stop_audio(void) {
      * but fragmentation or internal-heap scarcity causes later allocations
      * (inside the BT stack/codec) to fail. */
     {
-        const size_t DRAM_THRESHOLD = 64 * 1024; /* require >=64KiB total free */
-        const size_t LARGEST_REQUIRED = 32 * 1024; /* require a 32KiB contiguous block */
+        /* Measured on a WROOM-32 (no PSRAM) with HFP AG and mSBC, IDF 6.1:
+         * 22 to 25 KiB of DRAM is free with A2DP and HFP connected and no
+         * stream, and the start costs about 10 KiB. A 24 KiB limit, set when
+         * about 38 KiB was free there, refused the start after a reconnect,
+         * also for an explicit START. 18 KiB leaves about 8 KiB after the
+         * start. While streaming, the heap is protected by the reserve in the
+         * A2DP data callback. */
+        const size_t DRAM_THRESHOLD = 18 * 1024; /* require >18KiB total free */
+        /* The largest single allocation of a running stream is the stack's
+         * media packet buffer (BTC_MEDIA_AA_BUF_SIZE, 4112 bytes); nothing in
+         * the start needs more in one piece. Room for two is asked for. A
+         * 16 KiB block was required before, which no stream needs and which
+         * the heap no longer has once a call has been made: the first call
+         * leaves the largest free block at 12.8 to 13.8 KiB for good (21.5
+         * KiB before it) while total free DRAM returns to about 27 KiB. Every
+         * start after a call was refused until reboot. */
+        const size_t LARGEST_REQUIRED = 2 * 4112;
         const size_t INTERNAL_REQUIRED = 8 * 1024; /* prefer >=8KiB internal-capable */
 
         size_t free_dram = heap_caps_get_free_size(MALLOC_CAP_DEFAULT);
@@ -165,6 +203,7 @@ bt_err_t bt_stop_audio(void) {
 
         if (free_dram <= DRAM_THRESHOLD || largest < LARGEST_REQUIRED || internal_free < INTERNAL_REQUIRED) {
             ESP_LOGW(TAG, "bt_start_audio: skipping start due to low memory: free_dram=%zu largest=%zu internal_free=%zu; not starting A2DP", free_dram, largest, internal_free);  // NOLINT(bugprone-branch-clone)
+            start_not_made();
             return ESP_ERR_NO_MEM;
         }
     }
@@ -172,6 +211,7 @@ bt_err_t bt_stop_audio(void) {
     // Start audio stream
     if (esp_a2d_media_ctrl(ESP_A2D_MEDIA_CTRL_START) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to start audio stream");  // NOLINT(bugprone-branch-clone)
+        start_not_made();
         return ESP_FAIL;
     }
 
@@ -319,7 +359,7 @@ bt_err_t bt_stop_audio(void) {
 }
 
 // Unpair a device
- bt_err_t bt_unpair(const char* mac) {
+MAYBE_WEAK bt_err_t bt_unpair(const char* mac) {
     if (mac == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -382,7 +422,7 @@ exit:
 }
 
 // Unpair all devices
- bt_err_t bt_unpair_all(void) {
+MAYBE_WEAK bt_err_t bt_unpair_all(void) {
     esp_err_t err = bt_ctx_lock(PLATFORM_WAIT_FOREVER);
     if (err != ESP_OK) {
         return ESP_FAIL;

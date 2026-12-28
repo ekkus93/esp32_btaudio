@@ -8,6 +8,7 @@
 
 #include "bt_scan.h"
 #include "bt_manager_internal.h"
+#include "bt_duplex_policy.h"
 #include "util_safe.h"
 #include <string.h>
 
@@ -54,6 +55,14 @@ bt_err_t bt_start_scan(void)
     if (bt_ctx.scanning) {
         bt_ctx_unlock();
         return ESP_OK; // Already scanning
+    }
+
+    /* An inquiry takes the radio for most of its 12.8 s and starves a running
+     * stream (measured: up to 423 missed feeds in one scan). */
+    if (bt_ctx.audio_playing || bt_manager_hfp_audio_busy_locked()) {
+        bt_ctx_unlock();
+        ESP_LOGW(TAG, "Scan refused: music or a call is running");  // NOLINT(bugprone-branch-clone)
+        return ESP_ERR_INVALID_STATE;
     }
 
     // Clear previous discovered devices

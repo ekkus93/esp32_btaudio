@@ -46,9 +46,10 @@
 
 /* ── Auto-reconnect on boot ────────────────────────────────────────────────
  * If a MAC was persisted to NVS during a previous session and audio autostart
- * is enabled, kick off a connection attempt.  bt_connect() is non-blocking;
- * the connection manager's existing retry logic (up to BT_RECONNECT_MAX_ATTEMPTS)
- * handles failure/retry without blocking app_main.
+ * is enabled, start a connection round in the connection manager: up to
+ * BT_RECONNECT_MAX_ATTEMPTS opens, none of them blocking app_main. One open
+ * was not enough: it can fail when the headset pages the board at the same
+ * moment, and nothing retried it.
  */
 #ifdef ESP_PLATFORM
 static void attempt_autoconnect_if_configured(void)
@@ -64,9 +65,9 @@ static void attempt_autoconnect_if_configured(void)
         return;
     }
     ESP_LOGI(BT_AV_TAG, "Auto-connect: attempting to reconnect to last device %s", last_mac);  // NOLINT(bugprone-branch-clone)
-    esp_err_t conn_err = bt_connect(last_mac);
+    esp_err_t conn_err = bt_connection_manager_connect_with_retries(last_mac);
     if (conn_err != ESP_OK) {
-        ESP_LOGW(BT_AV_TAG, "Auto-connect: bt_connect() returned %d — will retry via connection manager", conn_err);  // NOLINT(bugprone-branch-clone)
+        ESP_LOGW(BT_AV_TAG, "Auto-connect: could not be started (%d)", conn_err);  // NOLINT(bugprone-branch-clone)
     }
 }
 #endif
@@ -347,7 +348,9 @@ void app_main(void)
         // ERROR HANDLING: Task creation can fail (heap/stack exhausted). Check
         // return value and emit diagnostics. Device continues boot (graceful
         // degrade) but cmd processing unavailable.
-        BaseType_t task_created = xTaskCreate(cmd_process_task, "cmd_proc", 4096, NULL, tskIDLE_PRIORITY + 1, NULL);
+        // Stack: HFP commands peak at about 5.2 KiB on hardware (MEM reports
+        // CMD_STACK_MIN); 4096 overflowed on "HFP MODE".
+        BaseType_t task_created = xTaskCreate(cmd_process_task, "cmd_proc", 8192, NULL, tskIDLE_PRIORITY + 1, NULL);
         if (task_created != pdPASS) {
             ESP_LOGE(BT_AV_TAG, "Failed to create cmd_process_task - heap/stack exhausted?");  // NOLINT(bugprone-branch-clone)
             DIAG_MARKER("ERROR|CMD_IF|TASK_CREATE_FAILED|impact=NO_CMD_PROCESSING");

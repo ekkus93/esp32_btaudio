@@ -11,6 +11,7 @@ void setUp(void)
 {
     bt_duplex_state_deinit();
     TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_state_init());
+    bt_duplex_test_reset();
 }
 
 void tearDown(void)
@@ -59,6 +60,88 @@ void test_same_peer_is_case_insensitive_and_different_peer_is_rejected(void)
     TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&snapshot));
     TEST_ASSERT_EQUAL_UINT64(1, snapshot.counters.wrong_peer_events);
     TEST_ASSERT_EQUAL_STRING(PEER, snapshot.peer_mac);
+}
+
+#define OTHER_PEER "11:22:33:44:55:66"
+
+void test_idle_session_can_be_released_for_another_peer(void)
+{
+    uint32_t generation = begin_session(BT_DUPLEX_MODE_HFP_FULL_DUPLEX);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_a2dp_profile_state(
+        generation, PEER, BT_A2DP_PROFILE_CONNECTING));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_a2dp_profile_state(
+        generation, PEER, BT_A2DP_PROFILE_CONNECTED));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_a2dp_profile_state(
+        generation, PEER, BT_A2DP_PROFILE_DISCONNECTED));
+
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      bt_duplex_session_release_idle(generation, PEER));
+    bt_duplex_snapshot_t snapshot;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&snapshot));
+    TEST_ASSERT_FALSE(snapshot.peer_valid);
+
+    uint32_t next = 0;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_session_begin(
+        OTHER_PEER, BT_DUPLEX_MODE_AUTO, &next));
+    TEST_ASSERT_EQUAL_UINT32(generation + 1U, next);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&snapshot));
+    TEST_ASSERT_TRUE(snapshot.peer_valid);
+    TEST_ASSERT_EQUAL_STRING(OTHER_PEER, snapshot.peer_mac);
+    TEST_ASSERT_EQUAL_UINT64(0, snapshot.counters.wrong_peer_events);
+
+    /* The old peer's late events no longer match anything. */
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, bt_duplex_set_a2dp_profile_state(
+        generation, PEER, BT_A2DP_PROFILE_CONNECTING));
+}
+
+void test_session_with_anything_up_is_not_released(void)
+{
+    uint32_t generation = begin_session(BT_DUPLEX_MODE_HFP_FULL_DUPLEX);
+    bt_duplex_snapshot_t snapshot;
+
+    /* A2DP still connecting or connected. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_a2dp_profile_state(
+        generation, PEER, BT_A2DP_PROFILE_CONNECTING));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
+                      bt_duplex_session_release_idle(generation, PEER));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_a2dp_profile_state(
+        generation, PEER, BT_A2DP_PROFILE_CONNECTED));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
+                      bt_duplex_session_release_idle(generation, PEER));
+
+    /* A2DP gone but the hands-free connection is still there. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_hfp_profile_state(
+        generation, PEER, BT_HFP_PROFILE_CONNECTING));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_hfp_profile_state(
+        generation, PEER, BT_HFP_PROFILE_SLC_CONNECTED));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_a2dp_profile_state(
+        generation, PEER, BT_A2DP_PROFILE_DISCONNECTED));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
+                      bt_duplex_session_release_idle(generation, PEER));
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&snapshot));
+    TEST_ASSERT_TRUE(snapshot.peer_valid);
+    TEST_ASSERT_EQUAL_STRING(PEER, snapshot.peer_mac);
+}
+
+void test_release_names_the_session_it_ends(void)
+{
+    /* Nothing to release is not an error. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_session_release_idle(1U, PEER));
+
+    uint32_t generation = begin_session(BT_DUPLEX_MODE_AUTO);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
+                      bt_duplex_session_release_idle(generation, OTHER_PEER));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
+                      bt_duplex_session_release_idle(generation + 1U, PEER));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
+                      bt_duplex_session_release_idle(0U, PEER));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+                      bt_duplex_session_release_idle(generation, "nonsense"));
+
+    bt_duplex_snapshot_t snapshot;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&snapshot));
+    TEST_ASSERT_TRUE(snapshot.peer_valid);
 }
 
 void test_hfp_profile_legal_and_illegal_transitions_are_explicit(void)

@@ -52,6 +52,7 @@
 #include "stations.h"
 #include "ctrl.h"
 #include "runtime_capabilities.h"
+#include "afh_feed.h"
 
 static const char *TAG = "main";
 
@@ -262,6 +263,12 @@ boot_status_t run_boot_sequence(void)
 
     /* 10. Wi-Fi */
     boot.wifi_ok = log_boot_step("wifi_mgr_init", wifi_mgr_init());
+
+    /* 10b. Wi-Fi channel reports for the WROOM32's Bluetooth channel map.
+     * Optional: without it the WROOM32 hops on all channels as before. */
+    if (boot.wifi_ok && boot.bt_link_ok) {
+        log_boot_step("afh_feed_start", afh_feed_start());
+    }
 
     /* 11. console */
     boot.console_ok = log_boot_step("console_start", console_start());

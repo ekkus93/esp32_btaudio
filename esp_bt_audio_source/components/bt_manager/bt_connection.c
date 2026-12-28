@@ -8,6 +8,8 @@
 
 #include "bt_connection.h"
 #include "bt_manager_internal.h"
+#include "bt_reconnect_ops.h"
+#include "bt_duplex_policy.h"
 #include "util_safe.h"
 #include <string.h>
 
@@ -21,6 +23,11 @@
 #include "esp_log.h"
 #define TAG "BT_CONN"
 #endif
+
+/* Which explicit connect request the connecting flag and address in bt_ctx
+ * belong to. Changed under the context lock with every request, so that a
+ * request that fails can tell whether they are still its own to take back. */
+static uint32_t s_connect_request_serial;
 
 /* Public API implementation */
 
@@ -53,14 +60,66 @@ bt_err_t bt_connect(const char* mac)
         return ESP_FAIL;
     }
 
+    /* An open to this peer that was cancelled and has not ended yet: the
+     * stack's reports carry only the address, so a new open could not be
+     * told from the old one. Wait for the old one to end. */
+    if (bt_connection_manager_open_unresolved(bda)) {
+        bt_ctx_unlock();
+        ESP_LOGW(TAG, "Connect to %s refused: the previous attempt has not ended yet", mac);
+        return ESP_FAIL;
+    }
+
+    /* Another device's hands-free link is open and stays so: there is no room
+     * for a second device, and nothing to wait for. */
+    if (bt_manager_hfp_linked_to_other_locked(mac)) {
+        bt_ctx_unlock();
+        ESP_LOGW(TAG, "Connect to %s refused: another device's hands-free link is up", mac);
+        return BT_ERR_CONNECT_BUSY;
+    }
+
+    /* The lock is not held across this: it can call into the stack. */
+    bt_ctx_unlock();
+    switch (bt_connection_manager_explicit_connect(bda)) {
+    case BT_EXPLICIT_CONNECT_FOLLOWS:
+        ESP_LOGI(TAG, "Connecting to %s as soon as the other device is out of the way", mac);
+        return ESP_OK;
+    case BT_EXPLICIT_CONNECT_BUSY:
+        ESP_LOGW(TAG, "Connect to %s refused: another device is connecting", mac);
+        return BT_ERR_CONNECT_BUSY;
+    case BT_EXPLICIT_CONNECT_GO:
+    default:
+        break;
+    }
+    if (bt_ctx_lock(PLATFORM_WAIT_FOREVER) != ESP_OK) return ESP_FAIL;
+    if (!bt_ctx.initialized || bt_ctx.connected) {
+        bt_ctx_unlock();
+        return ESP_FAIL;
+    }
+
+    char previous_mac[sizeof(bt_ctx.connected_mac)];
+    safe_copy_str(previous_mac, sizeof(previous_mac), bt_ctx.connected_mac);
+    const bool previous_connecting = bt_ctx.connecting;
     safe_copy_str(bt_ctx.connected_mac, sizeof(bt_ctx.connected_mac), mac);
     bt_ctx.connecting = true;
+    const uint32_t request = ++s_connect_request_serial;
     bt_ctx_unlock();
 
     // Connect to device - call A2DP in all builds
     esp_err_t result = esp_a2d_source_connect(bda);
     if (result != ESP_OK) {
         ESP_LOGE(TAG, "Failed to connect to device: %s", mac);  // NOLINT(bugprone-branch-clone)
+        /* The stack never took the request, so no event will end it: take
+         * back the connecting flag and the address, but only if they are
+         * still this request's. A newer request or a connection that came
+         * up meanwhile keeps what it wrote. */
+        if (bt_ctx_lock(PLATFORM_WAIT_FOREVER) == ESP_OK) {
+            if (s_connect_request_serial == request && !bt_ctx.connected) {
+                bt_ctx.connecting = previous_connecting;
+                safe_copy_str(bt_ctx.connected_mac,
+                              sizeof(bt_ctx.connected_mac), previous_mac);
+            }
+            bt_ctx_unlock();
+        }
         return ESP_FAIL;
     }
 
@@ -68,7 +127,7 @@ bt_err_t bt_connect(const char* mac)
     return ESP_OK;
 }
 
-bt_err_t bt_connect_by_name(const char* name)
+MAYBE_WEAK bt_err_t bt_connect_by_name(const char* name)
 {
     if (name == NULL) {
         return ESP_ERR_INVALID_ARG;
@@ -198,6 +257,11 @@ MAYBE_WEAK bt_err_t bt_disconnect(void)
     }
 
     ESP_LOGI(TAG, "Disconnecting from device: %s", mac);  // NOLINT(bugprone-branch-clone)
+    if (connecting && !connected) {
+        /* The open was still in flight. What it still produces is not a new
+         * connection. */
+        bt_connection_manager_note_cancelled_open(bda, true);
+    }
 
 #ifdef ESP_PLATFORM
 #if defined(CONFIG_BT_MOCK_TESTING)

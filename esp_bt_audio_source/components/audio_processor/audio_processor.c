@@ -320,13 +320,14 @@ esp_err_t audio_processor_start(void)
             xEventGroupClearBits(s_engine_events, ENGINE_RUNNING_BIT | ENGINE_STOPPED_BIT);
         }
 
-        BaseType_t task_ret = xTaskCreate(
+        BaseType_t task_ret = xTaskCreatePinnedToCore(
             audio_engine_task,
             "audio_engine",
             AUDIO_ENGINE_TASK_STACK_SIZE,
             NULL,
             AUDIO_ENGINE_TASK_PRIORITY,
-            &s_audio_engine_task_handle
+            &s_audio_engine_task_handle,
+            AUDIO_ENGINE_TASK_CORE
         );
 
         if (task_ret != pdPASS) {

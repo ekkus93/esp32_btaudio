@@ -15,6 +15,9 @@ void test_hfp_audio_cleanup_failure_preserves_callback_owned_state(void);
 void test_hfp_events_update_authoritative_same_peer_state(void);
 void test_hfp_wrong_peer_and_response_failures_are_visible(void);
 void test_hfp_invalid_and_unhandled_events_are_counted(void);
+void test_hfp_link_reported_before_the_session_is_taken_over(void);
+void test_hfp_link_up_before_the_session_is_taken_over(void);
+void test_hfp_resync_ignores_a_link_that_has_ended(void);
 
 int main(void)
 {
@@ -34,5 +37,8 @@ int main(void)
     RUN_TEST(test_hfp_events_update_authoritative_same_peer_state);
     RUN_TEST(test_hfp_wrong_peer_and_response_failures_are_visible);
     RUN_TEST(test_hfp_invalid_and_unhandled_events_are_counted);
+    RUN_TEST(test_hfp_link_reported_before_the_session_is_taken_over);
+    RUN_TEST(test_hfp_link_up_before_the_session_is_taken_over);
+    RUN_TEST(test_hfp_resync_ignores_a_link_that_has_ended);
     return UNITY_END();
 }

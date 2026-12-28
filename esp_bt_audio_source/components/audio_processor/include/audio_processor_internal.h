@@ -79,7 +79,12 @@ extern volatile bool s_audio_diag_enabled;
 
 /* Audio engine task configuration (CODE_REVIEW6 Phase 2) */
 #define AUDIO_ENGINE_TASK_STACK_SIZE  4096
-#define AUDIO_ENGINE_TASK_PRIORITY    (configMAX_PRIORITIES - 2)  /* High priority, below BT */
+#define AUDIO_ENGINE_TASK_PRIORITY    (configMAX_PRIORITIES - 2)  /* Above the Bluetooth host tasks */
+/* The Bluetooth controller and host run on core 0, and this task outranks
+ * the host tasks. Left unpinned it landed on core 0 and held up the HFP
+ * audio callback for 10-20 ms at a time while filling the ring (measured
+ * during beeps in a call). Core 1 keeps the two apart. */
+#define AUDIO_ENGINE_TASK_CORE        1
 #define AUDIO_ENGINE_TICK_MS          2   /* 2ms tick rate */
 #define AUDIO_ENGINE_CHUNK_BYTES      1024  /* Produce 1KB chunks */
 

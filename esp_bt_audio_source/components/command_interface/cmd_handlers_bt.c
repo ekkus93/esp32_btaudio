@@ -1,3 +1,4 @@
+#include "bt_reconnect_ops.h"
 #include "cmd_handlers.h"
 #include "cmd_handlers_internal.h"
 
@@ -21,16 +22,17 @@ extern int bt_get_streaming_state_int(void);
 cmd_status_t cmd_handle_scan(const cmd_context_t *ctx)
 {
     (void)ctx;
+#if defined(ESP_PLATFORM) || defined(UNIT_TEST)
+    const int err = bt_manager_start_scan();
+    if (err == ESP_OK) {
 #ifdef ESP_PLATFORM
-    if (bt_manager_start_scan() == ESP_OK) {
         cmd_send_response("OK", "SCAN", "STARTED", NULL);
-    }
-    else {
-        cmd_send_response("ERR", "SCAN", "FAILED", NULL);
-    }
-#elif defined(UNIT_TEST)
-    if (bt_manager_start_scan() == ESP_OK) {
+#else
         cmd_send_response("OK", "SCAN", "MOCK_STARTED", NULL);
+#endif
+    }
+    else if (err == ESP_ERR_INVALID_STATE) {
+        cmd_send_response("ERR", "SCAN", "BUSY", "AUDIO_ACTIVE");
     }
     else {
         cmd_send_response("ERR", "SCAN", "FAILED", NULL);
@@ -49,8 +51,12 @@ cmd_status_t cmd_handle_connect(const cmd_context_t *ctx)
         return CMD_SUCCESS;
     }
 #ifdef ESP_PLATFORM
-    if (bt_manager_connect(ctx->params[0]) == ESP_OK) {
+    const int err = bt_manager_connect(ctx->params[0]);
+    if (err == ESP_OK) {
         cmd_send_response("OK", "CONNECT", "INITIATED", NULL);
+    }
+    else if (err == BT_ERR_CONNECT_BUSY) {
+        cmd_send_response("ERR", "CONNECT", "BUSY", "OTHER_DEVICE");
     }
     else {
         cmd_send_response("ERR", "CONNECT", "FAILED", NULL);
@@ -76,8 +82,12 @@ cmd_status_t cmd_handle_connect_name(const cmd_context_t *ctx)
         cmd_safe_append(name_buf, sizeof(name_buf), ctx->params[i]);
     }
 #ifdef ESP_PLATFORM
-    if (bt_connect_by_name(name_buf) == ESP_OK) {
+    const int err = bt_connect_by_name(name_buf);
+    if (err == ESP_OK) {
         cmd_send_response("OK", "CONNECT_NAME", "INITIATED", NULL);
+    }
+    else if (err == BT_ERR_CONNECT_BUSY) {
+        cmd_send_response("ERR", "CONNECT_NAME", "BUSY", "OTHER_DEVICE");
     }
     else {
         cmd_send_response("ERR", "CONNECT_NAME", "FAILED", NULL);

@@ -9,6 +9,7 @@
 #if defined(ESP_PLATFORM)
 #include "esp_bt.h"
 #include "esp_a2dp_api.h"
+#include "bt_idf_compat.h"
 #elif defined(__has_include)
 #if __has_include("esp_bt.h")
 #include "esp_bt.h"
@@ -267,6 +268,54 @@ bt_err_t bt_unpair(const char* mac);
  */
 void bt_connection_manager_clear_reconnect_target(void);
 
+/* An open to this peer was cancelled outside the reconnect logic (an
+ * explicit disconnect while an explicit connect was still in flight).
+ * close_sent: the stack accepted a close for it. Until the stack reports the
+ * end of that open, a connection it still produces is not a success and no
+ * new attempt to the same peer is started. */
+void bt_connection_manager_note_cancelled_open(const uint8_t bda[6],
+                                               bool close_sent);
+
+/* True while a cancelled open to this peer has not been reported ended. */
+bool bt_connection_manager_open_unresolved(const uint8_t bda[6]);
+
+/* A2DP reports this peer connected: is that the late result of an open that
+ * was cancelled, or does it arrive after Bluetooth was stopped? Then it must
+ * not be published: no connected state, no callback, no autostart, nothing
+ * stored. If the cancelled open was never closed, this closes it (once). Its
+ * DISCONNECTED follows and is handled as usual. Call from the Bluetooth
+ * callback task before anything else is done with the event. */
+bool bt_connection_manager_late_connected(const uint8_t bda[6]);
+
+/* Connect to a known headset with the retries a lost headset gets: up to
+ * five opens, the first at once and with the full page timeout. Used for
+ * the auto-connect at boot. ESP_ERR_INVALID_STATE if a connection is up or a
+ * round is already running; an explicit disconnect cancels it. */
+esp_err_t bt_connection_manager_connect_with_retries(const char *mac);
+
+/* Tell the connection manager that a device has connected at the link level
+ * (ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT, success). If it is not the headset a
+ * reconnect round is trying to reach, the round is abandoned and its
+ * outgoing attempt cancelled: while that attempt is in flight the stack
+ * turns away anyone else's A2DP connection, so a different headset could not
+ * take over until the round had run out. A device that links up while the
+ * headset still counts as connected is remembered and connected first if the
+ * headset then turns out to be gone. Call from the Bluetooth callback task. */
+void bt_connection_manager_note_acl_connected(const uint8_t bda[6]);
+
+/* The counterpart (ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT). A device that was
+ * turned away stays a candidate for as long as its link is up and for 30 s
+ * after it has gone. */
+void bt_connection_manager_note_acl_disconnected(const uint8_t bda[6]);
+
+/**
+ * @brief An incoming link was accepted and is being set up, or that ended
+ *
+ * No connection attempt is started while one is being set up. Does not block.
+ */
+void bt_connection_manager_note_incoming_link(const uint8_t bda[6],
+                                              bool setting_up);
+
 /**
  * @brief Check whether the manager reports an active connection
  *
@@ -304,6 +353,8 @@ bt_err_t bt_set_pin(const char* pin);
 bool bt_pairing_get_pending_request(bt_pairing_request_info_t* info);
 
 /* Legacy int-returning helpers used by command_interface and some host tests. */
+/* 0 when started, ESP_ERR_INVALID_STATE while music or a call is running,
+ * another value on failure. */
 int bt_manager_start_scan(void);
 int bt_manager_pair(const char* mac);
 int bt_manager_connect(const char* mac);

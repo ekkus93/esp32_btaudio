@@ -28,6 +28,11 @@ esp_err_t nvs_storage_set_default_pin(const char* pin);
 esp_err_t nvs_storage_get_audio_autostart(uint8_t* autostart);
 esp_err_t nvs_storage_set_audio_autostart(uint8_t autostart);
 
+// HFP call codec preference (a bt_hfp_codec_pref_t value, see bt_manager).
+// get returns ESP_ERR_NOT_FOUND when none has been stored yet.
+esp_err_t nvs_storage_get_hfp_codec_pref(uint8_t* pref);
+esp_err_t nvs_storage_set_hfp_codec_pref(uint8_t pref);
+
 // Last-connected Bluetooth device MAC address (for auto-reconnect on boot).
 // MAC is stored as a colon-separated string, e.g. "AA:BB:CC:DD:EE:FF".
 // get returns ESP_ERR_NOT_FOUND when no device has been stored yet.

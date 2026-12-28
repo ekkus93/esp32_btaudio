@@ -1,6 +1,7 @@
 /* Stub driver/i2s_std.h for host tests (TODO 3.7).
  *
- * Just enough surface for i2s_out.c to compile: it only ever creates ONE
+ * Just enough surface for i2s_out.c (and since PR #5 review R7, mic_in.c's
+ * mono RX channel) to compile. For i2s_out.c: it only ever creates ONE
  * TX-only slave channel with a fixed Philips/32-bit-slot config, so the
  * struct layouts here don't need to match real ESP-IDF field-for-field —
  * they only need to accept exactly the field writes i2s_out.c performs.
@@ -21,6 +22,7 @@ typedef void *i2s_chan_handle_t;
 
 typedef int i2s_port_t;
 #define I2S_NUM_0 0
+#define I2S_NUM_1 1
 
 typedef int i2s_role_t;
 #define I2S_ROLE_SLAVE 0
@@ -31,10 +33,15 @@ typedef int i2s_data_bit_width_t;
 #define I2S_DATA_BIT_WIDTH_32BIT 32
 
 typedef int i2s_slot_bit_width_t;
+#define I2S_SLOT_BIT_WIDTH_16BIT 16
 #define I2S_SLOT_BIT_WIDTH_32BIT 32
 
 typedef int i2s_slot_mode_t;
+#define I2S_SLOT_MODE_MONO 1
 #define I2S_SLOT_MODE_STEREO 2
+
+typedef int i2s_std_slot_mask_t;
+#define I2S_STD_SLOT_LEFT 1
 
 #define I2S_GPIO_UNUSED (-1)
 
@@ -63,6 +70,7 @@ typedef struct {
     i2s_data_bit_width_t data_bit_width;
     i2s_slot_bit_width_t slot_bit_width;
     i2s_slot_mode_t      slot_mode;
+    i2s_std_slot_mask_t  slot_mask;
     int                  ws_width;
     bool                 ws_pol;
     bool                 bit_shift;
@@ -101,6 +109,11 @@ esp_err_t i2s_channel_enable(i2s_chan_handle_t handle);
 esp_err_t i2s_channel_disable(i2s_chan_handle_t handle);
 esp_err_t i2s_channel_write(i2s_chan_handle_t handle, const void *src, size_t size,
                             size_t *bytes_written, TickType_t ticks_to_wait);
+/* As in ESP-IDF: the last argument is milliseconds, where
+ * i2s_channel_write() above is declared with the tick type this harness has
+ * always used for it. */
+esp_err_t i2s_channel_read(i2s_chan_handle_t handle, void *dest, size_t size,
+                           size_t *bytes_read, uint32_t timeout_ms);
 esp_err_t i2s_del_channel(i2s_chan_handle_t handle);
 
 #endif

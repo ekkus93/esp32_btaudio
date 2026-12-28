@@ -99,7 +99,12 @@ static bool owners_equal(const hfp_i2s_pin_owners_t *a,
 esp_err_t hfp_i2s_output_lock(void)
 {
     if (s_output.lock == NULL) return ESP_ERR_INVALID_STATE;
-    return platform_mutex_lock(s_output.lock, PLATFORM_WAIT_FOREVER);
+    atomic_fetch_add_explicit(&s_output.lock_waiters, 1U,
+                              memory_order_relaxed);
+    esp_err_t err = platform_mutex_lock(s_output.lock, PLATFORM_WAIT_FOREVER);
+    atomic_fetch_sub_explicit(&s_output.lock_waiters, 1U,
+                              memory_order_relaxed);
+    return err;
 }
 
 esp_err_t hfp_i2s_output_unlock(esp_err_t prior)
@@ -218,8 +223,14 @@ esp_err_t hfp_i2s_output_validate_config(
         config->ws_gpio == config->dout_gpio) {
         return ESP_ERR_INVALID_ARG;
     }
+    /* GPIO25/26 are the ESP32's DAC1/DAC2 pins. Routing any I2S signal
+     * (BCLK, WS, or DOUT) onto them repeats the exact playback-side bug
+     * documented in main/main.c and i2s_manager.c: BCLK/WS had to be moved
+     * off the DAC pins to GPIO18/19 because the WROOM32, as I2S master,
+     * must output the clock and GPIO25/26 could not do so reliably. */
     if (config->bclk_gpio == 25 || config->bclk_gpio == 26 ||
-        config->ws_gpio == 25 || config->ws_gpio == 26) {
+        config->ws_gpio == 25 || config->ws_gpio == 26 ||
+        config->dout_gpio == 25 || config->dout_gpio == 26) {
         return ESP_ERR_INVALID_ARG;
     }
     return ESP_OK;

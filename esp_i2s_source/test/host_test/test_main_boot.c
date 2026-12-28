@@ -43,6 +43,7 @@ typedef struct {
     int ctrl_init;
     int ctrl_start;
     int wifi_mgr_init;
+    int afh_feed_start;
     int console_start;
     int web_ui_start;
 } boot_call_counts_t;
@@ -107,6 +108,9 @@ esp_err_t ctrl_start(void) { s_calls.ctrl_start++; return ESP_OK; }
 /* ---- wifi_mgr stubs ---- */
 esp_err_t wifi_mgr_init(void) { s_calls.wifi_mgr_init++; return ESP_OK; }
 
+/* ---- afh_feed stub ---- */
+esp_err_t afh_feed_start(void) { s_calls.afh_feed_start++; return ESP_OK; }
+
 /* ---- console/web_ui stubs ---- */
 esp_err_t console_start(void) { s_calls.console_start++; return ESP_OK; }
 esp_err_t web_ui_start(void) { s_calls.web_ui_start++; return ESP_OK; }
@@ -153,6 +157,7 @@ static void test_every_initializer_called_exactly_once(void)
     TEST_ASSERT_EQUAL_INT(1, s_calls.ctrl_init);
     TEST_ASSERT_EQUAL_INT(1, s_calls.ctrl_start);
     TEST_ASSERT_EQUAL_INT(1, s_calls.wifi_mgr_init);
+    TEST_ASSERT_EQUAL_INT(1, s_calls.afh_feed_start);
     TEST_ASSERT_EQUAL_INT(1, s_calls.console_start);
     TEST_ASSERT_EQUAL_INT(1, s_calls.web_ui_start);
 

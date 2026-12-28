@@ -170,11 +170,27 @@ esp_bt_status_t esp_a2d_source_deinit(void)
     return s_a2dp_state.deinit_result;
 }
 
+/* Runs once inside the next connect call, before it returns. */
+static void (*s_connect_hook)(void);
+
 esp_bt_status_t esp_a2d_source_connect(esp_bd_addr_t remote_bda)
 {
     format_mac(remote_bda, s_a2dp_state.last_connect_addr);
     s_a2dp_state.connect_calls++;
-    return s_a2dp_state.connect_result;
+    /* The result this call was going to return is fixed before the hook
+     * runs: what the hook does belongs to later calls. */
+    const esp_bt_status_t result = s_a2dp_state.connect_result;
+    if (s_connect_hook != NULL) {
+        void (*const hook)(void) = s_connect_hook;
+        s_connect_hook = NULL;
+        hook();
+    }
+    return result;
+}
+
+void mock_a2dp_set_connect_hook(void (*hook)(void))
+{
+    s_connect_hook = hook;
 }
 
 esp_bt_status_t esp_a2d_source_disconnect(esp_bd_addr_t remote_bda)

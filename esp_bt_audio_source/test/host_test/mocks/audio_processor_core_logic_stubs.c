@@ -221,6 +221,14 @@ void beep_overlay_fill(uint8_t* dst, size_t dst_bytes, const audio_config_t* con
     }
 }
 
+void beep_overlay_hold(void)
+{
+}
+
+void beep_overlay_restart(void)
+{
+}
+
 void beep_overlay_stop(void)
 {
     s_stub_beep_active = false;

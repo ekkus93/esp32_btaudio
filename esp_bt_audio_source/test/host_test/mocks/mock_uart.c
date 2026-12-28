@@ -41,9 +41,11 @@ static struct {
     
     char tx_buffer[MOCK_UART_BUFFER_SIZE]; // Data transmitted via UART (written by application)
     size_t tx_pos;
+    bool force_write_result;
+    int forced_write_result;
 } uart_mock_state[MOCK_UART_MAX_PORTS] = {
-    { false, 0, {0}, 0, 0, 0, {0}, 0 },
-    { false, 0, {0}, 0, 0, 0, {0}, 0 }
+    { false, 0, {0}, 0, 0, 0, {0}, 0, false, 0 },
+    { false, 0, {0}, 0, 0, 0, {0}, 0, false, 0 }
 };
 
 // Initialize a specific mock UART port
@@ -74,6 +76,14 @@ void mock_uart_reset_tx_port(int uart_num) {
 // Reset TX buffer (legacy default: UART1)
 void mock_uart_reset_tx(void) {
     mock_uart_reset_tx_port(UART_NUM_1);
+}
+
+void mock_uart_force_write_result_port(int uart_num, int result) {
+    if (uart_num < 0 || uart_num >= MOCK_UART_MAX_PORTS) {
+        return;
+    }
+    uart_mock_state[uart_num].force_write_result = true;
+    uart_mock_state[uart_num].forced_write_result = result;
 }
 
 // Inject data into a specific port's RX buffer
@@ -214,6 +224,10 @@ int uart_write_bytes(uart_port_t uart_num, const char* src, size_t size) {
     
     if (!uart_mock_state[uart_num].initialized) {
         return -1;
+    }
+
+    if (uart_mock_state[uart_num].force_write_result) {
+        return uart_mock_state[uart_num].forced_write_result;
     }
     
     if (uart_mock_state[uart_num].tx_pos + size > MOCK_UART_BUFFER_SIZE) {

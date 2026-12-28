@@ -10,6 +10,10 @@ on:
       - 'esp_bt_audio_source/**'
   workflow_dispatch:
 
+permissions:
+  contents: read
+  statuses: write
+
 jobs:
   build-device:
     name: Build esp_bt_audio_source (no flash)
@@ -23,36 +27,94 @@ jobs:
         with:
           python-version: '3.10'
 
-      - name: Install ESP-IDF v5.5.1
+      - name: Install ESP-IDF v6.1
         run: |
-          # Clone ESP-IDF at the pinned release used by local builds
-          git clone --depth 1 --branch v5.5.1 https://github.com/espressif/esp-idf.git $HOME/esp/esp-idf
-          # Install ESP-IDF (sets up Python venv and installs toolchain)
-          cd $HOME/esp/esp-idf
+          set -euo pipefail
+          git clone --depth 1 --branch v6.1 \
+            https://github.com/espressif/esp-idf.git \
+            "$HOME/esp/esp-idf"
+          cd "$HOME/esp/esp-idf"
           ./install.sh esp32
-          # Install additional Python requirements
-          python3 -m pip install --user -r tools/requirements/requirements.core.txt
+          python3 -m pip install --user \
+            -r tools/requirements/requirements.core.txt
 
-      - name: Install build deps
+      - name: Install build dependencies
         run: |
+          set -euo pipefail
           sudo apt-get update -y
           sudo apt-get install -y ninja-build cmake pkg-config git
 
-      - name: Build firmware (device compile only)
+      - name: Validate required HFP and HCI configuration
         working-directory: esp_bt_audio_source
         run: |
-          # Source the ESP-IDF environment installed above, then build
-          . $HOME/esp/esp-idf/export.sh
-          idf.py fullclean || true
-          idf.py build
+          set -euo pipefail
+          grep -qx 'CONFIG_BT_HFP_ENABLE=y' sdkconfig
+          grep -qx 'CONFIG_BT_HFP_AG_ENABLE=y' sdkconfig
+          grep -qx '# CONFIG_BT_HFP_CLIENT_ENABLE is not set' sdkconfig
+          grep -qx 'CONFIG_BT_HFP_AUDIO_DATA_PATH_HCI=y' sdkconfig
+          grep -qx '# CONFIG_BT_HFP_AUDIO_DATA_PATH_PCM is not set' sdkconfig
+          grep -qx 'CONFIG_BTDM_CTRL_BR_EDR_MAX_SYNC_CONN=1' sdkconfig
+          grep -qx 'CONFIG_BTDM_CTRL_BR_EDR_SCO_DATA_PATH_HCI=y' sdkconfig
+          grep -qx '# CONFIG_BTDM_CTRL_BR_EDR_SCO_DATA_PATH_PCM is not set' sdkconfig
 
-      - name: Upload build artifacts
+      - name: Clean reconfigure and build firmware
+        working-directory: esp_bt_audio_source
+        run: |
+          set -euo pipefail
+          . "$HOME/esp/esp-idf/export.sh"
+          cp sdkconfig /tmp/esp_bt_audio_source.sdkconfig.before
+          rm -rf build
+          idf.py reconfigure
+          if ! git diff --exit-code -- sdkconfig; then
+            echo '::error::ESP-IDF reconfigure changed tracked sdkconfig; classify and commit the configuration delta before proceeding.'
+            exit 1
+          fi
+          idf.py build
+          idf.py size | tee build/size-summary.txt
+          cp /tmp/esp_bt_audio_source.sdkconfig.before \
+            build/sdkconfig.before
+
+      - name: Verify the firmware links the real-stack code paths
+        working-directory: esp_bt_audio_source
+        run: |
+          set -euo pipefail
+          # The mock-stack Unity image must not change what production gets:
+          # the mSBC codec, the raw SCO sender and the ACL accept wrapper.
+          map=build/esp_bt_audio_source.map
+          for symbol in OI_CODEC_SBC_DecodeFrame bt_hfp_sco_raw_send \
+                        __wrap_btsnd_hcic_accept_conn bt_hfp_downlink_set_enabled; do
+            if ! grep -q "$symbol" "$map"; then
+              echo "::error::$symbol is missing from the production image"
+              exit 1
+            fi
+          done
+
+      - name: Build the Bluetooth Unity image (mock stack, no flash)
+        working-directory: esp_bt_audio_source/test/test_bluetooth
+        run: |
+          set -euo pipefail
+          . "$HOME/esp/esp-idf/export.sh"
+          rm -rf build
+          idf.py build
+          test -s build/esp_bt_audio_source_test_bluetooth.bin
+
+      - name: Verify compile-only boundary
+        run: |
+          set -euo pipefail
+          echo 'Compile-only validation complete. No flash command was executed.'
+          test -f esp_bt_audio_source/build/esp_bt_audio_source.bin
+          test -f esp_bt_audio_source/build/esp_bt_audio_source.elf
+          test -s esp_bt_audio_source/test/test_bluetooth/build/esp_bt_audio_source_test_bluetooth.bin
+
+      - name: Upload build evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: device-build-artifacts
           path: |
             esp_bt_audio_source/sdkconfig
+            esp_bt_audio_source/build/sdkconfig.before
+            esp_bt_audio_source/build/size-summary.txt
             esp_bt_audio_source/build/**/*.bin
             esp_bt_audio_source/build/**/*.elf
             esp_bt_audio_source/build/**/*.map
@@ -60,7 +122,55 @@ jobs:
 
       - name: Show brief build summary
         if: always()
-        working-directory: esp_bt_audio_source/build
+        working-directory: esp_bt_audio_source
         run: |
-          echo "Build dir: $(pwd)"
-          ls -la | sed -n '1,200p' || true
+          if [ -d build ]; then
+            echo "Build dir: $(pwd)/build"
+            find build -maxdepth 2 -type f | LC_ALL=C sort | sed -n '1,200p'
+            if [ -f build/size-summary.txt ]; then
+              cat build/size-summary.txt
+            fi
+          else
+            echo 'Build directory was not created.'
+          fi
+
+      - name: Publish device workflow commit status
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          job_status = os.environ['JOB_STATUS']
+          state = {
+              'success': 'success',
+              'failure': 'failure',
+              'cancelled': 'error',
+          }.get(job_status, 'error')
+          payload = json.dumps({
+              'state': state,
+              'context': 'ci/device-build-compile-only',
+              'description': f'Device workflow {job_status}; run {os.environ["GITHUB_RUN_ID"]}',
+              'target_url': os.environ['RUN_URL'],
+          }).encode('utf-8')
+          request = urllib.request.Request(
+              f'{os.environ["GITHUB_API_URL"]}/repos/{os.environ["GITHUB_REPOSITORY"]}/statuses/{os.environ["GITHUB_SHA"]}',
+              data=payload,
+              method='POST',
+              headers={
+                  'Accept': 'application/vnd.github+json',
+                  'Authorization': f'Bearer {os.environ["GH_TOKEN"]}',
+                  'X-GitHub-Api-Version': '2022-11-28',
+                  'Content-Type': 'application/json',
+              },
+          )
+          with urllib.request.urlopen(request) as response:
+              if response.status != 201:
+                  raise RuntimeError(f'unexpected status API response: {response.status}')
+          PY

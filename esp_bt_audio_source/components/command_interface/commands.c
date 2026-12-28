@@ -272,6 +272,7 @@ static cmd_type_t parse_command_type(const char *token)
     if (strcasecmp(token, "DEBUG") == 0) return CMD_TYPE_DEBUG;
     if (strcasecmp(token, "SAMPLE_RATE") == 0) return CMD_TYPE_SAMPLE_RATE;
     if (strcasecmp(token, "MEM") == 0) return CMD_TYPE_MEM;
+    if (strcasecmp(token, "AFH") == 0) return CMD_TYPE_AFH;
     if (strcasecmp(token, "SYNTH") == 0) return CMD_TYPE_SYNTH;
     if (strcasecmp(token, "I2S_CONFIG") == 0) return CMD_TYPE_I2S_CONFIG;
     if (strcasecmp(token, "I2S_PROBE") == 0) return CMD_TYPE_I2S_PROBE;
@@ -431,6 +432,7 @@ cmd_status_t cmd_execute(const cmd_context_t *ctx)
     case CMD_TYPE_STATUS: return cmd_handle_status(ctx);
     case CMD_TYPE_AUDIO_STATUS: return cmd_handle_audio_status(ctx);
     case CMD_TYPE_MEM: return cmd_handle_mem(ctx);
+    case CMD_TYPE_AFH: return cmd_handle_afh(ctx);
     case CMD_TYPE_VERSION: return cmd_handle_version(ctx);
     case CMD_TYPE_RESET: return cmd_handle_reset(ctx);
     case CMD_TYPE_SCAN: return cmd_handle_scan(ctx);

@@ -20,6 +20,8 @@ void mock_bt_hfp_manager_set_slc_connect_result(esp_err_t result);
 void mock_bt_hfp_manager_set_slc_disconnect_result(esp_err_t result);
 void mock_bt_hfp_manager_set_audio_start_result(esp_err_t result);
 void mock_bt_hfp_manager_set_audio_stop_result(esp_err_t result);
+/* Called from bt_hfp_audio_start()/stop(), to play what they do to the state. */
+void mock_bt_hfp_manager_set_audio_hook(void (*hook)(bool start));
 unsigned mock_bt_hfp_manager_slc_connect_calls(void);
 unsigned mock_bt_hfp_manager_slc_disconnect_calls(void);
 unsigned mock_bt_hfp_manager_audio_start_calls(void);

@@ -9,6 +9,9 @@ extern "C" {
 
 void mock_a2dp_reset(void);
 void mock_a2dp_set_connect_result(esp_bt_status_t result);
+/* Runs once inside the next esp_a2d_source_connect(), before it returns its
+ * (already fixed) result: something happening while the stack has the call. */
+void mock_a2dp_set_connect_hook(void (*hook)(void));
 void mock_a2dp_set_disconnect_result(esp_bt_status_t result);
 void mock_a2dp_set_media_ctrl_result(esp_bt_status_t result);
 void mock_a2dp_set_init_result(esp_bt_status_t result);

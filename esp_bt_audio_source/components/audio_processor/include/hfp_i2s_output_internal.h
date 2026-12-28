@@ -38,6 +38,9 @@ typedef struct {
     void *channel;
     void *task;
     atomic_bool stop_requested;
+    /* Tasks currently blocked in hfp_i2s_output_lock(). The writer checks it
+     * after each iteration so lower-priority callers are not starved. */
+    atomic_uint lock_waiters;
     atomic_bool accepting_pushes;
     atomic_uint active_pushes;
     atomic_uint push_calls;

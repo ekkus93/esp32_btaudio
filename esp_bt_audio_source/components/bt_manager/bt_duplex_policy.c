@@ -76,13 +76,18 @@ esp_err_t bt_duplex_policy_evaluate(const bt_duplex_policy_input_t *input,
         } else if (!input->sco_connected) {
             result.state = BT_DUPLEX_POLICY_WAITING;
             result.reason = BT_DUPLEX_POLICY_REASON_WAITING_SCO;
-        } else {
-            /* FD-16 only selects policy and reserves ownership. FD-18 adds the
-             * actual AG-to-HF downlink callback. Until then, never report this
-             * mode as operationally satisfied. */
+        } else if (!input->hfp_downlink_supported) {
+            /* SCO is open with a codec that has no downlink send path.
+             * CVSD and mSBC both have one, so the caller reports this only
+             * for a codec it does not know. Never report it as satisfied. */
             result.state = BT_DUPLEX_POLICY_COMPATIBILITY_REQUIRED;
             result.reason =
                 BT_DUPLEX_POLICY_REASON_HFP_DOWNLINK_NOT_IMPLEMENTED;
+        } else if (input->a2dp_streaming) {
+            /* A2DP still consumes the playback ring. The HFP downlink starts
+             * once the stream is suspended or stopped. */
+            result.state = BT_DUPLEX_POLICY_WAITING;
+            result.reason = BT_DUPLEX_POLICY_REASON_WAITING_A2DP_SUSPEND;
         }
         break;
 
@@ -109,6 +114,14 @@ esp_err_t bt_duplex_policy_evaluate(const bt_duplex_policy_input_t *input,
     default:
         return ESP_ERR_INVALID_ARG;
     }
+
+    result.run_hfp_downlink = result.request_hfp_downlink &&
+                              input->sco_connected &&
+                              input->hfp_downlink_supported &&
+                              !input->a2dp_streaming;
+
+    result.request_a2dp_suspend =
+        result.reason == BT_DUPLEX_POLICY_REASON_WAITING_A2DP_SUSPEND;
 
     *result_out = result;
     return ESP_OK;
@@ -139,6 +152,8 @@ const char *bt_duplex_policy_reason_to_string(bt_duplex_policy_reason_t value)
     case BT_DUPLEX_POLICY_REASON_WAITING_SCO: return "WAITING_SCO";
     case BT_DUPLEX_POLICY_REASON_HFP_DOWNLINK_NOT_IMPLEMENTED:
         return "HFP_DOWNLINK_NOT_IMPLEMENTED";
+    case BT_DUPLEX_POLICY_REASON_WAITING_A2DP_SUSPEND:
+        return "WAITING_A2DP_SUSPEND";
     case BT_DUPLEX_POLICY_REASON_REMOTE_SUSPENDED_A2DP_DURING_SCO:
         return "REMOTE_SUSPENDED_A2DP_DURING_SCO";
     case BT_DUPLEX_POLICY_REASON_A2DP_STOPPED_DURING_SCO:

@@ -10,8 +10,9 @@ Behavior:
   `TEST_RUN_COMPLETE: ...`, or conservative `Auto-run of tests completed`) and
   exits with an appropriate status code.
 
-This script attempts to source the user's ESP-IDF `export.sh` when `idf.py` is
-not found on PATH (convenience for interactive shells).
+This script attempts to source the user's ESP-IDF environment script (EIM's
+`activate_idf_<ver>.sh`, or a legacy `export.sh`; see idf_env.py) when `idf.py`
+is not found on PATH (convenience for interactive shells).
 """
 
 import argparse
@@ -27,6 +28,9 @@ import threading
 import time
 import shutil
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import idf_env  # noqa: E402
 
 # Write a short invocation marker so callers can detect that this script started
 # even if their stdout/stderr capture swallowed output. Appends lines to
@@ -54,7 +58,8 @@ UNITY_RESULT_RE = re.compile(r"(?P<total>\d+)\s+Tests?\s+(?P<fail>\d+)\s+Failure
                              re.IGNORECASE)
 # Final completion markers printed by test_main once *all* suites are finished.
 RUN_COMPLETE_RE = re.compile(
-    r"(ENTERING IDLE LOOP - TESTS COMPLETE|======== OVERALL TEST SUMMARY ========|----- UNITY TEST COMPLETE|ALL TESTS COMPLETED)",
+    r"(ENTERING IDLE LOOP - TESTS COMPLETE|======== OVERALL TEST SUMMARY ========"
+    r"|----- UNITY TEST COMPLETE|ALL TESTS COMPLETED)",
     re.IGNORECASE)
 # Explicit deterministic marker emitted by the device-side test runner. When
 # present we should treat this as a definitive signal to stop the monitor and
@@ -68,22 +73,22 @@ AUTORUN_COMPLETE_RE = re.compile(r"Auto-run of tests completed", re.IGNORECASE)
 # Patterns that indicate the ESP32 has rebooted / booted. Monitor should stop after we
 # see a boot banner following test completion so CI/runners don't need to manually stop.
 # Include generic 'ets' (month varies), 'rst:', hard reset lines and the monitor header.
-BOOT_BANNER_RE = re.compile(r"(ESP-IDF|rst:|\bets\b|Chip is ESP32|Hard resetting via RTS|--- esp-idf-monitor)", re.IGNORECASE)
-WATCHDOG_RE = re.compile(r"(task[_ ]wdt|watchdog got triggered|Reset (?:\w+ )?due to WDT|WDT reset|WDT in task)", re.IGNORECASE)
+BOOT_BANNER_RE = re.compile(
+    r"(ESP-IDF|rst:|\bets\b|Chip is ESP32|Hard resetting via RTS|--- esp-idf-monitor)", re.IGNORECASE
+)
+WATCHDOG_RE = re.compile(
+    r"(task[_ ]wdt|watchdog got triggered|Reset (?:\w+ )?due to WDT|WDT reset|WDT in task)", re.IGNORECASE
+)
 ANSI_ESCAPE_RE = re.compile(r"\x1B\[[0-9;]*[A-Za-z]")
 
 
 def find_export_sh():
-    # Prefer an explicit IDF_PATH from the environment so we don't silently
-    # fall back to an older checkout.
-    env_idf_path = os.environ.get("IDF_PATH")
-    if env_idf_path:
-        candidate = Path(env_idf_path) / "export.sh"
-        if candidate.is_file():
-            return str(candidate)
+    """Return the script that activates an ESP-IDF environment, or None.
 
-    candidate = os.path.expanduser('~/esp/esp-idf/export.sh')
-    return candidate if os.path.isfile(candidate) else None
+    Despite the name this also finds EIM's activate_idf_<ver>.sh (ESP-IDF 6.x);
+    see idf_env.py for the selection order.
+    """
+    return idf_env.find_idf_env_script()
 
 
 def idf_available():
@@ -105,7 +110,8 @@ def make_shell_cmd(args_list, export_sh=None):
         return args_list
 
 
-def tail_process_output(proc, stdout_stream, logfile_path, stop_event, summary_event, boot_event, test_complete_event, watchdog_event, reboot_event):
+def tail_process_output(proc, stdout_stream, logfile_path, stop_event, summary_event, boot_event,
+                        test_complete_event, watchdog_event, reboot_event):
     """Read process stdout line-by-line, write to logfile, and signal when summary seen."""
     tests_started = False
     boot_after_start = 0
@@ -177,7 +183,8 @@ def tail_process_output(proc, stdout_stream, logfile_path, stop_event, summary_e
                 boot_event.set()
                 if tests_started and not summary_event.is_set():
                     boot_after_start += 1
-                    print(f"[run_unity DEBUG] BOOT_BANNER after tests started (count={boot_after_start})", file=sys.stderr)
+                    print(f"[run_unity DEBUG] BOOT_BANNER after tests started (count={boot_after_start})",
+                          file=sys.stderr)
                     if boot_after_start >= 1:
                         reboot_event.set()
                         summary_event.set()
@@ -187,7 +194,9 @@ def tail_process_output(proc, stdout_stream, logfile_path, stop_event, summary_e
                 break
 
 
-def run_flash_and_monitor(port, project_root, timeout, spiffs_image: str | None = None, spiffs_offset_arg: str | None = None, force_spiffs: bool = False, allow_fallback: bool = False):
+def run_flash_and_monitor(port, project_root, timeout, spiffs_image: str | None = None,
+                          spiffs_offset_arg: str | None = None, force_spiffs: bool = False,
+                          allow_fallback: bool = False):
     logfile = os.path.join(project_root, "build", "one_run_unity.log")
     os.makedirs(os.path.dirname(logfile), exist_ok=True)
     # Start with a clean logfile so stale watchdog strings from prior runs don't trigger detection.
@@ -213,7 +222,7 @@ def run_flash_and_monitor(port, project_root, timeout, spiffs_image: str | None 
         elif (root_path / "python").is_file():
             idf_py_bin = str(root_path)
     if idf_py_bin and os.path.isdir(idf_py_bin):
-        env["PATH"] = f"{idf_py_bin}:{env.get('PATH','')}"
+        env["PATH"] = f"{idf_py_bin}:{env.get('PATH', '')}"
         env["PYTHON"] = os.path.join(idf_py_bin, "python")
     else:
         # Leave PATH untouched; rely on the caller's environment to select the
@@ -230,9 +239,9 @@ def run_flash_and_monitor(port, project_root, timeout, spiffs_image: str | None 
     with open(logfile, "ab", buffering=0) as fh:
         fh.write(b"\n=== idf.py build output ===\n")
         fh.write(f"build_cmd={build_cmd}\n".encode("utf-8", "replace"))
-        fh.write(f"env.PATH={env.get('PATH','')}\n".encode("utf-8", "replace"))
-        fh.write(f"env.PYTHON={env.get('PYTHON','')}\n".encode("utf-8", "replace"))
-        fh.write(f"env.IDF_PATH={env.get('IDF_PATH','')}\n".encode("utf-8", "replace"))
+        fh.write(f"env.PATH={env.get('PATH', '')}\n".encode("utf-8", "replace"))
+        fh.write(f"env.PYTHON={env.get('PYTHON', '')}\n".encode("utf-8", "replace"))
+        fh.write(f"env.IDF_PATH={env.get('IDF_PATH', '')}\n".encode("utf-8", "replace"))
         # Run the build and stream output to logfile
         try:
             ret = subprocess.run(build_cmd, cwd=project_root, env=env, stdout=fh, stderr=subprocess.STDOUT)
@@ -301,9 +310,11 @@ def run_flash_and_monitor(port, project_root, timeout, spiffs_image: str | None 
                     # If caller forced flashing but didn't provide an offset, we can't
                     # safely proceed. Otherwise, skip flashing and log why.
                     if force_spiffs:
-                        fh.write(b"Force flash requested but no spiffs offset provided and none parsed from partitions.csv; skipping SPIFFS flash.\n")
+                        fh.write(b"Force flash requested but no spiffs offset provided and none parsed from "
+                                 b"partitions.csv; skipping SPIFFS flash.\n")
                     else:
-                        fh.write(b"Could not determine spiffs offset from partitions.csv and no --spiffs-offset provided; skipping spiffs flash.\n")
+                        fh.write(b"Could not determine spiffs offset from partitions.csv and no --spiffs-offset "
+                                 b"provided; skipping spiffs flash.\n")
                 else:
 
                     def _esptool_command() -> list[str] | None:
@@ -317,26 +328,23 @@ def run_flash_and_monitor(port, project_root, timeout, spiffs_image: str | None 
                         #    current Python interpreter. This avoids depending on pip installs.
                         idf_path = env.get('IDF_PATH') or os.environ.get('IDF_PATH')
                         if not idf_path and export_sh:
-                            # When we sourced export.sh via bash -lc the env changes are not
-                            # propagated back to this process. Derive IDF_PATH from export_sh
-                            # (../ relative path inside the ESP-IDF tree) as a best-effort.
-                            candidate = Path(export_sh).resolve().parent
-                            if candidate.name == 'esp-idf':
-                                idf_path = str(candidate)
-                            else:
-                                # common layout: <...>/esp-idf/export.sh
-                                maybe_root = candidate
-                                if (maybe_root / 'components' / 'esptool_py' / 'esptool' / 'esptool.py').exists():
-                                    idf_path = str(maybe_root)
+                            # When we sourced the env script via bash -lc the env changes are
+                            # not propagated back to this process, so ask the script itself
+                            # (export.sh: its directory; EIM activate script: its -e output).
+                            derived = idf_env.idf_path_for_script(export_sh)
+                            if derived is not None:
+                                idf_path = str(derived)
 
                         if idf_path:
                             bundled = Path(idf_path) / 'components' / 'esptool_py' / 'esptool' / 'esptool.py'
                             if bundled.exists():
-                                return [sys.executable, str(bundled), '--chip', 'esp32', 'write_flash', spiffs_offset, str(spiffs_bin)]
+                                return [sys.executable, str(bundled), '--chip', 'esp32', 'write_flash',
+                                        spiffs_offset, str(spiffs_bin)]
 
                         # 3) Fall back to python -m esptool; this will fail cleanly with the
                         #    current interpreter if the module is absent, which we log below.
-                        return [sys.executable, '-m', 'esptool', '--chip', 'esp32', 'write_flash', spiffs_offset, str(spiffs_bin)]
+                        return [sys.executable, '-m', 'esptool', '--chip', 'esp32', 'write_flash',
+                                spiffs_offset, str(spiffs_bin)]
 
                     flash_cmd = _esptool_command()
 
@@ -356,7 +364,8 @@ def run_flash_and_monitor(port, project_root, timeout, spiffs_image: str | None 
         else:
             # no spiffs image found; nothing to do
             with open(logfile, "ab", buffering=0) as fh:
-                fh.write(b"\n=== No spiffs.bin found in common candidate locations and no --spiffs-image provided; skipping spiffs flash. ===\n")
+                fh.write(b"\n=== No spiffs.bin found in common candidate locations and no --spiffs-image "
+                         b"provided; skipping spiffs flash. ===\n")
     except Exception:
         # best-effort only; do not break the runner if this fails
         with open(logfile, "ab", buffering=0) as fh:
@@ -401,7 +410,8 @@ def run_flash_and_monitor(port, project_root, timeout, spiffs_image: str | None 
 
     t = threading.Thread(
         target=tail_process_output,
-        args=(proc, stdout_stream, logfile, stop_event, summary_event, boot_event, test_complete_event, watchdog_event, reboot_event),
+        args=(proc, stdout_stream, logfile, stop_event, summary_event, boot_event,
+              test_complete_event, watchdog_event, reboot_event),
         daemon=True,
     )
     t.start()
@@ -521,7 +531,8 @@ def run_flash_and_monitor(port, project_root, timeout, spiffs_image: str | None 
                         if result_matches:
                             last_match = result_matches[-1]
                             failures = int(last_match.group('fail'))
-                            print(f"[run_unity DEBUG] Timeout fallback: numeric UNITY result found -> failures={failures}", file=sys.stderr)
+                            print("[run_unity DEBUG] Timeout fallback: numeric UNITY result found "
+                                  f"-> failures={failures}", file=sys.stderr)
                             return (1 if failures else 0), logfile
 
                         m = TEST_RUN_COMPLETE_RE.search(clean_text)
@@ -529,17 +540,20 @@ def run_flash_and_monitor(port, project_root, timeout, spiffs_image: str | None 
                             total = int(m.group(1))
                             failures = int(m.group(2))
                             ignored = int(m.group(3))
-                            print(f"[run_unity DEBUG] Timeout fallback: TEST_RUN_COMPLETE marker found -> total={total} failures={failures} ignored={ignored}", file=sys.stderr)
+                            print("[run_unity DEBUG] Timeout fallback: TEST_RUN_COMPLETE marker found "
+                                  f"-> total={total} failures={failures} ignored={ignored}", file=sys.stderr)
                             return (1 if failures else 0), logfile
 
                         if AUTORUN_COMPLETE_RE.search(clean_text):
                             fail_count = len(re.findall(r":\s*FAIL\b", clean_text, re.IGNORECASE))
-                            print(f"[run_unity DEBUG] Timeout fallback: AUTORUN_COMPLETE marker seen -> fail_count={fail_count}", file=sys.stderr)
+                            print("[run_unity DEBUG] Timeout fallback: AUTORUN_COMPLETE marker seen "
+                                  f"-> fail_count={fail_count}", file=sys.stderr)
                             return (1 if fail_count else 0), logfile
 
                         pass_count = len(re.findall(r":\s*PASS\b", clean_text, re.IGNORECASE))
                         fail_count = len(re.findall(r":\s*FAIL\b", clean_text, re.IGNORECASE))
-                        print(f"[run_unity DEBUG] Timeout fallback: per-test counts -> pass_count={pass_count} fail_count={fail_count}", file=sys.stderr)
+                        print("[run_unity DEBUG] Timeout fallback: per-test counts "
+                              f"-> pass_count={pass_count} fail_count={fail_count}", file=sys.stderr)
                         if fail_count:
                             return 1, logfile
                         if pass_count:
@@ -547,7 +561,8 @@ def run_flash_and_monitor(port, project_root, timeout, spiffs_image: str | None 
                     except Exception:
                         pass
                 else:
-                    print("[run_unity DEBUG] Timeout reached and --allow-fallback not set; treating as missing summary (rc=2)", file=sys.stderr)
+                    print("[run_unity DEBUG] Timeout reached and --allow-fallback not set; "
+                          "treating as missing summary (rc=2)", file=sys.stderr)
 
                 return 2, logfile
 
@@ -600,7 +615,8 @@ def run_flash_and_monitor(port, project_root, timeout, spiffs_image: str | None 
         if pass_count:
             return 0, logfile
 
-        if re.search(r"Tests:\s*\d+", search_region) and not re.search(r"\bFAIL(?:ED)?\b", search_region, re.IGNORECASE):
+        if (re.search(r"Tests:\s*\d+", search_region)
+                and not re.search(r"\bFAIL(?:ED)?\b", search_region, re.IGNORECASE)):
             return 0, logfile
 
         return 2, logfile
@@ -623,11 +639,15 @@ def run_flash_and_monitor(port, project_root, timeout, spiffs_image: str | None 
 def main():
     ap = argparse.ArgumentParser(description="Flash device and capture Unity results to a log file.")
     ap.add_argument('--port', '-p', required=True, help='Serial port, e.g. /dev/ttyUSB0')
-    ap.add_argument('--timeout', '-t', type=int, default=300, help='Timeout in seconds to wait for Unity summary (default 300s)')
-    ap.add_argument('--project-root', '-r', default='.', help='Project root (defaults to cwd, must contain the test project and idf.py)')
+    ap.add_argument('--timeout', '-t', type=int, default=300,
+                    help='Timeout in seconds to wait for Unity summary (default 300s)')
+    ap.add_argument('--project-root', '-r', default='.',
+                    help='Project root (defaults to cwd, must contain the test project and idf.py)')
     ap.add_argument('--spiffs-image', help='Explicit path to a spiffs.bin image to flash before running monitor')
     ap.add_argument('--spiffs-offset', help='Explicit offset (e.g. 0x1c0000) where to write the spiffs image')
-    ap.add_argument('--force-spiffs', action='store_true', help='Force attempting a SPIFFS flash when --spiffs-image is provided; if offset cannot be determined, will skip and log a message')
+    ap.add_argument('--force-spiffs', action='store_true',
+                    help='Force attempting a SPIFFS flash when --spiffs-image is provided; '
+                         'if offset cannot be determined, will skip and log a message')
     ap.add_argument('--allow-fallback', action='store_true',
                     help='Enable timeout fallback log-scraping when no real-time completion '
                          'marker arrives within --timeout seconds.  Off by default so CI '
@@ -670,7 +690,8 @@ def main():
                     fail_count = len(re.findall(r":\s*FAIL\b", clean_text, re.IGNORECASE))
                     pass_count = len(re.findall(r":\s*PASS\b", clean_text, re.IGNORECASE))
                     total_count = pass_count + fail_count
-                    print(f"[run_unity DEBUG] Post-check: AUTORUN_COMPLETE marker seen -> fail_count={fail_count}", file=sys.stderr)
+                    print("[run_unity DEBUG] Post-check: AUTORUN_COMPLETE marker seen "
+                          f"-> fail_count={fail_count}", file=sys.stderr)
                     if rc != 0:
                         rc = 1 if fail_count else 0
         except Exception:

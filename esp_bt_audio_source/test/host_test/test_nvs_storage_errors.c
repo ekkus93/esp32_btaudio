@@ -366,6 +366,54 @@ void test_volume_get_i32_failure(void)
     TEST_ASSERT_EQUAL(50, vol);  // unchanged on error
 }
 
+void test_hfp_codec_pref_round_trip_and_missing(void)
+{
+    uint8_t pref = 9;
+    open_result = ESP_OK;
+    set_i32_entry("hfp_codec", ESP_ERR_NOT_FOUND, 0);
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, nvs_storage_get_hfp_codec_pref(&pref));
+    TEST_ASSERT_EQUAL(9, pref);  // unchanged when nothing is stored
+
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_storage_set_hfp_codec_pref(2));
+    TEST_ASSERT_EQUAL(1, commit_calls);
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_storage_get_hfp_codec_pref(&pref));
+    TEST_ASSERT_EQUAL(2, pref);
+
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, nvs_storage_get_hfp_codec_pref(NULL));
+}
+
+void test_hfp_codec_pref_storage_not_found_is_plain_not_found(void)
+{
+    /* The storage layer's own "not found" code, for a missing key and for a
+     * missing namespace, is reported as ESP_ERR_NOT_FOUND. */
+    uint8_t pref = 9;
+    open_result = ESP_OK;
+    set_i32_entry("hfp_codec", PLATFORM_ERR_STORAGE_NOT_FOUND, 0);
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, nvs_storage_get_hfp_codec_pref(&pref));
+
+    open_result = PLATFORM_ERR_STORAGE_NOT_FOUND;
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, nvs_storage_get_hfp_codec_pref(&pref));
+    TEST_ASSERT_EQUAL(9, pref);
+}
+
+void test_hfp_codec_pref_out_of_range_and_failures(void)
+{
+    uint8_t pref = 9;
+    open_result = ESP_OK;
+    set_i32_entry("hfp_codec", ESP_OK, 300);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, nvs_storage_get_hfp_codec_pref(&pref));
+    set_i32_entry("hfp_codec", ESP_OK, -1);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, nvs_storage_get_hfp_codec_pref(&pref));
+    TEST_ASSERT_EQUAL(9, pref);
+
+    commit_result = ESP_ERR_NO_MEM;
+    TEST_ASSERT_EQUAL(ESP_ERR_NO_MEM, nvs_storage_set_hfp_codec_pref(1));
+
+    open_result = ESP_FAIL;
+    TEST_ASSERT_EQUAL(ESP_FAIL, nvs_storage_get_hfp_codec_pref(&pref));
+    TEST_ASSERT_EQUAL(ESP_FAIL, nvs_storage_set_hfp_codec_pref(1));
+}
+
 void test_volume_set_open_failure(void)
 {
     open_result = ESP_FAIL;
@@ -668,6 +716,9 @@ int main(void)
     RUN_TEST(test_erase_succeeds_but_reinit_fails);
     RUN_TEST(test_volume_get_open_failure);
     RUN_TEST(test_volume_get_i32_failure);
+    RUN_TEST(test_hfp_codec_pref_round_trip_and_missing);
+    RUN_TEST(test_hfp_codec_pref_storage_not_found_is_plain_not_found);
+    RUN_TEST(test_hfp_codec_pref_out_of_range_and_failures);
     RUN_TEST(test_volume_set_open_failure);
     RUN_TEST(test_volume_set_commit_failure);
     RUN_TEST(test_i2s_pins_get_open_failure);

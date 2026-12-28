@@ -66,6 +66,7 @@ static const struct
     {"I2S_RXTEST", "[TIMEOUT_MS]", "One blocking I2S slave read; reports ret/bytes/sample (diag)"},
     {"I2S_CLKGEN", "[MS]", "Bit-bang a square wave on GPIO26/25 to test the clock wires (diag; needs reboot)"},
     {"MEM", NULL, "Show free memory (DRAM/INTERNAL/8BIT/PSRAM)"},
+    {"AFH", "[STATUS] | WIFI <26hex> | SET <20hex> | DEFAULT", "Bluetooth channels to hop on (avoid busy Wi-Fi)"},
     {"RESET", NULL, "Reboot the device"},
 #ifdef ESP_PLATFORM
     {"DEBUG", "<SUBCMD>", "Developer diagnostics"},
@@ -249,8 +250,17 @@ cmd_status_t cmd_handle_mem(const cmd_context_t *ctx)
 #else
     size_t free_psram = 0;
 #endif
-    char data[128];
-    snprintf(data, sizeof(data), "DRAM=%zu,INTERNAL=%zu,8BIT=%zu,PSRAM=%zu", free_default, free_internal, free_8bit, free_psram);
+    /* Appended after the original four keys so existing parsers keep working.
+     * LARGEST/MIN_FREE are for MALLOC_CAP_DEFAULT; CMD_STACK_MIN is this
+     * (command) task's lowest-ever free stack in bytes. */
+    size_t largest_default = heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
+    size_t min_free_default = heap_caps_get_minimum_free_size(MALLOC_CAP_DEFAULT);
+    size_t cmd_stack_min = (size_t)uxTaskGetStackHighWaterMark(NULL);
+    char data[192];
+    snprintf(data, sizeof(data),
+             "DRAM=%zu,INTERNAL=%zu,8BIT=%zu,PSRAM=%zu,LARGEST=%zu,MIN_FREE=%zu,CMD_STACK_MIN=%zu",
+             free_default, free_internal, free_8bit, free_psram,
+             largest_default, min_free_default, cmd_stack_min);
     cmd_send_response("OK", "MEM", "STATS", data);
 #else
     cmd_send_response("OK", "MEM", "MOCK", "DRAM=0,INTERNAL=0,8BIT=0,PSRAM=0");

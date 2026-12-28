@@ -330,3 +330,62 @@ void test_hfp_invalid_and_unhandled_events_are_counted(void)
     TEST_ASSERT_EQUAL_UINT64(3, hfp.invalid_events);
     TEST_ASSERT_EQUAL_UINT64(2, hfp.unhandled_events);
 }
+
+/* A second device takes over: the stack reports its hands-free link while
+ * the session is still the first device's (seen on hardware). */
+static uint32_t session_for(const char *peer)
+{
+    uint32_t generation = 0;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_session_begin(
+                                  peer, BT_DUPLEX_MODE_AUTO, &generation));
+    return generation;
+}
+
+static bt_hfp_profile_state_t session_hfp_state(void)
+{
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    return duplex.hfp_profile_state;
+}
+
+void test_hfp_link_reported_before_the_session_is_taken_over(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_ag_profile_init(10));
+    const uint32_t old = session_for(OTHER_PEER);
+    bt_hfp_ag_handle_connection_state(PEER,
+                                      BT_HFP_AG_CONNECTION_RFCOMM_CONNECTED);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_session_release_idle(old, OTHER_PEER));
+    (void)session_for(PEER);
+
+    /* Without the resync too: the end result must not depend on it. */
+    bt_hfp_ag_handle_connection_state(PEER,
+                                      BT_HFP_AG_CONNECTION_SLC_CONNECTED);
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_SLC_CONNECTED, session_hfp_state());
+}
+
+void test_hfp_link_up_before_the_session_is_taken_over(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_ag_profile_init(10));
+    const uint32_t old = session_for(OTHER_PEER);
+    bt_hfp_ag_handle_connection_state(PEER,
+                                      BT_HFP_AG_CONNECTION_RFCOMM_CONNECTED);
+    bt_hfp_ag_handle_connection_state(PEER,
+                                      BT_HFP_AG_CONNECTION_SLC_CONNECTED);
+    bt_hfp_ag_resync_session(PEER);           /* still the other's session */
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_DISCONNECTED, session_hfp_state());
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_session_release_idle(old, OTHER_PEER));
+    (void)session_for(PEER);
+    bt_hfp_ag_resync_session(PEER);
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_SLC_CONNECTED, session_hfp_state());
+}
+
+void test_hfp_resync_ignores_a_link_that_has_ended(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_ag_profile_init(10));
+    (void)session_for(PEER);
+    bt_hfp_ag_handle_connection_state(PEER, BT_HFP_AG_CONNECTION_CONNECTING);
+    bt_hfp_ag_handle_connection_state(PEER, BT_HFP_AG_CONNECTION_DISCONNECTED);
+    bt_hfp_ag_resync_session(PEER);
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_DISCONNECTED, session_hfp_state());
+}

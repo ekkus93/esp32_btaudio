@@ -26,7 +26,9 @@
  * Initiates a general inquiry to discover nearby Bluetooth devices.
  * Clears the previous discovered devices list before starting.
  * 
- * @return ESP_OK on success, ESP_FAIL if already initialized or on error
+ * @return ESP_OK on success or when a scan is already running,
+ *         ESP_ERR_INVALID_STATE while music or a call is running,
+ *         ESP_FAIL if not initialized or on error
  */
 bt_err_t bt_start_scan(void);
 

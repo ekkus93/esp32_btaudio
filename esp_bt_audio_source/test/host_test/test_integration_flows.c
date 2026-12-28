@@ -71,6 +71,16 @@ void tearDown(void)
     bt_manager_deinit();
 }
 
+void test_scan_during_a_call_should_answer_busy(void)
+{
+    extern void bt_manager_test_set_hfp_audio_busy(bool busy);
+    bt_manager_test_set_hfp_audio_busy(true);
+    run_cmd("SCAN");
+    bt_manager_test_set_hfp_audio_busy(false);
+    TEST_ASSERT_EQUAL_INT(0, bt_manager_test_get_scan_start_count());
+    TEST_ASSERT_NOT_NULL(strstr(mock_uart_get_tx_data(), "ERR|SCAN|BUSY|AUDIO_ACTIVE"));
+}
+
 void test_scan_connect_pair_start_flow_should_bridge_command_bt_and_audio_layers(void)
 {
     const char* mac = "AA:BB:CC:DD:EE:01";
@@ -239,6 +249,7 @@ void test_nvs_corruption_should_recover_with_repair_and_persist_pairing(void)
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_scan_during_a_call_should_answer_busy);
     RUN_TEST(test_scan_connect_pair_start_flow_should_bridge_command_bt_and_audio_layers);
     RUN_TEST(test_beep_flow_should_preserve_running_stream_after_beep_drain);
     RUN_TEST(test_pairing_persistence_flow_should_reflect_in_paired_and_unpair_commands);

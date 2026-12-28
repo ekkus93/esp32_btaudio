@@ -18,6 +18,7 @@
 #include "esp_bt.h"
 #include "bt_source.h"
 #include "mock_a2dp.h"
+#include "fake_reconnect_sched.h"
 
 /* Forward declare public connection manager APIs */
 esp_err_t bt_register_connection_callback(bt_connection_callback_t callback, void *user_data);
@@ -79,6 +80,14 @@ static void test_stream_callback(bool streaming, const bt_streaming_info_t *info
     ctx->info = *info;
 }
 
+/* Deliver an A2DP connection event, then let the reconnect logic run until
+ * it waits for the next event: timers fire and queued work runs. */
+static void conn_event(esp_a2d_connection_state_t state, esp_bd_addr_t addr)
+{
+    bt_connection_state_cb(state, addr);
+    (void)fake_reconnect_settle();
+}
+
 void setUp(void)
 {
     mock_a2dp_reset();
@@ -87,6 +96,7 @@ void setUp(void)
     bt_conn_test_reset_state();
 #endif
     bt_conn_test_set_reconnect_delay_ms(0); // No delay for fast tests
+    fake_reconnect_install();
 }
 
 void tearDown(void)
@@ -120,11 +130,11 @@ void test_bt_reconnect_partial_failures_then_success(void)
     
     // Arrange: Connect to device first
     esp_bd_addr_t addr = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
     
     // Act: Disconnect - should trigger automatic reconnect attempts
     conn_ctx.call_count = 0; // Reset callback counter
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
     
     // Assert: Should have attempted 3 reconnects (2 failures + 1 success)
     // Note: When using bt_conn_test_set_reconnect_results(), the initiate_connection()
@@ -155,13 +165,13 @@ void test_bt_connection_state_change_null_callback_should_not_crash(void)
     esp_bd_addr_t addr = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
     
     // Act: Trigger state change with NULL callback
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
     
     // Assert: State should update correctly even without callback
     TEST_ASSERT_EQUAL(BT_CONNECTION_STATE_CONNECTED, bt_get_connection_state_detailed());
     
     // Act: Disconnect
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
     
     // Assert: Should not crash
     TEST_ASSERT_EQUAL(BT_CONNECTION_STATE_DISCONNECTED, bt_get_connection_state_detailed());
@@ -212,19 +222,19 @@ void test_bt_streaming_state_resets_during_reconnection(void)
     esp_bd_addr_t addr = {0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC};
     
     // Arrange: Connect and start streaming
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
     bt_audio_state_cb(ESP_A2D_AUDIO_STATE_STARTED, addr);
     TEST_ASSERT_EQUAL(BT_STREAMING_STATE_STREAMING, bt_get_streaming_state());
     
     // Act: Go through DISCONNECTING first (proper sequence)
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTING, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_DISCONNECTING, addr);
     
     // Assert: Streaming state should still be STREAMING during DISCONNECTING
     // (only DISCONNECTED event resets streaming to STOPPED)
     TEST_ASSERT_EQUAL(BT_STREAMING_STATE_STREAMING, bt_get_streaming_state());
     
     // Act: Complete disconnect (triggers reconnection and resets streaming)
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
     
     // Assert: NOW streaming state should be STOPPED
     // (connection state change resets streaming, but doesn't invoke callback)
@@ -245,7 +255,7 @@ void test_bt_connection_info_persists_across_disconnect(void)
     esp_bd_addr_t addr = {0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE};
     
     // Arrange: Connect to device
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
     
     bt_connection_info_t info_before = {0};
     TEST_ASSERT_EQUAL(ESP_OK, bt_get_connection_info(&info_before));
@@ -254,7 +264,7 @@ void test_bt_connection_info_persists_across_disconnect(void)
     uint32_t connect_time = info_before.connect_time;
     
     // Act: Disconnect
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
     
     // Assert: Address should still be accessible (for reconnection)
     TEST_ASSERT_EQUAL_STRING("DE:AD:BE:EF:CA:FE", 
@@ -289,7 +299,7 @@ void test_bt_streaming_state_through_connection_states(void)
     esp_bd_addr_t addr = {0x11, 0x11, 0x22, 0x22, 0x33, 0x33};
     
     // Arrange: Connect, start streaming
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
     bt_audio_state_cb(ESP_A2D_AUDIO_STATE_STARTED, addr);
     TEST_ASSERT_EQUAL(BT_STREAMING_STATE_STREAMING, bt_get_streaming_state());
     
@@ -300,13 +310,13 @@ void test_bt_streaming_state_through_connection_states(void)
     
     // Act: Go through DISCONNECTING state
     stream_ctx.call_count = 0;
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTING, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_DISCONNECTING, addr);
     
     // Assert: Streaming state unchanged during DISCONNECTING (still PAUSED)
     TEST_ASSERT_EQUAL(BT_STREAMING_STATE_PAUSED, bt_get_streaming_state());
     
     // Act: Complete disconnect
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
     
     // Assert: NOW streaming should be STOPPED (DISCONNECTED resets it)
     TEST_ASSERT_EQUAL(BT_STREAMING_STATE_STOPPED, bt_get_streaming_state());
@@ -324,7 +334,7 @@ void test_bt_connection_info_updates_on_new_device(void)
     
     // Arrange: Connect to first device
     esp_bd_addr_t addr1 = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_CONNECTED, addr1);
+    conn_event(ESP_A2D_CONNECTION_STATE_CONNECTED, addr1);
     
     bt_connection_info_t info1 = {0};
     TEST_ASSERT_EQUAL(ESP_OK, bt_get_connection_info(&info1));
@@ -332,12 +342,12 @@ void test_bt_connection_info_updates_on_new_device(void)
     uint32_t time1 = info1.connect_time;
     
     // Act: Disconnect and connect to different device
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr1);
+    conn_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr1);
     
     // Small delay to ensure different timestamp (if time() has 1-second resolution)
     // In tests this might be same second, so we just verify address changes
     esp_bd_addr_t addr2 = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_CONNECTED, addr2);
+    conn_event(ESP_A2D_CONNECTION_STATE_CONNECTED, addr2);
     
     bt_connection_info_t info2 = {0};
     TEST_ASSERT_EQUAL(ESP_OK, bt_get_connection_info(&info2));
@@ -364,7 +374,7 @@ void test_bt_disconnect_mid_stream_transitions_streaming_state_to_stopped(void)
 
     esp_bd_addr_t addr = {0x10, 0x20, 0x30, 0x40, 0x50, 0x60};
 
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
     TEST_ASSERT_EQUAL(BT_CONNECTION_STATE_CONNECTED, bt_get_connection_state_detailed());
 
     /* Simulate audio stream starting. */
@@ -377,7 +387,7 @@ void test_bt_disconnect_mid_stream_transitions_streaming_state_to_stopped(void)
     TEST_ASSERT_EQUAL(BT_STREAMING_STATE_PAUSED, bt_get_streaming_state());
 
     /* Then the connection itself drops, which resets streaming to STOPPED. */
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
     TEST_ASSERT_EQUAL(BT_CONNECTION_STATE_DISCONNECTED, bt_get_connection_state_detailed());
     TEST_ASSERT_EQUAL(BT_STREAMING_STATE_STOPPED, bt_get_streaming_state());
 }
@@ -399,8 +409,8 @@ void test_bt_all_reconnect_attempts_exhausted_returns_to_disconnected(void)
 
     esp_bd_addr_t addr = {0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02};
 
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
 
     /* After exhausting retries, reconnect_attempts must equal the retry limit. */
     TEST_ASSERT_EQUAL_UINT8(5, bt_connection_manager_get_reconnect_attempts_for_test());
@@ -426,16 +436,16 @@ void test_bt_reconnect_succeeds_after_unexpected_disconnect(void)
     esp_bd_addr_t addr = {0xCA, 0xFE, 0xBA, 0xBE, 0x00, 0x01};
 
     /* Establish initial connection. */
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
     TEST_ASSERT_EQUAL(BT_CONNECTION_STATE_CONNECTED, bt_get_connection_state_detailed());
 
     /* Unexpected disconnect fires reconnect. */
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_DISCONNECTED, addr);
     TEST_ASSERT_EQUAL(1, mock_a2dp_get_connect_calls());
     TEST_ASSERT_EQUAL(BT_CONNECTION_STATE_CONNECTING, bt_get_connection_state_detailed());
 
     /* Simulate the remote device accepting the reconnect. */
-    bt_connection_state_cb(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
+    conn_event(ESP_A2D_CONNECTION_STATE_CONNECTED, addr);
     TEST_ASSERT_EQUAL(BT_CONNECTION_STATE_CONNECTED, bt_get_connection_state_detailed());
 
     /* Streaming state should not be stuck; reset to 0 (STOPPED) on new connect. */

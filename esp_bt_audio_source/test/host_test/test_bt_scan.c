@@ -27,12 +27,14 @@ extern bt_manager_context_t bt_ctx;
 // Test hook to track scan start calls (provided by bt_manager_test_hooks.c)
 extern int bt_manager_test_get_scan_start_count(void);
 extern void bt_manager_test_reset_forces(void);
+extern void bt_manager_test_set_hfp_audio_busy(bool busy);
 
 void setUp(void)
 {
     // Reset mocks and bt_ctx state before each test
     mock_gap_reset();
     bt_manager_test_reset_forces();
+    bt_manager_test_set_hfp_audio_busy(false);
     bt_manager_test_init_mutex();
     memset(&bt_ctx, 0, sizeof(bt_ctx));
     bt_ctx.initialized = false;
@@ -117,6 +119,34 @@ void test_bt_start_scan_gap_failure_should_propagate_error(void)
     
     // Assert: scanning flag should remain false (GAP failed)
     TEST_ASSERT_FALSE(bt_ctx.scanning);
+}
+
+/* A scan starves running audio: refused, and the last results are kept. */
+static void check_scan_refused(void)
+{
+    bt_ctx.discovered_devices.count = 5;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, bt_start_scan());
+    TEST_ASSERT_FALSE(mock_gap_was_start_discovery_called());
+    TEST_ASSERT_FALSE(bt_ctx.scanning);
+    TEST_ASSERT_EQUAL(5, bt_ctx.discovered_devices.count);
+}
+
+void test_bt_start_scan_refused_while_music_plays(void)
+{
+    bt_ctx.initialized = true;
+    bt_ctx.audio_playing = true;
+    check_scan_refused();
+    bt_ctx.audio_playing = false;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_start_scan());
+}
+
+void test_bt_start_scan_refused_during_a_call(void)
+{
+    bt_ctx.initialized = true;
+    bt_manager_test_set_hfp_audio_busy(true);
+    check_scan_refused();
+    bt_manager_test_set_hfp_audio_busy(false);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_start_scan());
 }
 
 /**
@@ -442,6 +472,8 @@ int main(void)
     // bt_start_scan() tests
     RUN_TEST(test_bt_start_scan_not_initialized_should_fail);
     RUN_TEST(test_bt_start_scan_already_scanning_should_return_ok);
+    RUN_TEST(test_bt_start_scan_refused_while_music_plays);
+    RUN_TEST(test_bt_start_scan_refused_during_a_call);
     RUN_TEST(test_bt_start_scan_gap_failure_should_propagate_error);
     RUN_TEST(test_bt_start_scan_success_should_clear_devices_and_set_scanning);
     RUN_TEST(test_bt_start_scan_uses_valid_inq_len);

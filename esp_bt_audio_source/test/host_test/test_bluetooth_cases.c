@@ -2,6 +2,13 @@
  * linked into the same test_bluetooth executable. */
 #include "test_bluetooth_shared.h"
 
+/* mocks/mock_audio_and_btstate.c */
+void bt_manager_test_set_handoff_takes_requests(bool takes);
+unsigned bt_manager_test_get_user_pauses(void);
+unsigned bt_manager_test_get_user_plays(void);
+bool bt_manager_test_is_audio_playing(void);
+void test_bt_stop_and_start_reach_the_playback_handoff(void);
+
 // Test basic initialization and deinitialization
 void test_bt_init_deinit(void) {
     // Already initialized in setUp()
@@ -116,6 +123,41 @@ void test_bt_connect_by_name(void) {
     TEST_ASSERT_TRUE(bt_connected_callback_called);
     TEST_ASSERT_EQUAL_STRING("DD:EE:FF:44:55:66", bt_connected_mac);
     TEST_ASSERT_EQUAL_STRING("Living Room Speaker", bt_connected_name);
+}
+
+/* STOP and START reach the playback handoff (bt_hfp_manager_fd16.c), which
+ * decides whether they are its business. Audit F7. */
+void test_bt_stop_and_start_reach_the_playback_handoff(void) {
+    const char *mac = "AA:BB:CC:11:22:33";
+    bt_manager_test_set_handoff_takes_requests(false);
+
+    /* Not connected: nothing to start. */
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, bt_start_audio());
+    TEST_ASSERT_EQUAL_UINT(0U, bt_manager_test_get_user_plays());
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_connect(mac));
+    bt_manager_mock_connection_established(mac, "Test Speaker");
+    bt_manager_mock_audio_state_changed(1);
+    bt_manager_test_set_handoff_takes_requests(false);
+
+    /* A STOP counts although nothing is playing: a call may have stopped the
+     * stream and would start it again. */
+    TEST_ASSERT_FALSE(bt_manager_test_is_audio_playing());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_stop_audio());
+    TEST_ASSERT_EQUAL_UINT(1U, bt_manager_test_get_user_pauses());
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_start_audio());
+    TEST_ASSERT_EQUAL_UINT(1U, bt_manager_test_get_user_plays());
+    TEST_ASSERT_TRUE(bt_manager_test_is_audio_playing());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_stop_audio());
+    TEST_ASSERT_EQUAL_UINT(2U, bt_manager_test_get_user_pauses());
+
+    /* The handoff takes the start over: it is accepted, but the stream is
+     * not marked as playing before it is. */
+    bt_manager_test_set_handoff_takes_requests(true);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_start_audio());
+    TEST_ASSERT_FALSE(bt_manager_test_is_audio_playing());
+    bt_manager_test_set_handoff_takes_requests(false);
 }
 
 // Test audio operations

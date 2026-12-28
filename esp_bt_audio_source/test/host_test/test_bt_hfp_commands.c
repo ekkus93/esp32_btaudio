@@ -11,6 +11,10 @@ void test_hfp_disconnect_acceptance_and_idempotence_are_distinct(void);
 void test_hfp_audio_start_stop_only_claim_confirmed_success(void);
 void test_hfp_mode_parsing_is_exact(void);
 void test_hfp_codec_reports_authoritative_generation(void);
+void test_hfp_codec_reports_preference_peer_and_reason(void);
+void test_hfp_codec_set_reports_whether_it_was_stored(void);
+void test_hfp_codec_preference_is_set_and_parsed_exactly(void);
+void test_hfp_audio_start_under_msbc_preference_never_reports_cvsd(void);
 void test_hfp_stats_max_values_are_split_without_truncation(void);
 void test_hfp_stats_reports_fd13_available_diagnostics(void);
 void test_hfp_stats_reports_unavailable_diagnostics_without_fake_zero(void);
@@ -21,6 +25,8 @@ void test_response_overflow_fails_closed_without_buffer_overread(void);
 void test_hfp_connect_invalid_mac_preserves_exact_backend_error(void);
 void test_hfp_connect_pre_status_failure_does_not_block_accepted_request(void);
 void test_hfp_audio_success_is_not_retracted_by_status_failure(void);
+void test_hfp_audio_status_unavailable_propagates_uart_failure(void);
+void test_hfp_stats_exposes_health_and_callback_review_failures(void);
 void test_hfp_mode_success_does_not_require_followup_snapshot(void);
 
 int main(void)
@@ -37,6 +43,10 @@ int main(void)
     RUN_TEST(test_hfp_audio_start_stop_only_claim_confirmed_success);
     RUN_TEST(test_hfp_mode_parsing_is_exact);
     RUN_TEST(test_hfp_codec_reports_authoritative_generation);
+    RUN_TEST(test_hfp_codec_reports_preference_peer_and_reason);
+    RUN_TEST(test_hfp_codec_set_reports_whether_it_was_stored);
+    RUN_TEST(test_hfp_codec_preference_is_set_and_parsed_exactly);
+    RUN_TEST(test_hfp_audio_start_under_msbc_preference_never_reports_cvsd);
     RUN_TEST(test_hfp_stats_max_values_are_split_without_truncation);
     RUN_TEST(test_hfp_stats_reports_fd13_available_diagnostics);
     RUN_TEST(test_hfp_stats_reports_unavailable_diagnostics_without_fake_zero);
@@ -47,6 +57,8 @@ int main(void)
     RUN_TEST(test_hfp_connect_invalid_mac_preserves_exact_backend_error);
     RUN_TEST(test_hfp_connect_pre_status_failure_does_not_block_accepted_request);
     RUN_TEST(test_hfp_audio_success_is_not_retracted_by_status_failure);
+    RUN_TEST(test_hfp_audio_status_unavailable_propagates_uart_failure);
+    RUN_TEST(test_hfp_stats_exposes_health_and_callback_review_failures);
     RUN_TEST(test_hfp_mode_success_does_not_require_followup_snapshot);
     return UNITY_END();
 }

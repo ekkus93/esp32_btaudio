@@ -80,6 +80,11 @@ esp_err_t bt_hfp_ag_get_snapshot(bt_hfp_ag_snapshot_t *out);
 void bt_hfp_ag_handle_profile_result(bt_hfp_ag_profile_result_t result);
 void bt_hfp_ag_handle_connection_state(const char *peer_mac,
                                        bt_hfp_ag_connection_state_t state);
+/* A session for peer_mac may just have begun: tell it about a hands-free link
+ * this peer already has. When a second device takes over, the stack reports
+ * its hands-free link while the session is still the previous device's, and
+ * says it only once. */
+void bt_hfp_ag_resync_session(const char *peer_mac);
 void bt_hfp_ag_handle_audio_state(const char *peer_mac,
                                   bt_hfp_ag_audio_state_t state);
 void bt_hfp_ag_handle_codec_event(const char *peer_mac,

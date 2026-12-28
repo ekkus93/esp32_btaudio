@@ -5,6 +5,7 @@
 
 #include "esp_err.h"
 #include "esp_bt.h"
+#include "esp_gap_bt_api.h"
 #include "bt_hfp_ag.h"
 #include "bt_duplex_state_events.h"
 
@@ -14,6 +15,11 @@ extern "C" {
 
 #define BT_HFP_CONNECTION_REQUEST_TIMEOUT_MS 1000U
 #define BT_HFP_CONNECTION_WATCHDOG_TIMEOUT_MS 10000U
+/* After a timeout the outcome is unknown and the stack is given this long to
+ * report it; requests are refused meanwhile. If it stays silent, the next
+ * request is passed on again. Seen on hardware: a report 0.75 s after the
+ * timeout. */
+#define BT_HFP_CONNECTION_UNRESOLVED_MS 10000U
 
 typedef enum {
     BT_HFP_OPERATION_NONE = 0,
@@ -72,6 +78,8 @@ typedef struct {
 esp_err_t bt_hfp_connection_test_set_platform_ops(
     const bt_hfp_connection_platform_ops_t *ops);
 void bt_hfp_connection_test_expire_watchdog(void);
+/* Let time pass for the wait after a timeout. */
+void bt_hfp_connection_test_advance(uint32_t ms);
 #endif
 
 #ifdef __cplusplus

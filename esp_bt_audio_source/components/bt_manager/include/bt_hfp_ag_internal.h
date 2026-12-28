@@ -10,6 +10,10 @@ typedef struct {
     bool resources_ready;
     esp_err_t completion_result;
     bt_hfp_ag_snapshot_t snapshot;
+    /* The hands-free link as the stack last reported it, whether or not the
+     * session took the report. */
+    char link_peer[BT_HFP_AG_MAC_STR_LEN];
+    bt_hfp_ag_connection_state_t link_state;
 #ifdef UNIT_TEST
     bt_hfp_ag_platform_ops_t test_ops;
     bool test_ops_set;

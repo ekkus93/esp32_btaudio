@@ -189,6 +189,29 @@ void test_i2s_start_failure_prevents_sco_request(void)
     TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_FAULTED, duplex.health);
 }
 
+void test_start_i2s_double_fault_preserves_primary_error(void)
+{
+    /* Primary I2S start fails, and the follow-up duplex-state sync that
+     * tries to reconcile the (STOPPED) local state also fails. The primary
+     * cause (ESP_ERR_TIMEOUT) must survive in the return value, last_error,
+     * and health report -- the secondary sync failure must only be visible
+     * through i2s_state_sync_failures, never by silently replacing it. */
+    mock_hfp_audio_control_set_i2s_start_result(ESP_ERR_TIMEOUT, false);
+    bt_duplex_test_force_i2s_state_result(BT_HFP_I2S_STOPPED,
+                                          ESP_ERR_INVALID_STATE);
+
+    TEST_ASSERT_EQUAL(ESP_ERR_TIMEOUT, bt_hfp_audio_start());
+
+    bt_duplex_snapshot_t duplex;
+    bt_hfp_audio_control_snapshot_t control;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_control_get_snapshot(&control));
+    TEST_ASSERT_EQUAL_UINT64(1U, control.i2s_start_failures);
+    TEST_ASSERT_EQUAL_UINT64(1U, control.i2s_state_sync_failures);
+    TEST_ASSERT_EQUAL(ESP_ERR_TIMEOUT, control.last_error);
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_FAULTED, duplex.health);
+}
+
 void test_immediate_sco_connect_failure_rolls_back_i2s(void)
 {
     s_connect_result = ESP_FAIL;
@@ -243,6 +266,100 @@ void test_unsolicited_connected_event_is_rejected_without_fast_route(void)
                       duplex.hfp_audio_state);
     TEST_ASSERT_EQUAL(BT_HFP_I2S_STOPPED, duplex.i2s_state);
     TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, duplex.health);
+}
+
+static void start_then_lose_audio(bool expected_by_firmware)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_start());
+    if (expected_by_firmware) bt_hfp_audio_control_expect_local_disconnect();
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_control_handle_event(
+        PEER, BT_HFP_AG_AUDIO_DISCONNECTED,
+        BT_HFP_AUDIO_INVALID_SYNC_HANDLE, 0U));
+}
+
+void test_remote_audio_drop_after_start_degrades_health(void)
+{
+    start_then_lose_audio(false);
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_HFP_AUDIO_DISCONNECTED, duplex.hfp_audio_state);
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, duplex.health);
+}
+
+void test_expected_local_disconnect_cleans_up_without_degrading_health(void)
+{
+    start_then_lose_audio(true);
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_HFP_AUDIO_DISCONNECTED, duplex.hfp_audio_state);
+    TEST_ASSERT_EQUAL(BT_HFP_I2S_STOPPED, duplex.i2s_state);
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_OK, duplex.health);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(
+        1U, mock_hfp_audio_control_profile_stopping_calls());
+}
+
+void test_expected_local_disconnect_covers_one_disconnect_only(void)
+{
+    /* Used up by the rejected call... */
+    start_then_lose_audio(true);
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_OK, duplex.health);
+
+    /* ...so a real drop on the next call is still reported. */
+    start_then_lose_audio(false);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, duplex.health);
+}
+
+void test_expected_local_disconnect_lapses_when_audio_connects_again(void)
+{
+    /* Given with no link to close, then a call connects: the note is stale
+     * and that call's drop is a real one. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_control_init());
+    bt_hfp_audio_control_expect_local_disconnect();
+    start_then_lose_audio(false);
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, duplex.health);
+}
+
+void test_next_successful_call_clears_a_dropped_call_health_flag(void)
+{
+    bt_duplex_snapshot_t duplex;
+    start_then_lose_audio(false);
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, duplex.health);
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_start());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_HFP_AUDIO_CONNECTED_CVSD, duplex.hfp_audio_state);
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_OK, duplex.health);
+}
+
+void test_failed_next_call_keeps_the_dropped_call_health_flag(void)
+{
+    bt_duplex_snapshot_t duplex;
+    start_then_lose_audio(false);
+
+    /* The next start is refused by the peer: nothing proves recovery. */
+    s_connect_event = BT_HFP_AG_AUDIO_DISCONNECTED;
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, bt_hfp_audio_start());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_NOT_EQUAL(BT_AUDIO_HEALTH_OK, duplex.health);
+}
+
+void test_successful_call_does_not_clear_another_degraded_reason(void)
+{
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_set_health(
+        s_initial_generation, PEER, BT_AUDIO_HEALTH_DEGRADED,
+        ESP_ERR_TIMEOUT, "some other problem"));
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_start());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_DEGRADED, duplex.health);
+    TEST_ASSERT_EQUAL_STRING("some other problem", duplex.last_error_text);
 }
 
 void test_audio_stop_handles_connecting_and_connected_states(void)
@@ -312,6 +429,30 @@ void test_i2s_stop_timeout_is_quarantined_and_takes_precedence(void)
     TEST_ASSERT_EQUAL(ESP_ERR_TIMEOUT, control.last_error);
 }
 
+void test_stop_i2s_double_fault_preserves_primary_error(void)
+{
+    /* Primary I2S stop fails (non-quarantine, so the local writer reports
+     * FAULTED), and the follow-up duplex-state sync to FAULTED also fails.
+     * The primary cause (ESP_ERR_TIMEOUT) must survive as the reported
+     * result/last_error; the secondary sync failure must only be visible
+     * through i2s_state_sync_failures. */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_start());
+    mock_hfp_audio_control_set_i2s_stop_result(ESP_ERR_TIMEOUT, false);
+    bt_duplex_test_force_i2s_state_result(BT_HFP_I2S_FAULTED,
+                                          ESP_ERR_INVALID_STATE);
+
+    TEST_ASSERT_EQUAL(ESP_ERR_TIMEOUT, bt_hfp_audio_stop());
+
+    bt_duplex_snapshot_t duplex;
+    bt_hfp_audio_control_snapshot_t control;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_control_get_snapshot(&control));
+    TEST_ASSERT_EQUAL_UINT64(1U, control.i2s_stop_failures);
+    TEST_ASSERT_EQUAL_UINT64(1U, control.i2s_state_sync_failures);
+    TEST_ASSERT_EQUAL(ESP_ERR_TIMEOUT, control.last_error);
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_FAULTED, duplex.health);
+}
+
 void test_late_old_connected_event_after_timeout_is_ignored(void)
 {
     s_emit_connect_event = false;
@@ -331,6 +472,93 @@ void test_late_old_connected_event_after_timeout_is_ignored(void)
     TEST_ASSERT_EQUAL(BT_HFP_AUDIO_FAULTED, duplex.hfp_audio_state);
 }
 
+/* ---- the explicit stop as the way out of a fault ---- */
+
+static void assert_recovered(void)
+{
+    bt_duplex_snapshot_t duplex;
+    bt_hfp_audio_control_snapshot_t control;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_control_get_snapshot(&control));
+    TEST_ASSERT_TRUE(duplex.peer_valid);
+    TEST_ASSERT_EQUAL(BT_HFP_AUDIO_DISCONNECTED, duplex.hfp_audio_state);
+    TEST_ASSERT_EQUAL(BT_HFP_I2S_STOPPED, duplex.i2s_state);
+    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_OK, duplex.health);
+    TEST_ASSERT_EQUAL(BT_HFP_PROFILE_SLC_CONNECTED, duplex.hfp_profile_state);
+    TEST_ASSERT_EQUAL_UINT64(1U, duplex.counters.recoveries);
+    TEST_ASSERT_EQUAL(BT_HFP_AUDIO_OPERATION_IDLE, control.state);
+    TEST_ASSERT_FALSE(control.api_active);
+}
+
+void test_stop_after_a_start_timeout_recovers_and_the_next_call_works(void)
+{
+    s_emit_connect_event = false;
+    TEST_ASSERT_EQUAL(ESP_ERR_TIMEOUT, bt_hfp_audio_start());
+    /* What the board did before: refused everything until a reboot. */
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, bt_hfp_audio_start());
+
+    const unsigned disconnects_before = s_disconnect_calls;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_stop());
+    /* The link may have come up late: the stack is asked to drop it. */
+    TEST_ASSERT_EQUAL_UINT(disconnects_before + 1U, s_disconnect_calls);
+    assert_recovered();
+
+    s_emit_connect_event = true;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_start());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_stop());
+}
+
+void test_stop_after_a_disconnect_timeout_recovers(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_start());
+    s_emit_disconnect_event = false;
+    TEST_ASSERT_EQUAL(ESP_ERR_TIMEOUT, bt_hfp_audio_stop());
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_stop());
+    assert_recovered();
+    s_emit_disconnect_event = true;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_start());
+}
+
+void test_recovery_does_not_depend_on_the_stack_accepting_the_disconnect(void)
+{
+    s_emit_connect_event = false;
+    TEST_ASSERT_EQUAL(ESP_ERR_TIMEOUT, bt_hfp_audio_start());
+    s_disconnect_result = ESP_FAIL;          /* no audio link to drop */
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_stop());
+    assert_recovered();
+}
+
+void test_late_event_of_the_faulted_attempt_is_stale_after_recovery(void)
+{
+    s_emit_connect_event = false;
+    TEST_ASSERT_EQUAL(ESP_ERR_TIMEOUT, bt_hfp_audio_start());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_stop());
+    const unsigned apply_before = mock_hfp_audio_control_apply_calls();
+
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_control_handle_event(
+        PEER, BT_HFP_AG_AUDIO_CONNECTED_CVSD, SYNC_HANDLE, 120U));
+
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL_UINT(apply_before,
+                           mock_hfp_audio_control_apply_calls());
+    TEST_ASSERT_EQUAL(BT_HFP_AUDIO_DISCONNECTED, duplex.hfp_audio_state);
+}
+
+void test_quarantined_i2s_is_not_recovered_by_a_stop(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_start());
+    mock_hfp_audio_control_set_i2s_stop_result(ESP_ERR_TIMEOUT, true);
+    TEST_ASSERT_EQUAL(ESP_ERR_TIMEOUT, bt_hfp_audio_stop());
+
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, bt_hfp_audio_stop());
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_HFP_I2S_QUARANTINED, duplex.i2s_state);
+    TEST_ASSERT_EQUAL_UINT64(0U, duplex.counters.recoveries);
+}
+
 void test_dispatch_failure_rolls_back_without_lower_request(void)
 {
     mock_hfp_audio_control_set_dispatch_accept(false);
@@ -343,15 +571,30 @@ void test_dispatch_failure_rolls_back_without_lower_request(void)
     TEST_ASSERT_EQUAL_UINT64(1U, control.dispatch_failures);
 }
 
-void test_msbc_confirmation_is_visibly_rejected(void)
+void test_msbc_confirmation_completes_the_start(void)
 {
     s_connect_event = BT_HFP_AG_AUDIO_CONNECTED_MSBC;
-    TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, bt_hfp_audio_start());
+    TEST_ASSERT_EQUAL(ESP_OK, bt_hfp_audio_start());
+
+    bt_duplex_snapshot_t duplex;
+    TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
+    TEST_ASSERT_EQUAL(BT_HFP_AUDIO_CONNECTED_MSBC, duplex.hfp_audio_state);
+    TEST_ASSERT_EQUAL(BT_HFP_CODEC_MSBC, duplex.codec);
+    TEST_ASSERT_EQUAL(BT_HFP_I2S_RUNNING, duplex.i2s_state);
+    TEST_ASSERT_EQUAL_UINT(0U, s_disconnect_calls);
+    TEST_ASSERT_EQUAL_UINT(0U, mock_hfp_audio_control_i2s_stop_calls());
+    TEST_ASSERT_EQUAL_UINT(1U, mock_hfp_audio_control_apply_calls());
+}
+
+void test_msbc_route_failure_rolls_back_and_disconnects(void)
+{
+    s_connect_event = BT_HFP_AG_AUDIO_CONNECTED_MSBC;
+    mock_hfp_audio_control_set_apply_result(ESP_FAIL);
+    TEST_ASSERT_EQUAL(ESP_FAIL, bt_hfp_audio_start());
 
     bt_duplex_snapshot_t duplex;
     TEST_ASSERT_EQUAL(ESP_OK, bt_duplex_get_snapshot(&duplex));
     TEST_ASSERT_EQUAL(BT_HFP_AUDIO_FAULTED, duplex.hfp_audio_state);
-    TEST_ASSERT_EQUAL(BT_AUDIO_HEALTH_FAULTED, duplex.health);
     TEST_ASSERT_EQUAL_UINT(1U, s_disconnect_calls);
     TEST_ASSERT_EQUAL_UINT(1U, mock_hfp_audio_control_i2s_stop_calls());
 }

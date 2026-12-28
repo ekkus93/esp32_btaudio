@@ -11,10 +11,28 @@
  * pulling in the whole audio_processor.c. */
 uint32_t audio_processor_test_get_tag_miss_count(void) { return 0; }
 
+/* The beep manager is not linked here: count the restarts the read asks for. */
+static unsigned s_beep_restart_calls;
+static unsigned s_beep_hold_calls;
+static size_t s_ring_used_at_hold;
+static size_t s_ring_used_at_restart;
+void beep_overlay_hold(void)
+{
+    s_beep_hold_calls++;
+    s_ring_used_at_hold = audio_rb_available_to_read(s_audio_ring);
+}
+void beep_overlay_restart(void)
+{
+    s_beep_restart_calls++;
+    s_ring_used_at_restart = audio_rb_available_to_read(s_audio_ring);
+}
+
 static void init_defaults(void)
 {
     s_is_initialized = true;
     s_drop_ring_audio = false;
+    s_beep_restart_calls = 0U;
+    s_beep_hold_calls = 0U;
     s_beep_remaining_bytes = 0;
     s_volume_gain = 100;   /* unity by default; volume test overrides */
 
@@ -60,6 +78,12 @@ void test_audio_processor_read_should_drain_ring_and_return_silence_when_drop_fl
     TEST_ASSERT_EQUAL(ESP_OK, err);
     TEST_ASSERT_EQUAL_UINT(sizeof(output), bytes_read);
     TEST_ASSERT_FALSE(s_drop_ring_audio);
+    /* The drain discarded the start of the beep too: it is begun again. */
+    TEST_ASSERT_EQUAL_UINT(1U, s_beep_restart_calls);
+    /* Held before the ring is emptied, restarted only once it is empty. */
+    TEST_ASSERT_EQUAL_UINT(1U, s_beep_hold_calls);
+    TEST_ASSERT_EQUAL_UINT(sizeof(input), s_ring_used_at_hold);
+    TEST_ASSERT_EQUAL_UINT(0U, s_ring_used_at_restart);
     TEST_ASSERT_EQUAL_UINT(0, audio_rb_available_to_read(s_audio_ring));
     TEST_ASSERT_EACH_EQUAL_HEX8(0x00, output, sizeof(output));
 }
