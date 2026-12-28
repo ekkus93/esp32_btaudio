@@ -1022,3 +1022,9 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - User: the tone was clean until the link dropped.
 - Host 111/111, production and Unity builds clean, sdkconfig unchanged. The WROOM32 runs this build.
 - Open: a third range loss to confirm the automatic reconnect, then a call (H2). H1 rare ordering.
+
+## 2026-12-28T04:58:42Z - Claude Opus 5.6 - H2 done: headset recovers from a range loss, call after it clean
+
+- Third range loss (0x08) with the LG headset, build 0ac88185: music back by itself after 9.7 s, no dropped packets in the tone after it, mSBC call with 0.5% bad packets, music resumed after the call. H2 ticked.
+- Not exercised: a long try reaching the headset, and both sides calling at once with the headset (kawa only).
+- Open: H1 rare ordering, the H3 items.
