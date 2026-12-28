@@ -1028,3 +1028,10 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Third range loss (0x08) with the LG headset, build 0ac88185: music back by itself after 9.7 s, no dropped packets in the tone after it, mSBC call with 0.5% bad packets, music resumed after the call. H2 ticked.
 - Not exercised: a long try reaching the headset, and both sides calling at once with the headset (kawa only).
 - Open: H1 rare ordering, the H3 items.
+
+## 2026-12-28T05:10:42Z - Claude Opus 5.6 - H3 Reconnect done: boot races and the five tries
+
+- Seven restarts with kawa and/or arisu connecting in during boot: no hang; once kawa and the board called each other and the link was kept with music. If arisu calls in first and gives up, the board goes back to trying kawa.
+- Five tries now take 40.7 s (pages 2.56/5.12/2.56/5.12/5.12 s, 4 s apart), no sixth, manual CONNECT works afterwards.
+- H3 Reconnect ticked. arisu's Bluetooth is off again; the board is connected to kawa.
+- Open: H1 rare ordering, H3 roles (0x05 never seen), H3 profileless ACL (31 s close on the board).

@@ -227,7 +227,7 @@ Obtain explicit confirmation before flashing either board or writing to the WROO
   Third range loss, build `0ac88185`, all criteria met. 0x08 at 259.87 s; stream stopped, A2DP disconnected, reconnect started. The first try (short) failed, the headset called in right after it and music ran again 9.7 s after the loss, without help. Tone after it: no dropped packets. Then a fresh hands-free link and mSBC call, with sniff blocked and no prior suspend: 10 of 1,869 packets bad (0.5%); music resumed by itself after the call. Second peer joining and leaving: done with kawa, above.
 
   Not exercised in this run: a long try reaching the headset (it called first), and both calling at once.
-- [ ] **H3 · Reconnect** — With two peers, capture target addresses, timeout settings, takeover, cancellation, five failed ordinary pages, no sixth and a later successful connection. Include an incoming connection racing boot.
+- [x] **H3 · Reconnect** — With two peers, capture target addresses, timeout settings, takeover, cancellation, five failed ordinary pages, no sixth and a later successful connection. Include an incoming connection racing boot.
 
   Seen once, `98a11d8e`: kawa connected in while the boot connect was running; the link was replaced about 10 s later and streaming resumed without help. Open: the rest.
 
@@ -246,6 +246,18 @@ Obtain explicit confirmation before flashing either board or writing to the WROO
 
   The other miss of the 24 was the known dead link after closing from both ends (0x22), brought on by the test script. The two misses of the first five were not logged closely enough to say which cause they had.
  Open: a race at boot (seen, see the end).
+  Boot, build `0ac88185`, seven restarts, the board calling kawa each time:
+
+  | Connecting in | Result |
+  |---|---|
+  | kawa (2) | connected, music; the board's page got through first |
+  | arisu, 0.5 s after the restart command | arisu connected, music; attempt to kawa abandoned |
+  | arisu, 1.0 s (2) | both links came up, arisu gave up after about 4.5 s; two tries to arisu failed, then the board went on trying kawa |
+  | both, 1.0 s | kawa connected, arisu refused, music not disturbed |
+  | both, 0.3 s | kawa and the board called each other: link kept, music, the board's page failure 4.5 s later ignored |
+
+  Five tries with the new lengths, arisu switched off: pages of 2.56, 5.17, 2.56, 5.11 and 5.11 s, each 4 s after the one before, 40.7 s from the loss to "Max reconnection attempts reached", no sixth in the 14 s after it, and a later CONNECT to kawa worked.
+
 - [ ] **H3 · Roles and authentication** — Compare requested and negotiated roles before and after F12 for incoming, outgoing, concurrent and manual reconnects. Measure call quality and streaming continuity. Investigate any 0x05 authentication failure separately using the event trace.
 
   Partly done: see the F12 results. Open: concurrent peers and the 0x05 failure, which did not recur.
