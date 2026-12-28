@@ -1035,3 +1035,7 @@ Test notes: opening /dev/ttyUSB0 resets the board, so hold the port for a sessio
 - Five tries now take 40.7 s (pages 2.56/5.12/2.56/5.12/5.12 s, 4 s apart), no sixth, manual CONNECT works afterwards.
 - H3 Reconnect ticked. arisu's Bluetooth is off again; the board is connected to kawa.
 - Open: H1 rare ordering, H3 roles (0x05 never seen), H3 profileless ACL (31 s close on the board).
+
+## 2026-12-28T05:14:59Z - Claude Opus 5.6 - User: headset sounded fine after the range loss
+
+- Asked about the tone after the return, the call tone and the last tone of the third walk (build 0ac88185), the user answered "It sounded fine".
